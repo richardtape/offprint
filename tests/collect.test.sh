@@ -206,7 +206,7 @@ check "$t: the reason" "it does not open with this site's daily key" "$(cat "$B/
 check "$t: WordPress is not handed it" "" "$(grep import-submission "$S/docker.calls")"
 check "$t: the counts" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":1,"damaged":0,"failed":0,"waiting":0}' "$(status)"
 
-newcase; plaintext form | seal > "$M"; drop; kept="$blob"; comment; collect; t="a submission of a kind this Offprint doesn't know, then a good one"
+newcase; plaintext poll | seal > "$M"; drop; kept="$blob"; comment; collect; t="a submission of a kind this Offprint doesn't know, then a good one"
 check "$t: exits 0" 0 "$code"
 check "$t: says both" "ok: 1 comment is waiting for you in WordPress's moderation queue. 1 was refused and is kept, each with its reason beside it, in $B/rejected." "$out"
 check "$t: the reason is the check's" "its kind is not one this Offprint knows" "$(cat "$B/rejected/$kept.why")"

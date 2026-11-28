@@ -11,7 +11,8 @@
 // What it checks, in this order, and what it answers (a bare status, never a word):
 //   404  any path but the one it takes;  405  any method but POST there
 //   411  no length given;  413  a length that is not exactly one a submission has. Every submission is padded to one
-//        size before it is encrypted, so there are two lengths (one recipient, or two) and nothing else is read.
+//        of two sizes before it is encrypted, so there are four lengths (a comment or a form, to one recipient or to
+//        two) and nothing else is read.
 //   400  the web server did not say whose it is (see below)
 //   429  too many from this sender in the last hour, or too many from everyone, or too many from this sender being
 //        read at this moment
@@ -56,8 +57,11 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const NONCE_BYTES = 8;
-// A submission is 8192 bytes before it is encrypted. Encrypted with age, to one recipient or to two:
-const CIPHERTEXT_BYTES = [8392, 8490];
+// A submission is padded to one of two sizes before it is encrypted: 8192 bytes (a comment) or 32768 (a form). Encrypted
+// with age, to one recipient or to two, each comes out at one of two sizes, so there are four, and no others. The most
+// a request can then carry is the largest of them and the proof of work's nonce: 33074 bytes on the wire. The store
+// still knows nothing of a submission but its size.
+const CIPHERTEXT_BYTES = [8392, 8490, 32968, 33066];
 const AGE_HEADER = Buffer.from('age-encryption.org/v1\n-> X25519 ');
 const NAME = /^[0-9a-f]{64}\.age$/;
 const INCOMING = /^\.incoming-/;
@@ -114,7 +118,7 @@ function createStore(options) {
   const o = {
     bits: 18, perAddress: 10, perHour: 300, quota: 5000, days: 30, clientHeader: 'x-pigeonhole-client',
     // how many requests of one sender's are read at once; how long a request may take (its headers, all of it), and how
-    // often that is looked at (milliseconds). A real post is under 9 KB and arrives at once.
+    // often that is looked at (milliseconds). A real post is under 33 KB and arrives at once.
     atOnce: 4, headersWithin: 3000, allWithin: 4000, lookEvery: 1000,
     now: () => Date.now(), fs: nodeFs, say: (line) => process.stdout.write(line + '\n'), ...options,
   };

@@ -60,6 +60,20 @@ test( 'list: the names held, one a line, oldest first; nothing else in the folde
 	assert.strictEqual( r.err, '' );
 } );
 
+test( 'a form\'s largest size (33066 bytes) is listed and given; one of 65537 bytes is not', () => {
+	const dir = folder();
+	const bytes = crypto.randomBytes( 33066 );
+	const name = keep( dir, bytes );
+	const big = keep( dir, crypto.randomBytes( 65537 ) );
+	assert.strictEqual( MAX_BYTES, 65536 );
+	assert.strictEqual( ask( dir, 'list' ).out.toString(), name + '\n' );
+	const r = ask( dir, 'get ' + name );
+	assert.strictEqual( r.status, 0 );
+	assert.ok( r.out.equals( bytes ) );
+	const g = ask( dir, 'get ' + big );
+	assert.deepStrictEqual( [ g.status, g.out.length, g.err ], [ 3, 0, 'gone\n' ] );
+} );
+
 test( 'list: an empty store is an empty answer, and no more than 500 names are given at a time', () => {
 	const dir = folder();
 	assert.deepStrictEqual( [ ask( dir, 'list' ).status, ask( dir, 'list' ).out.length ], [ 0, 0 ] );

@@ -81,10 +81,21 @@ test( 'both sizes a submission has are taken: to one recipient, and to two', asy
 	} finally { await s.stop(); }
 } );
 
+test( 'a form\'s two sizes are taken too: 32968 to one recipient, 33066 to two', async () => {
+	assert.deepStrictEqual( CIPHERTEXT_BYTES, [ 8392, 8490, 32968, 33066 ] );
+	const s = await start();
+	try {
+		for ( const recipients of [ 3, 4 ] ) {
+			assert.strictEqual( ( await post( s, body( ciphertext( recipients ) ) ) ).status, 204 );
+		}
+		assert.deepStrictEqual( s.files().map( ( f ) => fs.statSync( path.join( s.dir, f ) ).size ).sort( ( a, b ) => a - b ), [ 32968, 33066 ] );
+	} finally { await s.stop(); }
+} );
+
 test( 'any other size is refused by its length alone, before a byte of it is read', async () => {
 	const s = await start();
 	try {
-		for ( const size of [ 0, 1, 8399, 8401, 8497, 8499, 8490, 8392, 100000 ] ) {
+		for ( const size of [ 0, 1, 8399, 8401, 8497, 8499, 8490, 8392, 32967, 32969, 33065, 33067, 65536, 100000 ] ) {
 			const r = await post( s, Buffer.alloc( size, 0x61 ) );
 			assert.strictEqual( r.status, 413, `a body of ${ size } bytes` );
 			assert.strictEqual( r.text, '' );

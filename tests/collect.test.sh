@@ -305,7 +305,7 @@ check "$t: only the good one was opened" 1 "$(grep -c -- '^-d ' "$S/age.calls")"
 check "$t: the counts" '{"imported":1,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":5,"failed":0,"waiting":5}' "$(status)"
 
 newcase; mkdir -p "$SP"; chmod 700 "$H/pigeonhole" "$B" "$SP"
-{ echo "age-encryption.org/v1"; head -c 20000 /dev/zero | tr '\0' 'a'; } > "$tmp/case$n/make/big"
+{ echo "age-encryption.org/v1"; head -c 70000 /dev/zero | tr '\0' 'a'; } > "$tmp/case$n/make/big"
 big="$(php -r 'echo hash_file("sha256", $argv[1]);' "$tmp/case$n/make/big").age"; mv "$tmp/case$n/make/big" "$SP/$big"
 collect; t="a file larger than any submission, under the right name"
 check "$t: exits 1" 1 "$code"

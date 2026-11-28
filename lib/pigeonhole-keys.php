@@ -26,8 +26,8 @@
 require_once __DIR__ . '/pigeonhole.php';
 
 const OFFPRINT_PIGEONHOLE_NONCE_BYTES = 8;
-/** An encrypted submission's two sizes: to one recipient, and to two (pigeonhole/server/store.js holds the same). */
-const OFFPRINT_PIGEONHOLE_CIPHERTEXT_BYTES = [8392, 8490];
+/** An encrypted submission's four sizes: a comment's and a form's, each to one recipient and to two (pigeonhole/server/store.js holds the same). */
+const OFFPRINT_PIGEONHOLE_CIPHERTEXT_BYTES = [8392, 8490, 32968, 33066];
 const OFFPRINT_PIGEONHOLE_KEY_COMMENT = 'offprint-pigeonhole';
 
 /** A string as ssh writes one: its length in four bytes, then its bytes. */

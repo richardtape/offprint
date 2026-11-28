@@ -38,7 +38,7 @@
 # what the Mac already holds. One that does not hash to its name is left on the store and counted.
 
 PIGEONHOLE_PROBLEM=""; PIGEONHOLE_REASON=""
-PIGEONHOLE_MAX_BYTES=16384        # no submission's file is larger: the largest today is under 9 KB
+PIGEONHOLE_MAX_BYTES=65536        # a cap, not a size: no submission's file is larger (the largest is 33066 bytes)
 PIGEONHOLE_MAX_NAMES=500          # what one fetch takes at most (pull.js lists no more); the rest wait for the next
 # How long one ssh may take, and a whole fetch, in seconds. From the environment only to shorten them (the tests do).
 PIGEONHOLE_SSH_SECONDS=60; PIGEONHOLE_FETCH_SECONDS=600

@@ -187,8 +187,8 @@ check "$t: what was piped in is never what is stored" "" "$(grep -l STDIN-MARKER
 # ---- print-server ----------------------------------------------------------------------------------------------------------
 newcase; keys_in; ph print-server web; t="print-server web"; web="$out"
 check "$t: exits 0" 0 "$code"
-for line in "	@pigeonhole {" "		method POST" "		path /_pigeonhole" "	handle @pigeonhole {" "			max_size 16KB" "		reverse_proxy 10.0.0.5:8788 {" \
-    "			request_buffers 16KB" "			header_up X-Pigeonhole-Client {client_ip}" "			header_up -X-Forwarded-For" "			header_up -Cookie" "			header_up -Referer" "			header_up -User-Agent"; do
+for line in "	@pigeonhole {" "		method POST" "		path /_pigeonhole" "	handle @pigeonhole {" "			max_size 33074" "		reverse_proxy 10.0.0.5:8788 {" \
+    "			request_buffers 33074" "			header_up X-Pigeonhole-Client {client_ip}" "			header_up -X-Forwarded-For" "			header_up -Cookie" "			header_up -Referer" "			header_up -User-Agent"; do
   if printf '%s\n' "$web" | grep -qxF -- "$line"; then ok "$t: the Caddy lines have \"$(printf '%s' "$line" | tr -d '\t')\""; else bad "$t: no line \"$line\""; fi
 done
 check "$t: the path is matched once, exactly, and only for POST (no wildcard, no other method)" "1 1 0" "$(printf '%s\n' "$web" | grep -c '^		path ') $(printf '%s\n' "$web" | grep -c '^		method ') $(printf '%s\n' "$web" | grep -c 'path.*\*')"

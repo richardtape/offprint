@@ -227,10 +227,10 @@ if [ "$sub" = print-server ]; then
 	}
 	handle @pigeonhole {
 		request_body {
-			max_size 16KB
+			max_size 33074
 		}
 		reverse_proxy $store_at {
-			request_buffers 16KB
+			request_buffers 33074
 			header_up X-Pigeonhole-Client {client_ip}
 			header_up -X-Forwarded-For
 			header_up -X-Forwarded-Host

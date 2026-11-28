@@ -24,7 +24,7 @@ const nodeFs = require('node:fs');
 const path = require('node:path');
 
 const NAME = /^[0-9a-f]{64}\.age$/;
-const MAX_BYTES = 16384;   // no submission is larger: store.js keeps two sizes, both under 9 KB
+const MAX_BYTES = 65536;   // a cap, not a size: no submission is larger (store.js keeps four sizes, the largest 33066)
 const MAX_LISTED = 500;
 
 // pull(DIR, ASKED, OUT, ERR, fs): does what ASKED asks of the folder DIR; returns the exit status. OUT and ERR take

@@ -132,7 +132,7 @@ final class PigeonholeTest extends TestCase
             'an extra field' => [$e([], ['admin' => true]), 'it has a field a comment does not have'],
             'version 2' => [$e(['v' => 2]), 'its version is not 1'],
             'version as a string' => [$e(['v' => '1']), 'its version is not 1'],
-            'an unknown kind' => [$e(['kind' => 'form']), 'its kind is not one this Offprint knows'],
+            'an unknown kind' => [$e(['kind' => 'poll']), 'its kind is not one this Offprint knows'],
             'a kind that is a number' => [$e(['kind' => 7]), 'its kind is not one this Offprint knows'],
             'a short id' => [$e(['id' => 'abc']), 'its id is not 32 hex digits'],
             'an id in capitals' => [$e(['id' => str_repeat('A', 32)]), 'its id is not 32 hex digits'],
@@ -364,7 +364,7 @@ final class PigeonholeTest extends TestCase
         $this->assertSame("\n", substr($out, -1));
         $this->assertSame('', $err);
 
-        [$code, $out, $err] = self::command('check', self::padded(self::envelope(['ts' => time() - 5, 'kind' => 'form'])));
+        [$code, $out, $err] = self::command('check', self::padded(self::envelope(['ts' => time() - 5, 'kind' => 'poll'])));
         $this->assertSame(1, $code);
         $this->assertSame('', $out);
         $this->assertSame("its kind is not one this Offprint knows\n", $err);
@@ -399,5 +399,259 @@ final class PigeonholeTest extends TestCase
         $this->assertSame(2, $code);
         $this->assertSame('', $out);
         $this->assertStringContainsString('usage:', $err);
+    }
+
+    // ---- a form ----
+
+    private const FORM_BYTES = 32768;
+
+    /** The design's example of a form submission, as an array, with any member (or field) replaced. */
+    private static function formEnvelope(array $over = [], array $fields = []): array
+    {
+        return $over + [
+            'v' => 1,
+            'kind' => 'form',
+            'id' => '0123456789abcdef0123456789abcdef',
+            'ts' => self::NOW - 60,
+            'page' => '/contact/',
+            'fields' => $fields + [
+                'handler' => 'my-forms',
+                'form' => '3',
+                'hp' => '',
+                'elapsed' => 41,
+                'values' => ['input_1.3' => 'Ada', 'input_2' => 'ada@example.com', 'input_5' => ['a', 'c']],
+            ],
+        ];
+    }
+
+    /** What the browser sends for a form: the JSON padded with spaces to exactly 32768 bytes. */
+    private static function formSubmission(array $over = [], array $fields = []): string
+    {
+        return self::formText(self::formEnvelope($over, $fields));
+    }
+
+    private static function formText(array|string $envelope, int $bytes = self::FORM_BYTES): string
+    {
+        $json = is_string($envelope) ? $envelope : json_encode($envelope, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS);
+        return str_pad($json, $bytes, ' ');
+    }
+
+    private static function checkForm(array $over = [], array $fields = []): array
+    {
+        return offprint_pigeonhole_check(self::formSubmission($over, $fields), self::NOW);
+    }
+
+    public function testAGoodFormPasses(): void
+    {
+        $r = self::checkForm();
+        $this->assertTrue($r['ok'], $r['why'] ?? '');
+        $this->assertSame('form', $r['kind']);
+        $this->assertSame(self::formEnvelope(), json_decode($r['json'], true));
+        $this->assertStringStartsWith('{"v":1,"kind":"form","id":"', $r['json']);
+        $this->assertStringNotContainsString("\n", $r['json']);
+    }
+
+    public function testAFormsLineHasItsFieldsInOneOrderWhateverOrderWasSent(): void
+    {
+        $e = self::formEnvelope();
+        $e['fields'] = array_reverse($e['fields'], true);
+        $r = offprint_pigeonhole_check(self::formText($e), self::NOW);
+        $this->assertTrue($r['ok'], $r['why'] ?? '');
+        $this->assertSame(['handler', 'form', 'hp', 'elapsed', 'values'], array_keys(json_decode($r['json'], true)['fields']));
+        $this->assertSame(offprint_pigeonhole_line(self::formEnvelope()), $r['json']);
+    }
+
+    public function testAFormWithNoValuesPassesAndIsWrittenWithAnObject(): void
+    {
+        $r = offprint_pigeonhole_check(self::formText('{"v":1,"kind":"form","id":"' . str_repeat('a', 32) . '","ts":' . (self::NOW - 1) . ',"page":"/c/","fields":{"handler":"my-forms","form":"3","hp":"","elapsed":9,"values":{}}}'), self::NOW);
+        $this->assertTrue($r['ok'], $r['why'] ?? '');
+        $this->assertStringEndsWith('"values":{}}}', $r['json']);
+    }
+
+    public function testValuesNamedLikeAListStayAnObjectInTheLine(): void
+    {
+        // names "0" and "1" are keys PHP would turn into a list
+        $text = '{"v":1,"kind":"form","id":"' . str_repeat('a', 32) . '","ts":' . (self::NOW - 1) . ',"page":"/c/","fields":{"handler":"my-forms","form":"3","hp":"","elapsed":9,"values":{"0":"a","1":"b"}}}';
+        $r = offprint_pigeonhole_check(self::formText($text), self::NOW);
+        $this->assertTrue($r['ok'], $r['why'] ?? '');
+        $this->assertStringContainsString('"values":{"0":"a","1":"b"}', $r['json']);
+    }
+
+    public function testASubmissionTakesTheSizeOfItsKind(): void
+    {
+        $r = offprint_pigeonhole_check(self::formText(self::formEnvelope(), 8192), self::NOW);
+        $this->assertSame(['ok' => false, 'why' => 'it is not the size its kind has'], $r);
+        $r = offprint_pigeonhole_check(self::formText(self::envelope(), self::FORM_BYTES), self::NOW);
+        $this->assertSame(['ok' => false, 'why' => 'it is not the size its kind has'], $r);
+        $r = offprint_pigeonhole_check(self::formText(self::envelope(['kind' => 'canary', 'fields' => new stdClass()]), self::FORM_BYTES), self::NOW);
+        $this->assertSame(['ok' => false, 'why' => 'it is not the size its kind has'], $r);
+    }
+
+    public static function wrongFormSizes(): array
+    {
+        return [[32767], [32769]];
+    }
+
+    #[DataProvider('wrongFormSizes')]
+    public function testOnlyTheTwoSizesAreRead(int $bytes): void
+    {
+        $r = offprint_pigeonhole_check(self::formText(self::formEnvelope(), $bytes), self::NOW);
+        $this->assertSame(['ok' => false, 'why' => 'it is not the size a submission has'], $r);
+    }
+
+    public static function badForms(): array
+    {
+        $long = fn (int $n) => str_repeat('a', $n);
+        $many = [];
+        for ($i = 0; $i < 201; $i++) {
+            $many["input_$i"] = 'x';
+        }
+        $f = fn (array $fields, array $over = []) => [$over, $fields];
+        $cases = [
+            'a handler in capitals and an underscore' => [[], ['handler' => 'My_Forms'], 'its handler is not a name'],
+            'a handler of 41 characters' => [[], ['handler' => $long(41)], 'its handler is not a name'],
+            'an empty handler' => [[], ['handler' => ''], 'its handler is not a name'],
+            'a handler that is a number' => [[], ['handler' => 3], 'its handler is not a name'],
+            'a handler that is null' => [[], ['handler' => null], 'its handler is not a name'],
+            'a form with a slash' => [[], ['form' => '3/4'], 'its form is not a name'],
+            'a form of 41 characters' => [[], ['form' => $long(41)], 'its form is not a name'],
+            'a form that is a number' => [[], ['form' => 3], 'its form is not a name'],
+            'values that are a list' => [[], ['values' => ['a', 'b']], 'its values are not an object'],
+            'values that are empty list' => [[], ['values' => []], 'its values are not an object'],
+            'values that are a string' => [[], ['values' => 'x'], 'its values are not an object'],
+            '201 values' => [[], ['values' => $many], 'it has more values than a form may'],
+            'a name with a space' => [[], ['values' => ['input 1' => 'a']], "a value's name is not one"],
+            'a name with brackets' => [[], ['values' => ['input[1]' => 'a']], "a value's name is not one"],
+            'a name of 81 characters' => [[], ['values' => [$long(81) => 'a']], "a value's name is not one"],
+            'an empty name' => [[], ['values' => ['' => 'a']], "a value's name is not one"],
+            'a value that is a number' => [[], ['values' => ['a' => 5]], 'a value is neither text nor a list of text'],
+            'a value that is an object' => [[], ['values' => ['a' => ['b' => 'c']]], 'a value is neither text nor a list of text'],
+            'a value that is null' => [[], ['values' => ['a' => null]], 'a value is neither text nor a list of text'],
+            'a list of 101 strings' => [[], ['values' => ['a' => array_fill(0, 101, 'x')]], 'a value is neither text nor a list of text'],
+            'a list holding a number' => [[], ['values' => ['a' => ['x', 7]]], 'a value is neither text nor a list of text'],
+            // one level deeper than a form has is refused whole, as JSON too deep, and never read as a value
+            'a list holding a list' => [[], ['values' => ['a' => [['x']]]], 'it is not JSON'],
+            'a value with a NUL' => [[], ['values' => ['a' => "x\0y"]], 'a value has a control character'],
+            'a value with a right-to-left override' => [[], ['values' => ['a' => "x\u{202E}y"]], 'a value has a control character'],
+            'a value with a line separator' => [[], ['values' => ['a' => "x\u{2028}y"]], 'a value has a control character'],
+            'a list holding an escape character' => [[], ['values' => ['a' => ['x', "y\x1bz"]]], 'a value has a control character'],
+            'a hidden field that is too long' => [[], ['hp' => $long(201)], 'its hidden field is too long'],
+            'a hidden field that is a list' => [[], ['hp' => []], 'its hidden field is not text'],
+            'a hidden field with a line end' => [[], ['hp' => "a\nb"], 'its hidden field has a control character'],
+            'a negative time taken' => [[], ['elapsed' => -1], 'its time taken is not a whole number'],
+            'a time taken as a string' => [[], ['elapsed' => '41'], 'its time taken is not a whole number'],
+            'an extra field' => [[], ['admin' => true], 'it has a field a form does not have'],
+        ];
+        return $cases;
+    }
+
+    #[DataProvider('badForms')]
+    public function testABadFormIsRefusedWithItsReason(array $over, array $fields, string $why): void
+    {
+        $r = self::checkForm($over, $fields);
+        $this->assertSame(['ok' => false, 'why' => $why], $r);
+    }
+
+    public static function formFields(): array
+    {
+        return [['handler'], ['form'], ['hp'], ['elapsed'], ['values']];
+    }
+
+    #[DataProvider('formFields')]
+    public function testAFormThatLacksAFieldIsRefused(string $key): void
+    {
+        $e = self::formEnvelope();
+        unset($e['fields'][$key]);
+        $r = offprint_pigeonhole_check(self::formText($e), self::NOW);
+        $this->assertSame(['ok' => false, 'why' => 'it lacks a field a form has'], $r);
+    }
+
+    public function testAFormWithValuesGivenTwiceIsRefused(): void
+    {
+        $text = '{"v":1,"kind":"form","id":"' . str_repeat('a', 32) . '","ts":' . (self::NOW - 1) . ',"page":"/c/","fields":{"handler":"my-forms","form":"3","hp":"","elapsed":9,"values":{},"values":{"a":"b"}}}';
+        $r = offprint_pigeonhole_check(self::formText($text), self::NOW);
+        $this->assertSame(['ok' => false, 'why' => 'it names a key twice'], $r);
+    }
+
+    public function testAValueMayHaveLineEndsAndTabsAndTheLongestOfEachPasses(): void
+    {
+        $r = self::checkForm([], ['values' => ['a' => "one\r\ntwo\n\tthree", str_repeat('n', 80) => 'x', 'l' => array_fill(0, 100, 'y')], 'handler' => str_repeat('h', 40), 'form' => str_repeat('F', 40)]);
+        $this->assertTrue($r['ok'], $r['why'] ?? '');
+        $names = [];
+        for ($i = 0; $i < 200; $i++) {
+            $names["n$i"] = 'v';
+        }
+        $r = self::checkForm([], ['values' => $names]);
+        $this->assertTrue($r['ok'], $r['why'] ?? '');
+    }
+
+    public function testAFormsValueNeverComesBackInAReason(): void
+    {
+        foreach (self::badForms() as [$over, $fields]) {
+            $text = str_replace('Ada', 'MARKER-ZX81', json_encode(self::formEnvelope($over, $fields)));
+            $r = offprint_pigeonhole_check(self::formText($text), self::NOW);
+            $this->assertStringNotContainsString('MARKER-ZX81', json_encode($r));
+        }
+        $r = self::checkForm([], ['values' => ['a' => "MARKER-ZX81\0"]]);
+        $this->assertStringNotContainsString('MARKER-ZX81', $r['why']);
+    }
+
+    public function testAFormsLineIsNeverLongerThanItsKindsSize(): void
+    {
+        $r = offprint_pigeonhole_passed(self::formEnvelope([], ['values' => ['a' => str_repeat('x', 33000)]]));
+        $this->assertSame(['ok' => false, 'why' => 'it is longer written out than a submission may be'], $r);
+        // a comment's line is held to a comment's size, not a form's
+        $r = offprint_pigeonhole_passed(self::envelope([], ['content' => str_repeat('x', 9000)]));
+        $this->assertFalse($r['ok']);
+    }
+
+    public function testAFormWithManyEscapedCharactersPassesTheCheckAndTheSorter(): void
+    {
+        $e = self::formEnvelope(['ts' => time() - 5], ['values' => ['a' => str_repeat('"', 8000), 'b' => str_repeat('"', 4000)]]);
+        $line = offprint_pigeonhole_line($e);
+        $this->assertGreaterThan(8192, strlen($line));
+        [$code, $out] = self::command('check', str_pad($line, self::FORM_BYTES, ' '));
+        $this->assertSame([0, $line . "\n"], [$code, $out]);
+        [$code, $out] = self::command('sort', $line . "\n");
+        $this->assertSame([0, "hold\n"], [$code, $out]);
+    }
+
+    public function testTheCheckCommandReadsAFormButNoMoreThanOne(): void
+    {
+        $e = self::formEnvelope(['ts' => time() - 5]);
+        [$code, $out, $err] = self::command('check', self::formText($e));
+        $this->assertSame(0, $code, $err);
+        $this->assertEquals($e, json_decode(rtrim($out, "\n"), true));
+        [$code, $out, $err] = self::command('check', str_repeat(' ', 5000000));
+        $this->assertSame([1, '', "it is not the size a submission has\n"], [$code, $out, $err]);
+    }
+
+    public function testTheSortCommandSortsAForm(): void
+    {
+        [$code, $out] = self::command('sort', offprint_pigeonhole_line(self::formEnvelope(['ts' => time() - 5])) . "\n");
+        $this->assertSame([0, "hold\n"], [$code, $out]);
+        [$code, $out] = self::command('sort', offprint_pigeonhole_line(self::formEnvelope(['ts' => time() - 5], ['hp' => 'x'])) . "\n");
+        $this->assertSame([0, "spam\tthe hidden field was filled in\n"], [$code, $out]);
+    }
+
+    private static function sortForm(array $fields = []): array
+    {
+        return offprint_pigeonhole_sort(self::formEnvelope([], $fields));
+    }
+
+    public function testAnOrdinaryFormIsHeld(): void
+    {
+        $this->assertSame(['hold', ''], self::sortForm());
+    }
+
+    public function testAFormsFilledHiddenFieldIsSpam(): void
+    {
+        $this->assertSame(['spam', 'the hidden field was filled in'], self::sortForm(['hp' => 'https://www.example.com']));
+    }
+
+    public function testAFormSentAtOnceIsSpam(): void
+    {
+        $this->assertSame(['spam', 'it was sent within 3 seconds of the form being touched'], self::sortForm(['elapsed' => 2]));
+        $this->assertSame(['hold', ''], self::sortForm(['elapsed' => 3]));
     }
 }

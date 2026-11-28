@@ -3,7 +3,7 @@
  * A submission to a site's pigeonhole (a comment a visitor's browser encrypted), once it has been opened on the Mac:
  * checked, and sorted. Both happen here, outside the WordPress container, before WordPress is handed anything.
  *
- * Usage: php lib/pigeonhole.php check    the opened submission on stdin. Exit 0: the submission as one line of JSON on
+ * Usage: php lib/pigeonhole.php check    the opened submission on stdin (a comment or canary, or a form). Exit 0: the submission as one line of JSON on
  *                                        stdout. Exit 1: nothing on stdout, and why on stderr, in one line.
  *        php lib/pigeonhole.php sort     a checked submission (check's line) on stdin. Exit 0: "hold", or "spam", a
  *                                        tab and why, on stdout. Exit 2: it was not a checked submission.
@@ -18,8 +18,10 @@
 
 declare(strict_types=1);
 
-/** The size of every opened submission: the browser pads its JSON with spaces to exactly this many bytes. */
+/** The size of an opened comment or canary: the browser pads its JSON with spaces to exactly this many bytes. */
 const OFFPRINT_PIGEONHOLE_PLAIN_BYTES = 8192;
+/** The size of an opened form: a form's values are many, so it has a size of its own. The size is what a submission is told by. */
+const OFFPRINT_PIGEONHOLE_FORM_BYTES = 32768;
 /** A submission older than this is refused: its sender has long stopped waiting, and its date would mislead. */
 const OFFPRINT_PIGEONHOLE_MAX_AGE = 30 * 86400;
 /**
@@ -40,14 +42,19 @@ const OFFPRINT_PIGEONHOLE_MAX_INT = 2147483647;
 function offprint_pigeonhole_check(string $plain, int $now): array
 {
     $no = fn (string $why): array => ['ok' => false, 'why' => $why];
-    if (strlen($plain) !== OFFPRINT_PIGEONHOLE_PLAIN_BYTES) {
+    // The size says which kinds are possible, before anything is decoded: a form is the one kind of the larger size.
+    $big = strlen($plain) === OFFPRINT_PIGEONHOLE_FORM_BYTES;
+    if (!$big && strlen($plain) !== OFFPRINT_PIGEONHOLE_PLAIN_BYTES) {
         return $no('it is not the size a submission has');
     }
     $text = rtrim($plain, ' ');
     try {
-        // depth 4: the object, its fields, and one level more, so that a field that is a list is refused as that field
-        $d = json_decode($text, true, 4, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
-        $raw = json_decode($text, false, 4, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+        // A comment's depth is 4: the object, its fields, and one level more, so that a field that is a list is refused as
+        // that field. A form's is 5: its values hold lists, so one more again; a list in a list is then too deep.
+        // Everything is read at 5, so that a form sent at a comment's size is refused for its size below, and not for its
+        // depth; what is not a form is held to 4 just after.
+        $d = json_decode($text, true, 5, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+        $raw = json_decode($text, false, 5, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
     } catch (JsonException) {
         return $no('it is not JSON');
     }
@@ -68,8 +75,20 @@ function offprint_pigeonhole_check(string $plain, int $now): array
     if ($d['v'] !== 1) {
         return $no('its version is not 1');
     }
-    if ($d['kind'] !== 'comment' && $d['kind'] !== 'canary') {
+    if ($d['kind'] !== 'comment' && $d['kind'] !== 'canary' && $d['kind'] !== 'form') {
         return $no('its kind is not one this Offprint knows');
+    }
+    // A kind has one size: a form padded to a comment's size, or a comment to a form's, is not what its sender's browser
+    // makes, and is refused rather than read as the other.
+    if (($d['kind'] === 'form') !== $big) {
+        return $no('it is not the size its kind has');
+    }
+    if (!$big) {
+        try {
+            json_decode($text, true, 4, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+        } catch (JsonException) {
+            return $no('it is not JSON');
+        }
     }
     if (!is_string($d['id']) || preg_match('/\A[0-9a-f]{32}\z/D', $d['id']) !== 1) {
         return $no('its id is not 32 hex digits');
@@ -96,6 +115,9 @@ function offprint_pigeonhole_check(string $plain, int $now): array
             return $no('it has a field a canary does not have');
         }
         return offprint_pigeonhole_passed($d);
+    }
+    if ($d['kind'] === 'form') {
+        return offprint_pigeonhole_check_form($d, $raw->fields, $no);
     }
     $names = ['post_id', 'parent', 'author', 'email', 'url', 'content', 'hp', 'elapsed'];
     if (array_diff(array_map('strval', array_keys($f)), $names) !== []) {
@@ -143,6 +165,70 @@ function offprint_pigeonhole_check(string $plain, int $now): array
 }
 
 /**
+ * The fields of a form: its handler (the forms plugin that will take it) and form (which of that plugin's forms), the
+ * two a comment has as well (hidden field, seconds taken), and the values, by name. What a value means is the forms
+ * plugin's to decide, so an empty set of values passes; here a value is only text, or a list of text, of the right shape.
+ *
+ * @return array{ok:true,kind:string,json:string}|array{ok:false,why:string}
+ */
+function offprint_pigeonhole_check_form(array $d, object $rawFields, callable $no): array
+{
+    $f = $d['fields'];
+    $names = ['handler', 'form', 'hp', 'elapsed', 'values'];
+    if (array_diff(array_map('strval', array_keys($f)), $names) !== []) {
+        return $no('it has a field a form does not have');
+    }
+    if (array_diff($names, array_map('strval', array_keys($f))) !== []) {
+        return $no('it lacks a field a form has');
+    }
+    if (!is_string($f['handler']) || preg_match('/\A[a-z0-9-]{1,40}\z/D', $f['handler']) !== 1) {
+        return $no('its handler is not a name');
+    }
+    if (!is_string($f['form']) || preg_match('/\A[A-Za-z0-9_-]{1,40}\z/D', $f['form']) !== 1) {
+        return $no('its form is not a name');
+    }
+    // The hidden field and the seconds taken are a comment's, checked as they are there.
+    if (!is_string($f['hp'])) {
+        return $no('its hidden field is not text');
+    }
+    if (strlen($f['hp']) > 200) {
+        return $no('its hidden field is too long');
+    }
+    if (preg_match('/[\p{Cc}\x{2028}\x{2029}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $f['hp']) !== 0) {
+        return $no('its hidden field has a control character');
+    }
+    if (!is_int($f['elapsed']) || $f['elapsed'] < 0 || $f['elapsed'] > OFFPRINT_PIGEONHOLE_MAX_INT) {
+        return $no('its time taken is not a whole number');
+    }
+    // Read from the undecoded object: as an array an empty object is a list, and a name such as "0" a list's index.
+    $values = $rawFields->values;
+    if (!is_object($values)) {
+        return $no('its values are not an object');
+    }
+    $values = get_object_vars($values);
+    if (count($values) > 200) {
+        return $no('it has more values than a form may');
+    }
+    foreach ($values as $name => $value) {
+        if (preg_match('/\A[A-Za-z0-9_.-]{1,80}\z/D', (string) $name) !== 1) {
+            return $no("a value's name is not one");
+        }
+        $texts = is_array($value) && count($value) <= 100 ? $value : [$value];
+        foreach ($texts as $text) {
+            if (!is_string($text)) {
+                return $no('a value is neither text nor a list of text');
+            }
+            // A value may have line ends and tabs (it may be many lines); no other control character, and none of the
+            // characters that turn the direction of the text around it.
+            if (preg_match('/(?![\n\r\t])[\p{Cc}\x{2028}\x{2029}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $text) !== 0) {
+                return $no('a value has a control character');
+            }
+        }
+    }
+    return offprint_pigeonhole_passed($d);
+}
+
+/**
  * A submission that passed every check, as check's answer; unless its one line would be longer than what was sent.
  * The sorter and the import read a line with the same limit as this reads a submission, so a line that outgrew it
  * would pass here and fail there, every time: one such file would then stop every collection after it.
@@ -152,10 +238,16 @@ function offprint_pigeonhole_check(string $plain, int $now): array
 function offprint_pigeonhole_passed(array $d): array
 {
     $json = offprint_pigeonhole_line($d);
-    if (strlen($json) > OFFPRINT_PIGEONHOLE_PLAIN_BYTES) {
+    if (strlen($json) > offprint_pigeonhole_bytes($d['kind'])) {
         return ['ok' => false, 'why' => 'it is longer written out than a submission may be'];
     }
     return ['ok' => true, 'kind' => $d['kind'], 'json' => $json];
+}
+
+/** The size of what is sent, and so the most a line may be, of a kind. */
+function offprint_pigeonhole_bytes(string $kind): int
+{
+    return $kind === 'form' ? OFFPRINT_PIGEONHOLE_FORM_BYTES : OFFPRINT_PIGEONHOLE_PLAIN_BYTES;
 }
 
 /** A checked submission as one line of JSON: no line end inside it (JSON escapes them), nothing after it. */
@@ -163,10 +255,15 @@ function offprint_pigeonhole_line(array $d): string
 {
     // The keys in one order, whatever order they were sent in: what reads the line can tell its kind from its start.
     $fields = [];
-    foreach (['post_id', 'parent', 'author', 'email', 'url', 'content', 'hp', 'elapsed'] as $key) {
+    $keys = $d['kind'] === 'form' ? ['handler', 'form', 'hp', 'elapsed', 'values'] : ['post_id', 'parent', 'author', 'email', 'url', 'content', 'hp', 'elapsed'];
+    foreach ($keys as $key) {
         if (array_key_exists($key, $d['fields'])) {
             $fields[$key] = $d['fields'][$key];
         }
+    }
+    if (array_key_exists('values', $fields)) {
+        // an object always: as an array it would be written as a list when empty, or when its names are 0, 1, 2...
+        $fields['values'] = (object) $fields['values'];
     }
     $out = ['v' => $d['v'], 'kind' => $d['kind'], 'id' => $d['id'], 'ts' => $d['ts'], 'page' => $d['page'], 'fields' => $fields === [] ? new stdClass() : $fields];
     // (LINE_TERMINATORS: without it U+2028 and U+2029 are written as six bytes each for the three they were sent as.)
@@ -227,7 +324,7 @@ function offprint_pigeonhole_has_duplicate_key(string $json): bool
  */
 function offprint_pigeonhole_sort(array $d): array
 {
-    if (($d['kind'] ?? '') !== 'comment') {
+    if (($d['kind'] ?? '') !== 'comment' && ($d['kind'] ?? '') !== 'form') {
         return ['hold', ''];
     }
     $f = $d['fields'];
@@ -247,8 +344,8 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
     ini_set('display_errors', 'stderr');
     $verb = $argc === 2 ? $argv[1] : '';
     if ($verb === 'check') {
-        // one byte more than a submission, and no more: its size is decided before any of it is looked at
-        $plain = stream_get_contents(STDIN, OFFPRINT_PIGEONHOLE_PLAIN_BYTES + 1);
+        // one byte more than the largest submission, and no more: its size is decided before any of it is looked at
+        $plain = stream_get_contents(STDIN, OFFPRINT_PIGEONHOLE_FORM_BYTES + 1);
         $r = offprint_pigeonhole_check($plain === false ? '' : $plain, time());
         if (!$r['ok']) {
             fwrite(STDERR, $r['why'] . "\n");
@@ -258,10 +355,12 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
         exit(0);
     }
     if ($verb === 'sort') {
-        $line = stream_get_contents(STDIN, OFFPRINT_PIGEONHOLE_PLAIN_BYTES + 1);
+        $line = stream_get_contents(STDIN, OFFPRINT_PIGEONHOLE_FORM_BYTES + 1);
         $line = $line === false ? '' : rtrim($line, "\n");
-        // what check printed, checked again as it was: nothing else is sorted
-        $r = offprint_pigeonhole_check(str_pad($line, OFFPRINT_PIGEONHOLE_PLAIN_BYTES, ' '), time());
+        // what check printed, checked again as it was: nothing else is sorted. Padded to the size of the kind the line
+        // says it is (check's lines start the same way every time); a line of another kind than its start says fails there.
+        $size = str_starts_with($line, '{"v":1,"kind":"form",') ? OFFPRINT_PIGEONHOLE_FORM_BYTES : OFFPRINT_PIGEONHOLE_PLAIN_BYTES;
+        $r = offprint_pigeonhole_check(str_pad($line, $size, ' '), time());
         if (!$r['ok'] || $r['json'] !== $line) {
             fwrite(STDERR, "not a checked submission\n");
             exit(2);

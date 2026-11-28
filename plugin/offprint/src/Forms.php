@@ -64,8 +64,9 @@ final class Forms
      * would post everything they typed, readable, to the web server and whatever stands before it. So its address is
      * the pigeonhole's path, its method "dialog", its mark its own name (for the loader), and it is novalidate (the
      * script's checks, in the plugin's own words, are the ones a visitor sees). Each is taken out before it is set:
-     * taking one out takes every copy of it, and a browser reads only the first. bin/check-site refuses a page whose
-     * marked form is anything else.
+     * taking one out takes every copy of it, and a browser reads only the first. The comment form's mark is taken out
+     * too: the loader would read the form as the comment form. bin/check-site refuses a page whose marked form is
+     * anything else.
      *
      * '' for anything but one opening form tag, whole, or a handler or form that is not a name: such a form can't be
      * made safe, so it is not printed at all.
@@ -79,6 +80,7 @@ final class Forms
         }
         $html = new \WP_HTML_Tag_Processor(trim($tag));
         $html->next_tag();
+        $html->remove_attribute(Pigeonhole::FORM_MARK);
         foreach (array('action' => $settings['path'], 'method' => 'dialog', 'novalidate' => true, self::MARK => $name) as $attribute => $value) {
             $html->remove_attribute($attribute);
             $html->set_attribute($attribute, $value);
@@ -98,13 +100,17 @@ final class Forms
      * offprint_describe_form: the form's description, checked (Form_Description), kept for the footer, once a form (the
      * same form printed twice on a page shares one). One that is not a description of contract 1 is dropped: the
      * script would read a form by it wrongly. The page then says the form is not shown, and why (unsupported()), for
-     * the exporter's warning, when the description names a form at all.
+     * the exporter's warning, when the description names a form at all. A form is never both described and said not
+     * to be shown: the page has its description, and the script reads it by that, so a mark for it from another call
+     * (an earlier description that failed, say) is taken away.
      */
     public static function describe($description = null): void
     {
         $checked = Form_Description::checked($description);
         if (is_array($checked)) {
-            self::$described[$checked['handler'] . ':' . $checked['form']] ??= $checked;
+            $name = $checked['handler'] . ':' . $checked['form'];
+            self::$described[$name] ??= $checked;
+            unset(self::$unsupported[$name]);
         } elseif (is_array($description)) {
             self::unsupported($description['handler'] ?? '', $description['form'] ?? '', 'bad-description');
         }
@@ -114,6 +120,12 @@ final class Forms
     public static function described(): array
     {
         return array_values(self::$described);
+    }
+
+    /** Forgets every form kept: a page starts with none (each is its own request; PHPUnit runs many in one process). */
+    public static function reset(): void
+    {
+        self::$described = self::$unsupported = array();
     }
 
     /**
@@ -137,15 +149,18 @@ final class Forms
      * an element no browser shows, naming the form and why, and the exporter warns of it (Links::unsupported_forms()):
      * a form that is simply missing from the published page would otherwise go unseen. Kept for the footer, once a
      * form, as a description is: a block theme makes a page's content before it prints the page's first line, so
-     * anything printed here, as the content is made, would come before the doctype. Nothing for a handler, form or why
-     * that is not a name, since the warning says what the element says.
+     * anything printed here, as the content is made, would come before the doctype. Not for a form this page has a
+     * description of (see describe()), nor for a handler or form that is not a name (there is nothing to name). A why
+     * that is not words and dashes is the fixed word "unsupported", never the integration's own: the export's warning
+     * says what the element says, in a line of its report.
      */
     public static function unsupported($handler = '', $form = '', $why = ''): void
     {
         $name = Form_Description::name($handler, $form);
-        if ($name !== '' && is_string($why) && preg_match('/\A' . self::WHY . '\z/D', $why) === 1) {
-            self::$unsupported[$name] ??= $why;
+        if ($name === '' || isset(self::$described[$name])) {
+            return;
         }
+        self::$unsupported[$name] ??= is_string($why) && preg_match('/\A' . self::WHY . '\z/D', $why) === 1 ? $why : 'unsupported';
     }
 
     /** wp_footer: the element for each form this page did not show (see unsupported()). */

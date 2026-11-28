@@ -213,7 +213,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 717 tests
+composer install && vendor/bin/phpunit      # 729 tests
 node --test tests/*.test.js                 # 80 tests
 bash tests/check-site.test.sh               # 504
 bash tests/new.test.sh                      # 381
@@ -229,7 +229,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 366
 bash tests/fetch.test.sh                    # 381
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 496; needs Docker; not in CI
+bash tests/e2e.sh                           # 511; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/backup-real.sh                   # 15; needs the real age (brew install age); not in CI
 bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the real age; not in CI

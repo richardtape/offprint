@@ -868,8 +868,8 @@ check "pigeonhole: ... and it passes bin/check-site"           equals "$PH_CHECK
 FM_PLUGIN="$E2E_WP_CONTENT/plugins/forms-standin"
 mkdir -p "$FM_PLUGIN" && cp tests/fixtures/forms-standin/forms-standin.php tests/fixtures/forms-standin/chunk.js "$FM_PLUGIN/" && chmod -R a+rX "$FM_PLUGIN"
 wp plugin activate forms-standin >/dev/null
-# forms_contact: the page /contact/, with both forms
-forms_contact() { FM_CONTACT=$(wp post create --post_type=page --post_title=Contact --post_name=contact --post_status=publish --post_author=1 --post_content='[my-forms id="3"] [my-forms id="4"]' --porcelain); }
+# forms_contact: the page /contact/, with the three forms
+forms_contact() { FM_CONTACT=$(wp post create --post_type=page --post_title=Contact --post_name=contact --post_status=publish --post_author=1 --post_content='[my-forms id="3"] [my-forms id="4"] [my-forms id="5"]' --porcelain); }
 forms_contact
 run_export forms-none
 FM_PAGE="$E2E_EXPORT/forms-none/contact/index.html"; FM_HTML=$(cat "$FM_PAGE" 2>/dev/null)
@@ -976,6 +976,44 @@ wp plugin activate forms-standin >/dev/null
 forms_contact
 FM_BOTH=$(wp post create --post_title='Form and comments' --post_name=form-and-comments --post_status=publish --post_author=1 --comment_status=open --post_content='[my-forms id="3"] [my-forms id="3"]' --porcelain)
 check "forms: control: outside export mode the contract is not there"     equals "$(wp eval 'var_export(apply_filters("offprint_takes_forms", false));' 2>/dev/null)" false
+# Forms::form_tag as an integration may call it, with tags the stand-in never makes: WordPress's own HTML API, and the
+# pigeonhole's constants, as in export mode. One line each: the case, a tab, then "refused" or the tag made.
+FM_TAGS=$(wp eval-file - 2>&1 <<'PHP'
+<?php
+$refused = array(
+	'text after it' => array('<form>x', 'my-forms', '3'),
+	'text before it' => array('x<form>', 'my-forms', '3'),
+	'a comment before it' => array('<!-- --><form>', 'my-forms', '3'),
+	'two form tags' => array('<form><form>', 'my-forms', '3'),
+	'a closing tag' => array('</form>', 'my-forms', '3'),
+	'a tag not closed' => array('<form', 'my-forms', '3'),
+	'another element' => array('<div>', 'my-forms', '3'),
+	'nothing' => array('', 'my-forms', '3'),
+	'a handler that is not a name' => array('<form>', 'My Forms', '3'),
+	'a form that is not a name' => array('<form>', 'my-forms', '3 4'),
+);
+foreach ($refused as $name => $args) {
+	echo $name, "\t", Offprint\Forms::form_tag(...$args) === '' ? 'refused' : 'made', "\n";
+}
+echo "copies\t", Offprint\Forms::form_tag('<form method="post" METHOD="get" action="/a/" action="/b/" data-offprint-form="other:9" id="f">', 'my-forms', '3'), "\n";
+echo "comment mark\t", Offprint\Forms::form_tag('<form data-offprint-pigeonhole="1" id="f" DATA-OFFPRINT-PIGEONHOLE="2">', 'my-forms', '3'), "\n";
+PHP
+)
+for fm_case in 'text after it' 'text before it' 'a comment before it' 'two form tags' 'a closing tag' 'a tag not closed' 'another element' 'nothing' 'a handler that is not a name' 'a form that is not a name'; do
+  check "forms: the tag is refused, so the form is not printed: $fm_case" sh -c 'printf "%s\n" "$1" | grep -qxF "$2"' _ "$FM_TAGS" "$fm_case"$'\t'refused
+done
+# fm_tag_of CASE: the opening tag form_tag made for CASE
+fm_tag_of() { printf '%s\n' "$FM_TAGS" | awk -F'\t' -v c="$1" '$1 == c { print $2 }' | grep -o '^<form [^>]*>'; }
+FM_COPIES=$(fm_tag_of copies)
+# fm_count TEXT PATTERN: how many times PATTERN is in TEXT, in either letter case
+fm_count() { printf '%s' "$1" | grep -oi "$2" | wc -l | tr -d ' '; }
+check "forms: a tag with its method and address twice, and a mark of its own, keeps one of each, the tool's ($FM_COPIES)" \
+  equals "$(fm_count "$FM_COPIES" ' method=') $(fm_count "$FM_COPIES" ' action=') $(fm_count "$FM_COPIES" ' data-offprint-form=')" "1 1 1"
+check "forms: ... the method dialog, the path, and the form's own name" \
+  sh -c 'printf "%s" "$1" | grep -q "method=\"dialog\"" && printf "%s" "$1" | grep -q "action=\"/_pigeonhole\"" && printf "%s" "$1" | grep -q "data-offprint-form=\"my-forms:3\""' _ "$FM_COPIES"
+FM_MARKED=$(fm_tag_of 'comment mark')
+check "forms: a tag that carries the comment form's mark loses it, every copy ($FM_MARKED)" \
+  sh -c 'printf "%s" "$1" | grep -q "data-offprint-form=\"my-forms:3\"" && ! printf "%s" "$1" | grep -qi "data-offprint-pigeonhole"' _ "$FM_MARKED"
 check "forms: ... and the owner's own WordPress shows the plugin's form as it is" \
   contains "$(fetch_with "" /contact/)" '<form method="post" action="/contact/" id="my-forms-3" class="my-forms"><p id="field_3_1">'
 run_export forms-contract
@@ -1008,7 +1046,9 @@ check "forms: ... the page says so, and why"                   contains "$FM_HTM
 check "forms: ... after its doctype, which nothing comes before" \
   equals "$(php -r '$h = (string) file_get_contents($argv[1]); $d = stripos($h, "<!DOCTYPE html>"); $t = strpos($h, "<template data-offprint-form-unsupported"); echo $d !== false && $t !== false && $d < $t && trim(substr($h, 0, $d)) === "" ? "after" : "not";' "$FM_PAGE")" after
 check "forms: the export warns of it"                          contains "$EXPORT_OUT" "Warning: a form (my-forms:4) is not shown on the static site: has-a-captcha; first seen on $PUBLIC/contact/"
-check "forms: ... once"                                        equals "$(printf '%s\n' "$EXPORT_OUT" | grep -c 'is not shown on the static site')" 1
+check "forms: ... once"                                        equals "$(printf '%s\n' "$EXPORT_OUT" | grep -c 'a form (my-forms:4) is not shown on the static site')" 1
+check "forms: a description Offprint can't take is dropped, and the page says so" contains "$FM_HTML" '<template data-offprint-form-unsupported="my-forms:5" data-why="bad-description"></template>'
+check "forms: ... and the export warns of it"                  contains "$EXPORT_OUT" "Warning: a form (my-forms:5) is not shown on the static site: bad-description; first seen on $PUBLIC/contact/"
 check "forms: the exporter says nothing of the form made unable to post" lacks "$EXPORT_OUT" "a form posting to $PUBLIC/_pigeonhole"
 check "forms: ... nor of the form as the plugin wrote it, which no page has" lacks "$EXPORT_OUT" "a form posting to $PUBLIC/contact/"
 FM_BOTH_PAGE="$FM/form-and-comments/index.html"

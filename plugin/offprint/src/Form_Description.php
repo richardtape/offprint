@@ -38,6 +38,8 @@ final class Form_Description
 
     /** The attribute that names the form a block describes: the same as Forms::MARK, kept here so this file needs no other. */
     private const MARK = 'data-offprint-form';
+    /** The most inputs a description may name in all: as many values as a submission may hold (lib/pigeonhole.php). */
+    private const MAX_INPUTS = 200;
     /** An input's name: as a value's name in the envelope, which is what the script sends it under. */
     private const NAME = '[A-Za-z0-9_.-]{1,80}';
     private const TYPES = ['line', 'text', 'email', 'url', 'tel', 'number', 'one-of', 'any-of', 'check', 'same-as'];
@@ -109,6 +111,11 @@ final class Form_Description
             }
             $fields[] = $field;
         }
+        // The script sends a value under each name, and a submission holds no more values than this
+        // (lib/pigeonhole.php): a form that names more could never be collected.
+        if (count($names) > self::MAX_INPUTS) {
+            return 'it names more than 200 inputs in all';
+        }
 
         $says = self::exactly($d['says'], self::SAYS);
         if ($says === null) {
@@ -139,9 +146,12 @@ final class Form_Description
         if (is_array($c) && count($c) === 1 && ($c['type'] ?? null) === 'message') {
             $out['confirmation'] = ['type' => 'message'];
         } elseif (is_array($c) && count($c) === 2 && ($c['type'] ?? null) === 'redirect' && array_key_exists('to', $c)) {
-            // A path of the site's own, as lib/pigeonhole.php takes a submission's page: never another origin (//host),
-            // nor a whole address, where the browser would take a visitor who has just sent the form.
-            if (!is_string($c['to']) || strlen($c['to']) > 500 || preg_match('/\A\/(?!\/)[^\p{Cc}]*\z/Du', $c['to']) !== 1) {
+            // Where the browser takes a visitor who has just sent the form: a path of the site's own, as lib/pigeonhole.php
+            // takes a submission's page, and never one a browser reads as another origin. So not a whole address, not
+            // two slashes (//host), and no backslash anywhere: a browser reads a backslash in an http(s) address's path
+            // as a slash, so /\host is //host too.
+            if (!is_string($c['to']) || strlen($c['to']) > 500 || str_contains($c['to'], '\\')
+                || preg_match('/\A\/(?!\/)[^\p{Cc}]*\z/Du', $c['to']) !== 1) {
                 return "its confirmation's path is not a path on the site";
             }
             $out['confirmation'] = ['type' => 'redirect', 'to' => $c['to']];

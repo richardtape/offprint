@@ -107,13 +107,31 @@ final class FormDescriptionTest extends TestCase
 
     public function testAConfirmationMayRedirectToAPathOfTheSite(): void
     {
-        $d = self::with(['confirmation'], ['type' => 'redirect', 'to' => '/thanks/?from=contact']);
-        $this->assertSame($d, Form_Description::checked($d));
+        foreach (['/thanks/', '/thanks/?from=contact'] as $path) {
+            $d = self::with(['confirmation'], ['type' => 'redirect', 'to' => $path]);
+            $this->assertSame($d, Form_Description::checked($d));
+        }
     }
 
     public function testTwoHundredFieldsPass(): void
     {
         $d = self::with(['fields'], array_map(fn ($i) => ['name' => "input_$i", 'label' => "Field $i", 'type' => 'line'], range(1, 200)));
+        $this->assertSame($d, Form_Description::checked($d));
+    }
+
+    /** $names names in all: one field of 100 inputs, and a field of one name for each of the rest. */
+    private static function with_inputs(int $names): array
+    {
+        $fields = [['inputs' => array_map(fn ($i) => "input_0_$i", range(1, 100)), 'label' => 'Many', 'type' => 'any-of']];
+        foreach (range(1, $names - 100) as $i) {
+            $fields[] = ['name' => "input_$i", 'label' => "Field $i", 'type' => 'line'];
+        }
+        return self::with(['fields'], $fields);
+    }
+
+    public function testTwoHundredInputsInAllPass(): void
+    {
+        $d = self::with_inputs(200);
         $this->assertSame($d, Form_Description::checked($d));
     }
 
@@ -158,6 +176,7 @@ final class FormDescriptionTest extends TestCase
             'a mark that is not a class name' => [self::with(['marks', 'message'], 'my forms'), 'one of its marks is not a class name'],
             'a confirmation of another type' => [self::with(['confirmation'], ['type' => 'page']), 'its confirmation is not a message or a redirect'],
             'a redirect to another site' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => 'https://example.com/']), "its confirmation's path is not a path on the site"],
+            'more inputs in all than a submission takes' => [self::with_inputs(201), 'it names more than 200 inputs in all'],
             'longer than a description may be' => [
                 self::with(['fields', 3, 'options'], array_map(fn ($i) => str_pad((string) $i, 200, 'x'), range(1, 500))),
                 'it is longer than a description may be',
@@ -240,6 +259,11 @@ final class FormDescriptionTest extends TestCase
             'a redirect to a relative path' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => 'thanks/']), "its confirmation's path is not a path on the site"],
             'a redirect with a line end' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => "/thanks/\n"]), "its confirmation's path is not a path on the site"],
             'a redirect of 501 bytes' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => '/' . str_repeat('a', 500)]), "its confirmation's path is not a path on the site"],
+            // a browser reads a backslash in an address's path as a slash, so each of these is another origin
+            'a redirect with a backslash after the slash' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => '/\example.org/']), "its confirmation's path is not a path on the site"],
+            'a redirect with two backslashes after it' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => '/\\\\example.org/']), "its confirmation's path is not a path on the site"],
+            'a redirect with a backslash further on' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => '/thanks/\\x']), "its confirmation's path is not a path on the site"],
+            'a redirect to another host, as two slashes' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => '//example.org/']), "its confirmation's path is not a path on the site"],
         ];
     }
 

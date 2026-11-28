@@ -72,7 +72,9 @@ it went, from `var/status.json`.
 This is the part people ask about, and the part most likely to be extended.
 
 - **It starts from WordPress's own list** (`Seeds.php`): the home page, the main feed, `robots.txt`, and every
-  address WordPress's sitemap providers list.
+  address WordPress's sitemap providers list; and any address a plugin adds through the filter
+  `offprint_export_addresses` (files of its own that no page names, such as the parts a script loads as it runs),
+  each held to the site's own origin (`Seeds::extra()`).
 - **It follows every reference in what it saves** (`Links.php`): links and sources in pages, `url()` and `@import`
   in stylesheets, `import` in JavaScript modules, `<loc>` in sitemaps, and the `Sitemap:` lines of `robots.txt`.
   That last one is how a plugin that replaces WordPress's sitemaps is handled, without the tool knowing any
@@ -176,7 +178,8 @@ systemd was starting again every five. Both are fixed, and `tests/pigeonhole.tes
 stand-in `systemctl`; but no test starts the unit under a real systemd, so a new node or a new systemd can do the
 same again. After any change to the unit, or on a system it has not met, look at `systemctl status` a minute later.
 
-Also deferred until something needs it: a WordPress filter that lets a site add its own starting addresses.
+The WordPress filter that lets a plugin add starting addresses of its own, deferred until something needed it, is
+built (`offprint_export_addresses`, 28 November 2026): a forms plugin's script loads files no page names.
 
 ## Known gaps, as of 27 November 2026
 

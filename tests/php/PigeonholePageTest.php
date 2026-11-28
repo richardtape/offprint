@@ -62,6 +62,16 @@ final class PigeonholePageTest extends TestCase
         );
     }
 
+    public function testTheFieldNoPersonSeesIsTheCommentFormsAsItWas(): void
+    {
+        // The comment form has printed exactly this since it was built; a forms plugin's form is given the same.
+        $this->assertSame(
+            '<p style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden" aria-hidden="true">'
+            . '<label>Leave this field empty <input type="text" name="offprint_hp" value="" tabindex="-1" autocomplete="off"></label></p>',
+            Pigeonhole::hidden_field()
+        );
+    }
+
     public function testTheBlockHoldsExactlyThreeKeys(): void
     {
         $block = Pigeonhole::block(['path' => '/_pigeonhole', 'recipients' => [self::Q]]);

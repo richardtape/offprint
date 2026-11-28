@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) && PHP_SAPI !== 'cli' ) {
 }
 
 $offprint_files = array(
-	'Origin', 'Paths', 'Rules', 'Links', 'Pigeonhole', 'Export_Mode',
+	'Origin', 'Paths', 'Rules', 'Links', 'Pigeonhole', 'Form_Description', 'Forms', 'Export_Mode',
 	'Report', 'Output', 'Fetcher', 'Fetch', 'Seeds', 'Exporter', 'Import', 'Command',
 	'Status_View', 'Comments_View', 'Request', 'Admin_Bar',
 );

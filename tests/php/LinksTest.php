@@ -143,6 +143,37 @@ import y from "@wordpress/interactivity"; import {q} from "./d.js";';
         );
     }
 
+    public function test_unsupported_forms_are_the_marks_an_integration_leaves(): void
+    {
+        $this->assertSame([
+            ['form' => 'my-forms:4', 'why' => 'has-a-captcha'],
+            ['form' => 'my-forms:5', 'why' => 'bad-description'],
+            ['form' => 'my-forms:4', 'why' => 'has-a-captcha'],            // again: the exporter counts a form once
+        ], Links::unsupported_forms(
+            '<html><head><template data-offprint-form-unsupported="my-forms:4" data-why="has-a-captcha"></template></head><body>'
+            . '<p>Contact</p><template data-offprint-form-unsupported="my-forms:5" data-why="bad-description"></template>'
+            . '<div><template data-offprint-form-unsupported="my-forms:4" data-why="has-a-captcha"></template></div></body></html>'
+        ));
+        $this->assertSame([], Links::unsupported_forms('<p>none</p>'));
+        $this->assertSame([], Links::unsupported_forms(''));
+    }
+
+    public function test_unsupported_forms_read_only_a_mark_that_names_a_form_and_why_in_words(): void
+    {
+        $this->assertSame([['form' => 'my-forms:3', 'why' => 'a-0']], Links::unsupported_forms(
+            '<template data-offprint-form-unsupported="my-forms:6" data-why="Has a captcha"></template>'          // why: not a slug
+            . '<template data-offprint-form-unsupported="my-forms:6" data-why="has-a-captcha<b>"></template>'
+            . '<template data-offprint-form-unsupported="my-forms:6" data-why="' . str_repeat('a', 61) . '"></template>'
+            . '<template data-offprint-form-unsupported="my-forms:6" data-why=""></template>'
+            . '<template data-offprint-form-unsupported="my-forms:6"></template>'                                  // no why
+            . '<template data-offprint-form-unsupported="my-forms" data-why="x"></template>'                      // no form
+            . '<template data-offprint-form-unsupported="My-Forms:6" data-why="x"></template>'                    // not a handler
+            . '<template data-offprint-form-unsupported="my-forms:6:7" data-why="x"></template>'
+            . '<div data-offprint-form-unsupported="my-forms:6" data-why="x"></div>'                              // not a template
+            . '<template data-offprint-form-unsupported="my-forms:3" data-why="a-0"></template>'
+        ));
+    }
+
     public function test_resolve(): void
     {
         $this->assertSame('https://blog.example.com/dir/new/', Links::resolve('../new/', self::B));

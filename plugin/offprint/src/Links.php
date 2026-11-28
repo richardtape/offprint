@@ -176,6 +176,32 @@ final class Links
         return $forms;
     }
 
+    /**
+     * Each form a forms plugin's integration said it can't show on the static site (Forms::unsupported()), as the
+     * element it left in the page says it: the form, HANDLER:FORM, and why, in letters, digits and dashes. A mark
+     * whose form or why is anything else is not read: the exporter's warning says both, in a line of its report.
+     *
+     * @return array<int, array{form: string, why: string}>
+     */
+    public static function unsupported_forms(string $html): array
+    {
+        // (Most pages have none, and are not parsed again for it.)
+        $doc = stripos($html, Forms::UNSUPPORTED_MARK) === false ? null : self::load($html);
+        if ($doc === null) {
+            return [];
+        }
+        $found = [];
+        foreach ($doc->getElementsByTagName('template') as $el) {
+            $form = $el->getAttribute(Forms::UNSUPPORTED_MARK);
+            $why = $el->getAttribute('data-why');
+            if (preg_match('/\A' . Form_Description::HANDLER . ':' . Form_Description::FORM . '\z/D', $form) === 1
+                && preg_match('/\A' . Forms::WHY . '\z/D', $why) === 1) {
+                $found[] = ['form' => $form, 'why' => $why];
+            }
+        }
+        return $found;
+    }
+
     private static function load(string $html): ?DOMDocument
     {
         if (trim($html) === '') {

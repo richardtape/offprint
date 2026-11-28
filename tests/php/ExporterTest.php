@@ -484,6 +484,42 @@ final class ExporterTest extends TestCase
         );
     }
 
+    public function test_a_forms_plugins_form_made_unable_to_post_is_not_warned_about_as_the_comment_form_is_not(): void
+    {
+        // A form a forms plugin made through Offprint's contract (Forms::form_tag): the comment form's path and method.
+        $form = '<form method="dialog" action="/_pigeonhole" id="my-forms-3" data-offprint-form="my-forms:3" novalidate>'
+            . '<input name="input_1"><button type="submit">Send</button></form>';
+        $this->fetcher->routes[self::O . '/'] = self::page("<a href=\"/contact/\">contact</a>$form");
+        $this->fetcher->routes[self::O . '/contact/'] = self::page("$form$form");
+        $exporter = new Exporter(self::O, $this->fetcher, 'wp.local', self::SECRET, 20000, self::O . '/_pigeonhole');
+        $report = $exporter->run($this->out, new Seeds([self::O . '/']));
+        $this->assertSame([], $report->errors);
+        $this->assertSame([], $report->warnings);
+    }
+
+    public function test_a_form_its_plugin_could_not_show_is_one_warning_however_many_pages_hold_it(): void
+    {
+        $mark = '<template data-offprint-form-unsupported="my-forms:3" data-why="has-a-captcha"></template>';
+        $report = $this->export([
+            '/' => self::page("<a href=\"/a/\">a</a><a href=\"/b/\">b</a>$mark"),
+            '/a/' => self::page("$mark$mark"),
+            '/b/' => self::page('<template data-offprint-form-unsupported="my-forms:4" data-why="bad-description"></template>'
+                . '<template data-offprint-form-unsupported="my-forms:3" data-why="another-why"></template>'),
+        ]);
+        $this->assertSame([], $report->errors);
+        $this->assertSame([
+            'a form (my-forms:3) is not shown on the static site: has-a-captcha; first seen on ' . self::O . '/',
+            'a form (my-forms:4) is not shown on the static site: bad-description; first seen on ' . self::O . '/b/',
+        ], $report->warnings);
+    }
+
+    public function test_a_form_not_shown_on_the_404_page_says_so(): void
+    {
+        $this->fetcher->missing['body'] = '<template data-offprint-form-unsupported="my-forms:3" data-why="has-a-captcha"></template>';
+        $report = $this->export(['/' => self::page('<p>Home</p>')]);
+        $this->assertSame(['a form (my-forms:3) is not shown on the static site: has-a-captcha; first seen on the 404 page'], $report->warnings);
+    }
+
     /** @return array<string, array> */
     private function routes_with_forms(string $comment): array
     {

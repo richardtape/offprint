@@ -15,7 +15,8 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  * which a browser does nothing with outside a dialog. Only the script sends, and only what it has encrypted; a visitor
  * whose browser never ran it sends nothing, least of all their name, address and words in the clear. Only for a site whose site.json has a "pigeonhole" block: the
  * compose file hands its path and keys to WordPress as two constants, and without them export mode closes every
- * post's comments as it always has.
+ * post's comments as it always has. A form made with a forms plugin is Forms.php's, and shares the block, the loader
+ * and the field no person sees.
  *
  * WordPress can ignore or alter anything printed here. What makes the published page right is bin/check-site, on the
  * Mac: it refuses a page whose path or keys are not exactly site.json's, and a script that is not the tool's own.
@@ -125,7 +126,7 @@ final class Pigeonhole
         // No avatars: each one has every reader's browser ask another site for an image named after a hash of a
         // commenter's email address.
         add_filter('pre_option_show_avatars', array(self::class, 'zero'), PHP_INT_MAX);
-        add_action('wp_footer', array(self::class, 'print_block'), PHP_INT_MAX);
+        // (The block and the loader, print_block, are hooked by Export_Mode: a page may show a forms plugin's form too.)
     }
 
     public static function zero(): string
@@ -199,9 +200,18 @@ final class Pigeonhole
      */
     public static function print_in_form(): void
     {
-        echo '<p style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden" aria-hidden="true">'
-            . '<label>Leave this field empty <input type="text" name="' . self::HIDDEN_FIELD . '" value="" tabindex="-1" autocomplete="off"></label></p>';
+        echo self::hidden_field();
         echo '<noscript><p>Comments on this site need JavaScript: a comment is encrypted in your browser before it is sent. Without it, this form sends nothing.</p></noscript>';
+    }
+
+    /**
+     * The field no person sees (out of sight, and out of reach of the keyboard), as a comment form holds it, and a
+     * form made with a forms plugin (Forms::form_tag()).
+     */
+    public static function hidden_field(): string
+    {
+        return '<p style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden" aria-hidden="true">'
+            . '<label>Leave this field empty <input type="text" name="' . self::HIDDEN_FIELD . '" value="" tabindex="-1" autocomplete="off"></label></p>';
     }
 
     /**
@@ -221,14 +231,24 @@ final class Pigeonhole
         return $html->get_updated_html();
     }
 
-    /** wp_footer: the block and the loader, on a page that shows an open comment form, and nowhere else. */
+    /**
+     * wp_footer: the block and the loader, once, on a page that shows an open comment form or a form a forms plugin
+     * described (Forms), and nowhere else; then each such form's description, after them.
+     */
     public static function print_block(): void
     {
         $settings = self::settings();
-        if ($settings === null || !is_singular() || !comments_open(get_queried_object_id())) {
+        if ($settings === null) {
+            return;
+        }
+        $forms = Forms::described();
+        if ($forms === array() && (!is_singular() || !comments_open(get_queried_object_id()))) {
             return;
         }
         echo self::block($settings), "\n";
         echo '<script type="module" src="' . esc_url(WPMU_PLUGIN_URL . '/offprint/pigeonhole-loader.js') . '"></script>', "\n";
+        foreach ($forms as $description) {
+            echo Form_Description::block($description), "\n";
+        }
     }
 }

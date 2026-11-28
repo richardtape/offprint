@@ -89,6 +89,12 @@ final class Export_Mode
         } else {
             add_filter('comments_open', '__return_false', PHP_INT_MAX);
         }
+        // A site with a pigeonhole can show a forms plugin's form too, through the hooks Forms.php answers (whether or
+        // not it takes comments). A page with either carries the pigeonhole's block and the loader, once.
+        if (Pigeonhole::settings() !== null) {
+            Forms::boot_export();
+            add_action('wp_footer', array(Pigeonhole::class, 'print_block'), PHP_INT_MAX);
+        }
         add_filter('pings_open', '__return_false', PHP_INT_MAX);
         // WordPress makes a link of each bare address in a comment's words as it shows them (make_clickable, one of
         // its own filters on comment_text). For a comment that came through the pigeonhole that is a link nothing

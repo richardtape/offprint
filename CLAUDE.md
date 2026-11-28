@@ -64,6 +64,10 @@ os/darwin/secret              a named secret of a site's in the login Keychain (
 plugin/                       the WordPress plugin: offprint.php, offprint/{admin-bar.css,admin-bar.js,src/*.php};
                               src/Import.php is wp offprint import-submission, which makes a held comment of one
                               checked submission; src/Pigeonhole.php is the comment form on an exported page;
+                              src/Forms.php is the forms contract, the hooks a forms plugin's integration calls (its
+                              form's tag made unable to post, its description, its confirmation, a form it can't
+                              show), and src/Form_Description.php a form's description held to its contract (no
+                              WordPress function); src/Seeds.php's offprint_export_addresses takes a plugin's own files;
                               src/Comments_View.php is what the admin bar says of comments (counts and times);
                               offprint/pigeonhole.js and pigeonhole-loader.js are the scripts that page loads, built
                               and committed (never edited by hand)
@@ -96,6 +100,8 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               hashes; tests/pigeonhole-real.sh builds them again from a clean install and opens what
                               they encrypt with the real age (not in CI);
                               tests/fixtures/adapters/workflow is an adapter outside the tool, for tests/publish.test.sh;
+                              tests/fixtures/forms-standin is a forms plugin's integration (the handler my-forms), for
+                              tests/e2e.sh;
                               tests/fixtures/age-standin is the stand-in age every suite that publishes puts first on
                               the PATH, and tests/backup-real.sh runs the real age the same ways (not in CI);
                               tests/e2e-setup.sh is the throwaway WordPress (compose project offprint-e2e) that e2e.sh and
@@ -207,7 +213,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 600 tests
+composer install && vendor/bin/phpunit      # 711 tests
 node --test tests/*.test.js                 # 80 tests
 bash tests/check-site.test.sh               # 504
 bash tests/new.test.sh                      # 381
@@ -223,7 +229,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 366
 bash tests/fetch.test.sh                    # 381
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 456; needs Docker; not in CI
+bash tests/e2e.sh                           # 496; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/backup-real.sh                   # 15; needs the real age (brew install age); not in CI
 bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the real age; not in CI

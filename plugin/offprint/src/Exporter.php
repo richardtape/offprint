@@ -63,6 +63,8 @@ final class Exporter
     private array $refused = [];
     /** @var array<string, array{0: string, 1: string, 2: int}> Form => [action, first page with it, pages with it]. */
     private array $forms = [];
+    /** @var array<string, array{0: string, 1: string}> A form its plugin did not show (HANDLER:FORM) => [why, first page that said so]. */
+    private array $unsupported = [];
     /** @var array<string, array{0: string, 1: int}> key() of an address the export may fetch => [first page linking to it, pages linking to it]. */
     private array $linked = [];
     /** @var array<string, string> key() => address, of each feed that was fetched and not exported (any but the main one). */
@@ -83,9 +85,10 @@ final class Exporter
      * @param string $secret       Export mode's secret. Neither may appear in a written file.
      * @param int    $max_requests The most requests one export makes.
      * @param string $accepted_post The address of the one form that works on the static site though nothing there
-     *                              takes a form (a site's pigeonhole: its comment form, which can't post by itself,
-     *                              method "dialog", and whose script sends what it holds), or none. That form gets
-     *                              no warning; one that would post or get that address still does.
+     *                              takes a form (a site's pigeonhole: its comment form, and a forms plugin's form
+     *                              made through Forms, which can't post by themselves, method "dialog", and whose
+     *                              script sends what they hold), or none. Such a form gets no warning; one that
+     *                              would post or get that address still does.
      */
     public function __construct(
         string $public_origin,
@@ -104,7 +107,7 @@ final class Exporter
     {
         $this->report = new Report();
         $this->queue = new SplQueue();
-        $this->seen = $this->accounted = $this->handoffs = $this->refused = $this->forms = $this->linked = $this->skipped_feeds = [];
+        $this->seen = $this->accounted = $this->handoffs = $this->refused = $this->forms = $this->unsupported = $this->linked = $this->skipped_feeds = [];
         $this->robots = $this->robots_failed = [];
         $this->robots_saved = false;
         $this->requests = 0;
@@ -184,6 +187,11 @@ final class Exporter
                 "a form posting to %s is on %d %s, first seen on %s; it won't work on the static site",
                 $action, $pages, $pages === 1 ? 'page' : 'pages', $page
             ));
+        }
+        // A form a forms plugin left out of the page, because the static site can't do what it needs: without a word
+        // here, a form that is simply missing from the published site would go unseen.
+        foreach ($this->unsupported as $form => [$why, $page]) {
+            $this->report->warning("a form ($form) is not shown on the static site: $why; first seen on $page");
         }
         // A feed not exported is like a refused address: a page linking to it gets the same warning, and so does
         // robots.txt naming it as a sitemap.
@@ -347,6 +355,9 @@ final class Exporter
             $text = (string) stream_get_contents($body);
             if ($html) {
                 $this->note_forms(Links::forms($text, $base), $page);
+                foreach (Links::unsupported_forms($text) as ['form' => $form, 'why' => $why]) {
+                    $this->unsupported[$form] ??= [$why, $page];
+                }
             }
             foreach ($extract($text, $base) as $link) {
                 $this->consider($link, $page);

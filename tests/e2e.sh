@@ -859,6 +859,34 @@ PH_CHECK=$?
 [ "$PH_CHECK" = 0 ] || printf '%s\n' "$CHECK_OUT" | head -8 | sed 's/^/    pigeonhole check: /'
 check "pigeonhole: ... and it passes bin/check-site"           equals "$PH_CHECK" 0
 
+# --- a forms plugin's form, on a site with no pigeonhole --------------------------------------------------------------
+# tests/fixtures/forms-standin is a forms plugin's integration with Offprint's forms contract (Forms.php): the handler
+# my-forms, its form 3 by a shortcode, and its form 4, which it can't show on a static site. On a site with no
+# pigeonhole none of the contract is hooked (each filter gives back what it was given), so it prints both forms as a
+# forms plugin does, and nothing of Offprint's is added. Its one other hook, a file of its own to export
+# (offprint_export_addresses), is any site's.
+FM_PLUGIN="$E2E_WP_CONTENT/plugins/forms-standin"
+mkdir -p "$FM_PLUGIN" && cp tests/fixtures/forms-standin/forms-standin.php tests/fixtures/forms-standin/chunk.js "$FM_PLUGIN/" && chmod -R a+rX "$FM_PLUGIN"
+wp plugin activate forms-standin >/dev/null
+# forms_contact: the page /contact/, with both forms
+forms_contact() { FM_CONTACT=$(wp post create --post_type=page --post_title=Contact --post_name=contact --post_status=publish --post_author=1 --post_content='[my-forms id="3"] [my-forms id="4"]' --porcelain); }
+forms_contact
+run_export forms-none
+FM_PAGE="$E2E_EXPORT/forms-none/contact/index.html"; FM_HTML=$(cat "$FM_PAGE" 2>/dev/null)
+check "forms, no pigeonhole: the export succeeds"             equals "$EXPORT_STATUS" 0
+[ "$EXPORT_STATUS" = 0 ] || printf '%s\n%s\n' "$EXPORT_OUT" "$EXPORT_ERR" | grep -i error | head -8 | sed 's/^/    forms, no pigeonhole export: /'
+check "forms, no pigeonhole: the plugin's own form is on the page, untouched" contains "$FM_HTML" '<form method="post" action="/contact/" id="my-forms-3" class="my-forms"><p id="field_3_1">'
+check "forms, no pigeonhole: ... and its other form, as the plugin shows it" contains "$FM_HTML" '<form method="post" action="/contact/" id="my-forms-4" class="my-forms"><input name="input_1">'
+check "forms, no pigeonhole: nothing of Offprint's is added to either" sh -c "! grep -q 'data-offprint-form\|offprint_hp\|This form needs JavaScript' '$FM_PAGE'"
+check "forms, no pigeonhole: no description"                  lacks "$FM_HTML" 'class="offprint-form"'
+check "forms, no pigeonhole: no block, no loader"             sh -c "! grep -q 'offprint-pigeonhole\|pigeonhole-loader' '$FM_PAGE'"
+check "forms, no pigeonhole: the export warns of the form, as of any that posts" contains "$EXPORT_OUT" "Warning: a form posting to $PUBLIC/contact/ is on "
+check "forms, no pigeonhole: ... and of no form not shown"    lacks "$EXPORT_OUT" 'is not shown on the static site'
+check "forms, no pigeonhole: the file the plugin named, which no page does, is exported, as it is" \
+  cmp -s "$E2E_EXPORT/forms-none/wp-content/plugins/forms-standin/chunk.js" tests/fixtures/forms-standin/chunk.js
+check "forms, no pigeonhole: ... and the address on another site it named was dropped, not an error" lacks "$EXPORT_OUT" 'elsewhere.js'
+wp post delete "$FM_CONTACT" --force >/dev/null; wp plugin deactivate forms-standin >/dev/null
+
 # --- comment forms on the exported pages (a site with a pigeonhole) -------------------------------------------------
 # WordPress takes the pigeonhole's path and keys when its container is made, so it is made again here with them (the
 # compose file turns the two into constants). Then a post that takes comments shows WordPress's own form, pointed at
@@ -937,6 +965,60 @@ run_export forms-users
 check "comment forms: users only: the export succeeds"         equals "$EXPORT_STATUS" 0
 check "comment forms: users only: no form, no block, no link to the login page" sh -c "! grep -rq '/_pigeonhole\|offprint-pigeonhole\|wp-login' '$E2E_EXPORT/forms-users/takes-comments/index.html'"
 wp option update comment_registration 0 >/dev/null
+
+# --- a forms plugin's form, on a site with a pigeonhole (the forms contract) -----------------------------------------
+# The stand-in again (tests/fixtures/forms-standin), now that the site has a pigeonhole: in export mode it hands
+# Offprint each form's tag and describes the form, and says which form it can't show. The tag comes back unable to post
+# (the method dialog, the path, the mark, the field no person sees); the page carries the pigeonhole's block and the
+# loader once, whether it has a comment form, forms, or both, then one description for each form; and the export warns
+# of the form not shown. (What bin/check-site holds such a page to is tested in tests/check-site.test.sh.)
+wp plugin activate forms-standin >/dev/null
+forms_contact
+FM_BOTH=$(wp post create --post_title='Form and comments' --post_name=form-and-comments --post_status=publish --post_author=1 --comment_status=open --post_content='[my-forms id="3"] [my-forms id="3"]' --porcelain)
+check "forms: control: outside export mode the contract is not there"     equals "$(wp eval 'var_export(apply_filters("offprint_takes_forms", false));' 2>/dev/null)" false
+check "forms: ... and the owner's own WordPress shows the plugin's form as it is" \
+  contains "$(fetch_with "" /contact/)" '<form method="post" action="/contact/" id="my-forms-3" class="my-forms"><p id="field_3_1">'
+run_export forms-contract
+FM="$E2E_EXPORT/forms-contract"; FM_PAGE="$FM/contact/index.html"; FM_HTML=$(cat "$FM_PAGE" 2>/dev/null)
+check "forms: the export succeeds"                             equals "$EXPORT_STATUS" 0
+[ "$EXPORT_STATUS" = 0 ] || printf '%s\n%s\n' "$EXPORT_OUT" "$EXPORT_ERR" | grep -i error | head -8 | sed 's/^/    forms export: /'
+FM_FORM=$(grep -o '<form [^>]*data-offprint-form="my-forms:3"[^>]*>' "$FM_PAGE" | head -1)
+check "forms: the plugin's form is on the page, marked with its name ($FM_FORM)" test -n "$FM_FORM"
+check "forms: ... unable to post by itself: its method is dialog" contains "$FM_FORM" 'method="dialog"'
+check "forms: ... its address the path"                       contains "$FM_FORM" 'action="/_pigeonhole"'
+check "forms: ... novalidate"                                  contains "$FM_FORM" ' novalidate'
+check "forms: ... its own id and class kept, for the plugin's scripts and styles" sh -c 'printf "%s" "$1" | grep -q "id=\"my-forms-3\"" && printf "%s" "$1" | grep -q "class=\"my-forms\""' _ "$FM_FORM"
+check "forms: ... the field no person sees, just inside it"    contains "$FM_HTML" "$FM_FORM"'<p style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden" aria-hidden="true"><label>Leave this field empty <input type="text" name="offprint_hp" value="" tabindex="-1" autocomplete="off"></label></p>'
+check "forms: ... then a line for a reader without scripts"    contains "$FM_HTML" 'autocomplete="off"></label></p><noscript><p>This form needs JavaScript: what you write is encrypted in your browser before it is sent. Without it, this form sends nothing.</p></noscript><p id="field_3_1">'
+check "forms: ... and no form on the page posts"               sh -c "! grep -Eiq \"<form [^>]*method=['\\\"]?post\" '$FM_PAGE'"
+check "forms: its confirmation is on the page, hidden, marked with the form's name" contains "$FM_HTML" '<div hidden data-offprint-form-confirmation="my-forms:3"><p>Thanks: it has been sent.</p></div>'
+# DESC: how many descriptions the page has, the first one's form, and whether it is one Form_Description passes, unchanged
+FM_DESC=$(php -r 'require $argv[2] . "/plugin/offprint/src/Form_Description.php";
+  preg_match_all("~<script type=\"application/json\" class=\"offprint-form\" data-offprint-form=\"([^\"]*)\">(.*?)</script>~s", (string) file_get_contents($argv[1]), $m);
+  $d = json_decode($m[2][0] ?? "", true);
+  echo count($m[1]), " ", $m[1][0] ?? "-", " ", is_array($d) && Offprint\Form_Description::checked($d) === $d ? count($d["fields"]) . " fields, as checked" : "not as checked";' "$FM_PAGE" "$TOOL")
+check "forms: the page has one description, the plugin's, as checked ($FM_DESC)" equals "$FM_DESC" '1 my-forms:3 4 fields, as checked'
+check "forms: the page has no comment form (comments are closed on it), and still the block, exactly" contains "$FM_HTML" "$PG_BLOCK"
+check "forms: ... once"                                        equals "$(grep -o 'id="offprint-pigeonhole"' "$FM_PAGE" | wc -l | tr -d ' ')" 1
+check "forms: ... and the loader, once"                        equals "$(grep -oF "<script type=\"module\" src=\"$PUBLIC/wp-content/mu-plugins/offprint/pigeonhole-loader.js\"></script>" "$FM_PAGE" | wc -l | tr -d ' ')" 1
+check "forms: ... the description after both" \
+  equals "$(php -r '$h = (string) file_get_contents($argv[1]); $a = strpos($h, "id=\"offprint-pigeonhole\""); $b = strpos($h, "pigeonhole-loader.js"); $c = strpos($h, "class=\"offprint-form\""); echo $a !== false && $b !== false && $c !== false && $a < $b && $b < $c ? "in order" : "not";' "$FM_PAGE")" "in order"
+check "forms: the form it can't show is not on the page"       lacks "$FM_HTML" 'my-forms-4'
+check "forms: ... the page says so, and why"                   contains "$FM_HTML" '<template data-offprint-form-unsupported="my-forms:4" data-why="has-a-captcha"></template>'
+check "forms: ... after its doctype, which nothing comes before" \
+  equals "$(php -r '$h = (string) file_get_contents($argv[1]); $d = stripos($h, "<!DOCTYPE html>"); $t = strpos($h, "<template data-offprint-form-unsupported"); echo $d !== false && $t !== false && $d < $t && trim(substr($h, 0, $d)) === "" ? "after" : "not";' "$FM_PAGE")" after
+check "forms: the export warns of it"                          contains "$EXPORT_OUT" "Warning: a form (my-forms:4) is not shown on the static site: has-a-captcha; first seen on $PUBLIC/contact/"
+check "forms: ... once"                                        equals "$(printf '%s\n' "$EXPORT_OUT" | grep -c 'is not shown on the static site')" 1
+check "forms: the exporter says nothing of the form made unable to post" lacks "$EXPORT_OUT" "a form posting to $PUBLIC/_pigeonhole"
+check "forms: ... nor of the form as the plugin wrote it, which no page has" lacks "$EXPORT_OUT" "a form posting to $PUBLIC/contact/"
+FM_BOTH_PAGE="$FM/form-and-comments/index.html"
+check "forms and comments: a post with both has the comment form, marked" equals "$(grep -o '<form [^>]*data-offprint-pigeonhole' "$FM_BOTH_PAGE" | wc -l | tr -d ' ')" 1
+check "forms and comments: ... the plugin's form twice"        equals "$(grep -o '<form [^>]*data-offprint-form="my-forms:3"' "$FM_BOTH_PAGE" | wc -l | tr -d ' ')" 2
+check "forms and comments: ... one description for the two"    equals "$(grep -o 'class="offprint-form"' "$FM_BOTH_PAGE" | wc -l | tr -d ' ')" 1
+check "forms and comments: ... the block, exactly, once"       equals "$(grep -oF "$PG_BLOCK" "$FM_BOTH_PAGE" | wc -l | tr -d ' ')" 1
+check "forms and comments: ... and the loader once"            equals "$(grep -o 'pigeonhole-loader.js' "$FM_BOTH_PAGE" | wc -l | tr -d ' ')" 1
+check "forms and comments: ... and no form there posts"        sh -c "! grep -Eiq \"<form [^>]*method=['\\\"]?post\" '$FM_BOTH_PAGE'"
+wp post delete "$FM_CONTACT" "$FM_BOTH" --force >/dev/null; wp plugin deactivate forms-standin >/dev/null; rm -rf "$FM_PLUGIN"
 
 # --- the admin bar, for a site that takes comments ---------------------------------------------------------------
 # How many comments the Mac has fetched and not opened, when, and how the last check went (from two small files the

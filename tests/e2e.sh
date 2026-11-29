@@ -998,11 +998,33 @@ foreach ($refused as $name => $args) {
 }
 echo "copies\t", Offprint\Forms::form_tag('<form method="post" METHOD="get" action="/a/" action="/b/" data-offprint-form="other:9" id="f">', 'my-forms', '3'), "\n";
 echo "comment mark\t", Offprint\Forms::form_tag('<form data-offprint-pigeonhole="1" id="f" DATA-OFFPRINT-PIGEONHOLE="2">', 'my-forms', '3'), "\n";
+// a form the page has said it does not show (an integration describes a form before it asks for its tag)
+$said = array(
+	'a form said not to be shown' => function () { Offprint\Forms::unsupported('my-forms', '3', 'has-a-captcha'); },
+	'a form whose description was not taken' => function () { Offprint\Forms::describe(array('handler' => 'my-forms', 'form' => '3', 'contract' => 2)); },
+	'another form said not to be shown' => function () { Offprint\Forms::unsupported('my-forms', '4', 'has-a-captcha'); },
+);
+foreach ($said as $name => $before) {
+	Offprint\Forms::reset();
+	$before();
+	echo $name, "\t", Offprint\Forms::form_tag('<form>', 'my-forms', '3') === '' ? 'refused' : 'made', "\n";
+}
+Offprint\Forms::reset();
+// WordPress answering a feed (as when the export asks for /feed/): no form, and no words a form shows once sent
+$GLOBALS['wp_query']->is_feed = true;
+echo "in a feed\t", Offprint\Forms::form_tag('<form>', 'my-forms', '3') === '' ? 'refused' : 'made', "\n";
+echo "its words in a feed\t", Offprint\Forms::confirmation('<p>Thanks.</p>', 'my-forms', '3') === '' ? 'refused' : 'made', "\n";
+$GLOBALS['wp_query']->is_feed = false;
+echo "its words on a page\t", Offprint\Forms::confirmation('<p>Thanks.</p>', 'my-forms', '3') === '' ? 'refused' : 'made', "\n";
 PHP
 )
-for fm_case in 'text after it' 'text before it' 'a comment before it' 'two form tags' 'a closing tag' 'a tag not closed' 'another element' 'nothing' 'a handler that is not a name' 'a form that is not a name'; do
+for fm_case in 'text after it' 'text before it' 'a comment before it' 'two form tags' 'a closing tag' 'a tag not closed' 'another element' 'nothing' 'a handler that is not a name' 'a form that is not a name' \
+  'a form said not to be shown' 'a form whose description was not taken' 'in a feed'; do
   check "forms: the tag is refused, so the form is not printed: $fm_case" sh -c 'printf "%s\n" "$1" | grep -qxF "$2"' _ "$FM_TAGS" "$fm_case"$'\t'refused
 done
+check "forms: ... but a form beside one not shown is printed" sh -c 'printf "%s\n" "$1" | grep -qxF "$2"' _ "$FM_TAGS" 'another form said not to be shown'$'\t'made
+check "forms: no words a form shows once sent, in a feed"       sh -c 'printf "%s\n" "$1" | grep -qxF "$2"' _ "$FM_TAGS" 'its words in a feed'$'\t'refused
+check "forms: ... and the same words, on a page"               sh -c 'printf "%s\n" "$1" | grep -qxF "$2"' _ "$FM_TAGS" 'its words on a page'$'\t'made
 # fm_tag_of CASE: the opening tag form_tag made for CASE
 fm_tag_of() { printf '%s\n' "$FM_TAGS" | awk -F'\t' -v c="$1" '$1 == c { print $2 }' | grep -o '^<form [^>]*>'; }
 FM_COPIES=$(fm_tag_of copies)
@@ -1059,15 +1081,21 @@ check "forms and comments: ... one description for the two"    equals "$(grep -o
 check "forms and comments: ... the block, exactly, once"       equals "$(grep -oF "$PG_BLOCK" "$FM_BOTH_PAGE" | wc -l | tr -d ' ')" 1
 check "forms and comments: ... and the loader once"            equals "$(grep -o 'pigeonhole-loader.js' "$FM_BOTH_PAGE" | wc -l | tr -d ' ')" 1
 check "forms and comments: ... and no form there posts"        sh -c "! grep -Eiq \"<form [^>]*method=['\\\"]?post\" '$FM_BOTH_PAGE'"
-# The export, checked as a publish checks it (bin/check-site-pigeonhole.php): the page with the form twice and the
-# comment form beside it passes, and so does form 3 on the contact page; form 5, which the plugin printed though
-# Offprint could not take its description, has none on the page, and is refused (the script would send nothing from
-# it: a form that looks usable and loses what is typed). Every other page of a real theme's passes as well.
+# A form whose description Offprint could not take is not printed: the plugin describes it first, and its tag then
+# comes back '' (a form that looks usable and sends nothing is worse than none). Nor is any form printed in the feed,
+# which carries the post's content: no feed reader runs the script.
+check "forms: the form whose description Offprint couldn't take is not on the page (its tag was refused)" \
+  sh -c '! printf "%s" "$1" | grep -q "data-offprint-form=\"my-forms:5\"\|id=\"my-forms-5\""' _ "$FM_HTML"
+FM_FEED=$(cat "$FM/feed/index.xml" 2>/dev/null)
+check "forms: the feed has the post with the form"             contains "$FM_FEED" '/form-and-comments/'
+check "forms: ... but not the form, its description or its words once sent: none is printed in a feed" lacks "$FM_FEED" 'data-offprint-form'
+check "forms: ... nor the plugin's fields"                     lacks "$FM_FEED" 'name="input_1"'
+# The export, checked as a publish checks it (bin/check-site-pigeonhole.php): every page of a real theme's, the
+# contact page's form 3, the page with the form twice and the comment form beside it, and the feed.
 CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS="$PG_DAILY $PG_RECOVERY" check_site_as_published "$FM" "$WORK/forms-contract-checked"
 FM_CHECK=$?; FM_LINES=$(printf '%s\n' "$CHECK_OUT" | grep -v '^warning: \|PATH entries left out')   # (its refusals, not a warning)
-check "forms: the export, checked as a publish checks it, is refused" equals "$FM_CHECK" 1
-check "forms: ... for the form whose description Offprint couldn't take, and nothing else ($FM_LINES)" \
-  equals "$FM_LINES" 'contact/index.html: its form my-forms:5 is not as this Offprint prints it: the page has no description of it.'
+check "forms: the export passes bin/check-site, as a publish checks it" equals "$FM_CHECK" 0
+check "forms: ... with no line refused ($FM_LINES)"           equals "$FM_LINES" ''
 wp post delete "$FM_CONTACT" "$FM_BOTH" --force >/dev/null; wp plugin deactivate forms-standin >/dev/null; rm -rf "$FM_PLUGIN"
 
 # --- the admin bar, for a site that takes comments ---------------------------------------------------------------

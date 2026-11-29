@@ -3,10 +3,11 @@
  * Plugin Name: Forms stand-in
  * Description: For tests/e2e.sh only, never a site: a forms plugin's integration with Offprint's forms contract, the
  * handler my-forms. [my-forms id="3"] prints form 3 (a line, an email, a text, a set of two checkboxes); [my-forms
- * id="4"] prints form 4, which it reports as one the static site can't show; [my-forms id="5"] prints form 5 as form 3,
- * with a description of a contract Offprint doesn't know. Without the contract (no export, or a site with no
- * pigeonhole) it prints each as a forms plugin does, posting to its page. It names a file of its own to the export, and
- * takes a collected form.
+ * id="4"] prints form 4, which it reports as one the static site can't show; [my-forms id="5"] is form 3 again, described
+ * with a contract Offprint doesn't know (so its tag comes back '', and it is not printed). It describes a form before it
+ * asks for the tag, and prints nothing when the tag comes back '' (as in a feed). Without the contract (no export, or a
+ * site with no pigeonhole) it prints each as a forms plugin does, posting to its page. It names a file of its own to the
+ * export, and takes a collected form.
  */
 
 add_shortcode('my-forms', function ($atts) {
@@ -42,8 +43,11 @@ add_shortcode('my-forms', function ($atts) {
 		'marks' => array('field_error' => 'my-forms-error', 'message' => 'my-forms-message'),
 		'confirmation' => array('type' => 'message'),
 	));
-	return apply_filters('offprint_form_tag', $tag, 'my-forms', $id) . $fields
-		. apply_filters('offprint_form_confirmation', '<p>Thanks: it has been sent.</p>', 'my-forms', $id);
+	$made = apply_filters('offprint_form_tag', $tag, 'my-forms', $id);
+	if ($made === '') {
+		return '';   // the contract's answer for a form that is not to be printed at all
+	}
+	return $made . $fields . apply_filters('offprint_form_confirmation', '<p>Thanks: it has been sent.</p>', 'my-forms', $id);
 });
 
 // A file no page names (as a forms plugin's script loads its parts as it runs), and one on another site, dropped.

@@ -23,6 +23,8 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  * what it has encrypted; a visitor whose browser never ran it sends nothing. A description is held to its contract
  * (Form_Description) and printed in the footer, once a form, after the pigeonhole's block and the loader.
  *
+ * In a feed, which carries a post's content, no form is printed (form_tag() gives ''): no feed reader runs the script.
+ *
  * Out of export mode, and on a site with no pigeonhole, none of this is hooked: each filter gives back what it was
  * given and each action does nothing, so an integration shows its forms as the forms plugin always has. WordPress can
  * ignore or alter anything printed here; what makes the published page right is bin/check-site, on the Mac. The hooks
@@ -69,13 +71,18 @@ final class Forms
      * anything else.
      *
      * '' for anything but one opening form tag, whole, or a handler or form that is not a name: such a form can't be
-     * made safe, so it is not printed at all.
+     * made safe, so it is not printed at all. '' too for a form this page has said it does not show (unsupported(), or
+     * describe() given a description that is not one): the script could not send it, and a form that looks usable and
+     * sends nothing is worse than none. An integration describes a form before it prints its tag; one that prints
+     * first still has its page refused by bin/check-site, which is right. And '' in a feed: no feed reader runs the
+     * script, so a form there can do nothing.
      */
     public static function form_tag($tag, $handler = '', $form = ''): string
     {
         $settings = Pigeonhole::settings();
         $name = Form_Description::name($handler, $form);
-        if ($settings === null || $name === '' || !is_string($tag) || !self::one_form_tag(trim($tag))) {
+        if ($settings === null || $name === '' || isset(self::$unsupported[$name]) || self::in_feed()
+            || !is_string($tag) || !self::one_form_tag(trim($tag))) {
             return '';
         }
         $html = new \WP_HTML_Tag_Processor(trim($tag));
@@ -86,6 +93,12 @@ final class Forms
             $html->set_attribute($attribute, $value);
         }
         return $html->get_updated_html() . Pigeonhole::hidden_field() . self::NOSCRIPT;
+    }
+
+    /** Whether WordPress is answering a feed (a request for /feed/, as the export makes one). Never, outside WordPress. */
+    private static function in_feed(): bool
+    {
+        return function_exists('is_feed') && is_feed();
     }
 
     /** Whether $tag is one opening form tag, whole, and nothing else: no text, comment or other tag before or after. */
@@ -131,13 +144,13 @@ final class Forms
     /**
      * offprint_form_confirmation: what the form shows once it is sent, in the page from the start, so that the exporter
      * and every check read it as any markup; hidden, and marked with the form's name, for the script to show in the
-     * form's place. '' for a handler or form that is not a name: that form's tag was refused too, and the words must
-     * not show without it.
+     * form's place. '' for a handler or form that is not a name, and in a feed: that form's tag was refused too, and
+     * the words must not show without it.
      */
     public static function confirmation($html, $handler = '', $form = ''): string
     {
         $name = Form_Description::name($handler, $form);
-        if ($name === '' || !is_string($html)) {
+        if ($name === '' || self::in_feed() || !is_string($html)) {
             return '';
         }
         return '<div hidden ' . self::CONFIRMATION_MARK . '="' . $name . '">' . $html . '</div>';

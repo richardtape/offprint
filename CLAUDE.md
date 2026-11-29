@@ -188,8 +188,9 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   put the new hashes in `tests/pigeonhole-browser.test.js`, and run `tests/pigeonhole-real.sh` on the Mac. What a page
   carries (where a comment is posted, to whose keys) is WordPress's to print and `bin/check-site`'s to compare with
   `site.json`; those comparisons are defences like the rest. So is this: the comment form never posts by itself
-  (its method is `dialog`), nor does a forms plugin's form made with the contract (`Forms.php`: `bin/check-site`
-  holds each to the comment form's rules, and its description to the tool's own `Form_Description.php`), no button
+  (its method is `dialog`), nor does a forms plugin's form made with the contract (`Forms.php`, which prints none in a
+  feed: `bin/check-site` holds each to the comment form's rules, and its description to the tool's own
+  `Form_Description.php`, and refuses one in a feed), no button
   sends either another way, no form is left open around one (a browser would drop it), and nothing else on a page may
   send to the pigeonhole's path. A visitor whose browser didn't run the script must send nothing.
   Each of these has a test and a comment saying why, as the publish's defences have.
@@ -219,7 +220,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ```sh
 composer install && vendor/bin/phpunit      # 729 tests
 node --test tests/*.test.js                 # 80 tests
-bash tests/check-site.test.sh               # 608
+bash tests/check-site.test.sh               # 612
 bash tests/new.test.sh                      # 381
 bash tests/publish.test.sh                  # 1439 (slow: several minutes)
 bash tests/adapter.test.sh                  # 2281 (slow: several minutes)
@@ -233,7 +234,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 366
 bash tests/fetch.test.sh                    # 381
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 513; needs Docker; not in CI
+bash tests/e2e.sh                           # 523; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/backup-real.sh                   # 15; needs the real age (brew install age); not in CI
 bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the real age; not in CI

@@ -21,8 +21,10 @@
 //   2. The comment form itself (marked data-offprint-pigeonhole; or a form that holds the field offprint_hp and is
 //      marked neither so nor as a form of rule 5, which is refused as not marked) never posts by itself: its method is
 //      "dialog", which a browser does nothing with outside a dialog, so a visitor whose browser did not run the script
-//      sends nothing, least of all their name, address and words in the clear. It must be exactly so, once a page, on
-//      a page with the right block; and on a site with no pigeonhole, no page may have one.
+//      sends nothing, least of all their name, address and words in the clear. "dialog" exactly, in any letter case: a
+//      browser trims no keyword, and reads " dialog " as no method it knows, so "get", with what was typed in the
+//      address. It must be exactly so, once a page, on a page with the right block; and on a site with no pigeonhole,
+//      no page may have one.
 //   3. Nothing else may send to the pigeonhole's path: no other form whose address is the path (however it is
 //      written), and no button that sends a form there. Such a form would post what a visitor typed, readable. Nor
 //      may a button send a marked form (the comment form, or one of rule 5) another way: not one in it, not one
@@ -31,14 +33,14 @@
 //      pigeonhole-loader.js), must be byte for byte the tool's own: they are served from the plugin copy WordPress
 //      can write. A page with the block needs both.
 //   5. A form made with a forms plugin (plugin/offprint/src/Forms.php hands its tag back marked data-offprint-form,
-//      with the form's name, HANDLER:FORM) is held to what the comment form is: its method exactly "dialog" (a
-//      browser trims no keyword, and reads any other as "get"), its address exactly the path, the field offprint_hp in
+//      with the form's name, HANDLER:FORM) is held to what the comment form is: its method exactly "dialog" (rule 2),
+//      its address exactly the path, the field offprint_hp in
 //      it, no button in it that sends it with an address, a method, a window or an encoding of its own, on a page with
 //      the right block. Its mark is a form's name, and it is not marked as the comment form too: the loader would read
-//      it as both. A page may have several, the same one more than once, and the comment form beside them. A post's
-//      form is in the site's feed too (WordPress prints a post's content there): in a feed (an .xml file whose root
-//      is rss, feed or rdf:RDF, which a feed reader shows and no browser runs as a page) it is held to what makes it
-//      unable to post, and to nothing a page needs: a feed has no block, no description and no script (6, 7, 9).
+//      it as both. A page may have several, the same one more than once, and the comment form beside them. A feed (an
+//      .xml file whose root is rss, feed or rdf:RDF: WordPress prints a post's content there) may have none, nor a
+//      description, nor the words a form shows once sent: no feed reader runs the script, so a form there would look
+//      usable and send nothing, and Forms::form_tag prints none in a feed.
 //   6. Each has one description on its page, however many copies of the form the page has: a JSON script of the
 //      class offprint-form, marked with the form's name, which says what the script reads from the form and how it
 //      checks each value. It is read as the block is (its length first; a key named twice, at any depth, refused: PHP
@@ -84,6 +86,7 @@ const SCRIPTS = array( 'pigeonhole.js', 'pigeonhole-loader.js' );
 const SCRIPTS_AT = 'wp-content/mu-plugins/offprint';
 const MAX_MARKUP_BYTES = 32 * 1024 * 1024;
 const REMAKE = 'WordPress takes these when its container is made: run offprint compose up -d, then publish again.';
+const IN_FEED = 'this Offprint prints none in a feed: no feed reader runs the script, so it would look usable and send nothing.';
 
 if ( ( $argc !== 3 && ! ( $argc === 4 && 'export' === $argv[3] ) ) || ! is_dir( $argv[1] ) || ! is_dir( $argv[2] ) ) {
 	fwrite( STDERR, "usage: check-site-pigeonhole.php DIR TOOL_SCRIPTS [export]\n" );
@@ -463,7 +466,9 @@ foreach ( $it as $file ) {
 			$bad = '';
 			if ( 'form' !== strtolower( $own->nodeName ) ) { $bad = 'its mark or its hidden field is not in a form'; }
 			elseif ( ! $own->hasAttribute( FORM_MARK ) ) { $bad = 'it is not marked as one'; }
-			elseif ( 'dialog' !== strtolower( trim( $own->getAttribute( 'method' ) ) ) ) { $bad = 'it could post what a visitor typed, readable, should the script not run (its method is not "dialog")'; }
+			// "dialog" exactly, in any letter case: a browser trims no keyword, and reads one it doesn't know (" dialog ")
+			// as "get", which sends what was typed in the address
+			elseif ( 'dialog' !== strtolower( $own->getAttribute( 'method' ) ) ) { $bad = 'it could post what a visitor typed, readable, should the script not run (its method is not "dialog")'; }
 			elseif ( $own->getAttribute( 'action' ) !== $want['path'] ) { $bad = 'its address is not the pigeonhole\'s path'; }
 			else {
 				foreach ( $own->getElementsByTagName( '*' ) as $inner ) {
@@ -485,8 +490,12 @@ foreach ( $it as $file ) {
 			$found[ "$rel: has a form made to send to a pigeonhole" . named( $fname ) . ', but site.json has no "pigeonhole" block. ' . REMAKE ] = true;
 			continue;
 		}
+		if ( $feed ) {
+			$found[ "$rel: is a feed, and has a form made to send to a pigeonhole" . named( $fname ) . '; ' . IN_FEED ] = true;
+			continue;
+		}
 		if ( is_form_name( $fname ) ) { $copies[ $fname ] = ( $copies[ $fname ] ?? 0 ) + 1; }
-		if ( ! $blocks && ! $feed ) {
+		if ( ! $blocks ) {
 			$found[ "$rel: has a form made to send to a pigeonhole" . named( $fname ) . ', but not the block that says whose keys what is sent is encrypted to; what is sent from it would go nowhere.' ] = true;
 			continue;
 		}
@@ -517,6 +526,10 @@ foreach ( $it as $file ) {
 			$found[ "$rel: carries a form's description" . named( $dname ) . ', but site.json has no "pigeonhole" block. ' . REMAKE ] = true;
 			continue;
 		}
+		if ( $feed ) {
+			$found[ "$rel: is a feed, and carries a form's description" . named( $dname ) . '; ' . IN_FEED ] = true;
+			continue;
+		}
 		if ( ! is_form_name( $dname ) ) {
 			$found[ "$rel: carries a form's description whose mark is not a form's name (" . FORMS_MARK . ').' ] = true;
 			continue;
@@ -526,8 +539,8 @@ foreach ( $it as $file ) {
 		if ( is_string( $described[ $dname ] ) ) { $found[ "$rel: the description of its form $dname is not right: {$described[ $dname ]}." ] = true; }
 		if ( ! isset( $copies[ $dname ] ) ) { $found[ "$rel: carries a description of a form ($dname) that is not on the page; this Offprint prints one only beside its form." ] = true; }
 	}
-	// And what each shows once it is sent (rule 7). (A feed has neither: rule 5.)
-	foreach ( $feed ? array() : $copies as $fname => $n ) {
+	// And what each shows once it is sent (rule 7).
+	foreach ( $copies as $fname => $n ) {
 		$fname = (string) $fname;
 		$not   = "$rel: its form $fname is not as this Offprint prints it:";
 		if ( isset( $twice[ $fname ] ) ) { $found[ "$not the page describes it more than once; a form has one." ] = true; }
@@ -550,9 +563,13 @@ foreach ( $it as $file ) {
 		foreach ( $not_shown as $u ) {
 			$found[ "$rel: carries the mark of a form not shown" . named( $u ) . ', but site.json has no "pigeonhole" block. ' . REMAKE ] = true;
 		}
+	} elseif ( $feed ) {   // (rule 5: nor does a feed)
+		foreach ( array_keys( $words ) as $w ) {
+			$found[ "$rel: is a feed, and carries the words a form shows once sent" . named( (string) $w ) . '; ' . IN_FEED ] = true;
+		}
 	}
 	// How a browser reads the page's forms (rule 9), where it has a marked one: by a browser that runs scripts, and by one
-	// that doesn't.
+	// that doesn't. (A feed may have none: rule 5.)
 	if ( null !== $want && ! $feed && ( $marked || $forms ) ) {
 		foreach ( array( true, false ) as $scripting ) {
 			$why = as_a_browser_reads( $html, $scripting );

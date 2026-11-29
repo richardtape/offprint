@@ -565,8 +565,14 @@ fails "pigeonhole: the form with a button that sends it elsewhere" "a button in 
 ph_site "$ph_form$ph_form$(ph_block)"; fails "pigeonhole: the form twice" "hello/index.html: has a pigeonhole's comment form more than once; a page has one."
 ph_site "<div data-offprint-pigeonhole=\"1\"></div>$(ph_block)"; fails "pigeonhole: the mark on something that is no form" "its mark or its hidden field is not in a form"
 ph_site "<input name=\"offprint_hp\">$(ph_block)"; fails "pigeonhole: the hidden field outside any form" "its mark or its hidden field is not in a form"
-ph_site "<FORM ACTION=\"/_pigeonhole\" METHOD=\" Dialog \" DATA-OFFPRINT-PIGEONHOLE=\"1\"><INPUT NAME=\"offprint_hp\"></FORM>$(ph_block)"
+ph_site "<FORM ACTION=\"/_pigeonhole\" METHOD=\"DiaLog\" DATA-OFFPRINT-PIGEONHOLE=\"1\"><INPUT NAME=\"offprint_hp\"></FORM>$(ph_block)"
 passes "pigeonhole: the form's tag and method in capitals"
+# A browser matches a keyword in any letter case but trims nothing: " Dialog " is no method it knows, so the form gets the
+# path, with what was typed in the address.
+ph_site "<FORM ACTION=\"/_pigeonhole\" METHOD=\" Dialog \" DATA-OFFPRINT-PIGEONHOLE=\"1\"><INPUT NAME=\"offprint_hp\"></FORM>$(ph_block)"
+fails "pigeonhole: the form's method with spaces around \"dialog\" (a browser reads it as get)" "$not_as_printed it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
+ph_site "<form action=\"/_pigeonhole\" method=\"dialog$(printf '\t')\" data-offprint-pigeonhole=\"1\"><input name=\"offprint_hp\"></form>$(ph_block)"
+fails "pigeonhole: ... or a tab after it" "$not_as_printed it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
 # Nothing else sends to the path, however its address is written: it would post what a visitor typed, readable.
 sends="hello/index.html: has a form or a button that sends to /_pigeonhole, the pigeonhole's path, and is not the comment form this Offprint prints; it would post what a visitor typed, readable."
 ph_site '<form action="/_pigeonhole" method="post"></form>'; fails "pigeonhole: a form that posts to the path, and nothing else on the page" "$sends"
@@ -803,18 +809,20 @@ ph_site "<form role=\"search\" action=\"/\" method=\"get\"><input name=\"s\"></f
 passes "forms: forms closed before and after it, and '<form' in a comment, a script, a textarea, an attribute, a template, a style and a title"
 ph_site "$(fm_form)<form action=\"/x\" method=\"post\"><button formaction=\"/y\">x</button></form>$(fm_conf)$(ph_block)$(fm_desc)"
 passes "forms: a button with an address of its own in another form, after a marked one closed"
-# A post's form is in the site's feed too (WordPress prints the post's content there): a feed reader runs no script and
-# is given no block, so there a marked form is held to what makes it unable to post, and to nothing a page needs.
+# A feed carries a post's content, but no feed reader runs the script: a form there would look usable and send nothing,
+# so this Offprint prints none in a feed (Forms::form_tag), and a feed may carry no form made to send to the pigeonhole,
+# no description and no words a form shows once sent.
 fm_feed() {  # fm_feed FILE ROOT BODY: the post's content in an item of a feed, as WordPress writes it
   printf '<?xml version="1.0" encoding="UTF-8"?><%s version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><link>https://www.example.com/</link><item><link>https://www.example.com/hello/</link><content:encoded><![CDATA[<p>A post</p>%s]]></content:encoded></item></channel></%s>\n' "$2" "$3" "$2" > "$site/$1"
 }
-ph_site "$(fm_page)"; fm_feed feed/index.xml rss "$(fm_form)$(fm_conf)"; passes "forms: the feed carries the post's form (no block, no description, no words once sent, in a feed)"
-fm_feed feed/index.xml rss "$(fm_form my-forms:3 post)$(fm_conf)"
-fails "forms: ... but a form there that could post is refused" "feed/index.xml: its form my-forms:3 is not as this Offprint prints it: it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
-fm_feed feed/index.xml rss "<form action=\"/_pigeonhole\" method=\"dialog\" data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"><button formmethod=\"post\">x</button></form>"
-fails "forms: ... and one with a button that sends it another way" "feed/index.xml: its form my-forms:3 is not as this Offprint prints it: a button in it sends it another way."
-fm_feed feed/index.xml rss "<form action=\"/_pigeonhole\" method=\"post\"></form>"; fails "forms: ... and an unmarked form there posting to the path" "feed/index.xml: has a form or a button that sends to /_pigeonhole"
-ph_site "$(fm_page)"; fm_feed feed/atom.xml feed "$(fm_form)"; passes "forms: ... an Atom feed too"
+fm_in_feed="this Offprint prints none in a feed: no feed reader runs the script, so it would look usable and send nothing."
+ph_site "$(fm_page)"; fm_feed feed/index.xml rss "<p>Write to us on the contact page.</p>"; passes "forms: the feed carries the post, and no form"
+fm_feed feed/index.xml rss "$(fm_form)"; fails "forms: a feed that carries a form made to send to the pigeonhole" "feed/index.xml: is a feed, and has a form made to send to a pigeonhole (my-forms:3); $fm_in_feed"
+fm_feed feed/index.xml rss "$(fm_form my-forms:3 post)"; fails "forms: ... one that could post, too" "feed/index.xml: is a feed, and has a form made to send to a pigeonhole (my-forms:3); $fm_in_feed"
+fm_feed feed/index.xml rss "$(fm_desc)"; fails "forms: a feed that carries a form's description" "feed/index.xml: is a feed, and carries a form's description (my-forms:3); $fm_in_feed"
+fm_feed feed/index.xml rss "$(fm_conf)"; fails "forms: a feed that carries the words a form shows once sent" "feed/index.xml: is a feed, and carries the words a form shows once sent (my-forms:3); $fm_in_feed"
+fm_feed feed/index.xml rss "<form action=\"/_pigeonhole\" method=\"post\"></form>"; fails "forms: ... and an unmarked form there posting to the path, as anywhere" "feed/index.xml: has a form or a button that sends to /_pigeonhole"
+ph_site "$(fm_page)"; fm_feed feed/atom.xml feed "$(fm_form)"; fails "forms: ... an Atom feed too" "feed/atom.xml: is a feed, and has a form made to send to a pigeonhole (my-forms:3); $fm_in_feed"
 ph_site "$(fm_page)"; printf '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body>%s</body></html>' "$(fm_form)" > "$site/hello/c.xml"
 fails "forms: an .xml file that is a page (XHTML), not a feed, is held to what a page is" "hello/c.xml: has a form made to send to a pigeonhole (my-forms:3), but not the block"
 ph_site "$(fm_page)"; fm_feed hello/c.html rss "$(fm_form)"; fails "forms: ... and a page that only starts as a feed does" "hello/c.html: has a form made to send to a pigeonhole (my-forms:3), but not the block"

@@ -64,15 +64,22 @@
 //      starts); it ignores the start tag of a form opened meanwhile, and gives every control it then meets to the open
 //      one. So no form may be opened while another is: a marked form would vanish, and what is typed in it be posted,
 //      readable, wherever the open one posts. And no button a browser gives a marked form may send it another way.
-//      What libxml reads otherwise than a browser (after <!-->, which a browser ends at once and libxml runs to the
-//      next -->, say) is caught by the count: the page must have as many marked forms, descriptions and blocks to one
-//      reading as to the other. Asked of a browser that runs scripts and of one that doesn't: the two read a
-//      noscript's content differently. Where the reading can't follow a browser, the page is refused rather than
-//      guessed at: an element's text that runs on to the end of the page; a template begun while a form is open; a
-//      script whose text holds both <!-- and <script (a browser may read on past its </script>); and inside svg or
-//      math, where a browser reads markup by other rules (a title or a style there is no text, a template no
-//      template, some elements are HTML again), a form tag, or a title, style, script, template, desc,
-//      foreignObject, mi, mtext or the like holding anything but text.
+//      Where libxml reads a page otherwise than a browser, the page is refused: the two comments they end differently
+//      (<!--> and <!--->, which a browser ends at once and libxml runs on to the next -->); an id or a form value with
+//      a & that is not a whole reference ending in ; (libxml and a browser decode &#45 and &amp, PHP does not); an
+//      attribute parted from the one before by a / or a form feed (a browser reads a space, libxml drops the
+//      attribute); and whatever else the count catches: the page must have as many marked forms, descriptions and
+//      blocks to one reading as to the other. Asked of a browser that runs scripts and of one that doesn't: the two
+//      read a noscript's content differently. A script's text is ended as a browser's tokenizer ends it (past a
+//      </script> where an <!-- and a <script came before it, to its -->). A tag a browser leaves svg and math at (a p,
+//      a div, a b) is read from there as HTML's. Where the reading can't follow a browser, the page is refused rather
+//      than guessed at: an element's text that runs on to the end of the page; a form tag in a template while a form
+//      is open; and inside svg or math, where a browser reads markup by other rules, a form tag, a </template>, a
+//      CDATA section outside an element's text, or a title, style, script, template, desc, foreignObject, mi, mtext or
+//      the like that both readings would not end in one place on text (text and closed CDATA sections only, and no
+//      <!-- in a script). HTML inside a foreignObject, a desc or title, or a MathML mi or mtext, is not followed: a
+//      browser builds a tree there, and whether the element's end tag ends it turns on what is open in that tree, which
+//      is the tree builder's work; so a drawn diagram's labels in a foreignObject, or an mi in an mtext, are refused.
 //  10. On any site, a page with a NUL byte: no page needs one, a browser reads it as U+FFFD and reads on, and libxml
 //      stops reading there, with no error it calls fatal, so every rule here would see only what comes before it. An
 //      .xml file in UTF-16 or UTF-32 (a feed may be; an XHTML page a browser renders may be) is read in UTF-8 first,
@@ -83,13 +90,13 @@
 // and show it to another. That is the trust already placed in the owner's WordPress, and no check of the block
 // changes it; rules 9 and 10 refuse the ways of hiding one known here, not every way. What a post's author can write
 // (WordPress filters it) is read here as a browser reads it. A page that isn't UTF-8 (which no parser here reads as a
-// browser would) is refused by bin/check-site-addresses.php. Rule 9 does not follow svg or math as a browser does: it
-// counts them by their start and end tags, takes no tag in them for HTML's (an HTML tag that ends them in a browser,
-// a p or a div, is read as theirs until their own end tag), and is followed only where it holds plain elements and
-// text; nor does it read a select as an older parser did (where a style or a title was no text), or a script's text
-// beyond the plain rule (to the first </script>) when that text holds no <!-- or no <script. A form start tag in a
-// template, which a browser's form pointer ignores, it ignores; a form that is the open one when a template begins is
-// refused. None of this is a post's author's to write: WordPress lets them write no form tag at all.
+// browser would) is refused by bin/check-site-addresses.php. Rule 9 does not build a tree: it counts svg and math by
+// their start and end tags, leaves them where a browser does at a start tag (a p, a div) but not at an end tag that
+// closes an HTML element around them (it reads on as theirs, where any form tag is refused); nor does it read a select
+// as an older parser did (where a style or a title was no text). It runs on a site with a pigeonhole only, on a page
+// that has a marked form or names a mark. Rule 3 on a page with neither is libxml's alone: a form there whose address
+// is the path, written with its attributes parted by a / or a form feed, is not seen. None of this is a post's
+// author's to write: WordPress lets them write no form tag at all.
 
 ini_set( 'memory_limit', '512M' );
 const BLOCK_ID = 'offprint-pigeonhole';
@@ -100,6 +107,10 @@ const FORMS_MARK = 'data-offprint-form';   // plugin/offprint/src/Forms.php hold
 const CONFIRMATION_MARK = 'data-offprint-form-confirmation';
 const UNSUPPORTED_MARK = 'data-offprint-form-unsupported';
 const SENDS = array( 'formaction', 'formmethod', 'formtarget', 'formenctype' );   // what a button may say of how its form is sent
+// the start tags a browser leaves svg and math at (and </p>, </br>, and a font with a color, face or size)
+const BREAKOUT = array( 'b', 'big', 'blockquote', 'body', 'br', 'center', 'code', 'dd', 'div', 'dl', 'dt', 'em', 'embed', 'h1', 'h2',
+	'h3', 'h4', 'h5', 'h6', 'head', 'hr', 'i', 'img', 'li', 'listing', 'menu', 'meta', 'nobr', 'ol', 'p', 'pre', 'ruby', 's', 'small',
+	'span', 'strong', 'strike', 'sub', 'sup', 'table', 'tt', 'u', 'ul', 'var' );
 const DESCRIPTION_DEPTH = 5;   // as deep as contract 1 goes: a description, its fields, a field, its inputs, a name
 const SCRIPTS = array( 'pigeonhole.js', 'pigeonhole-loader.js' );
 const SCRIPTS_AT = 'wp-content/mu-plugins/offprint';
@@ -322,28 +333,66 @@ function has_page( $root, $to ) {
 	return is_file( $file ) && ! is_link( $file ) && is_page( $file, strtolower( pathinfo( $rel, PATHINFO_EXTENSION ) ) );
 }
 
+// Whether every & in an attribute's value begins a whole character reference ending in ;, and PHP decodes each one: a
+// browser and libxml decode &#45 and &amp with no ; too, which PHP doesn't, and a browser reads a reference PHP leaves
+// as it is (&#128;, a euro sign; &#0;, U+FFFD) otherwise again. An id or a form value outside that could name one form
+// to this reading and another to a browser.
+function whole_references( $v ) {
+	$reference = '/&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);/';
+	return false === strpos( (string) preg_replace( $reference, '', $v ), '&' )
+		&& 0 === preg_match( $reference, html_entity_decode( $v, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+}
+
+// Where a script's text ends in HTML, as a browser's tokenizer ends it (the script data states): at the first </script
+// (followed by a space, a / or a >), unless an <!-- comes before it; then a <script (followed by the same) holds the
+// text open past a </script, which takes it back to the <!--'s, and a --> ends all of that. The offset of the </script
+// that ends it, or false when nothing does.
+function script_end( $html, $i ) {
+	$state = 0;   // 0: plain; 1: after an <!-- (escaped); 2: past a <script there (double escaped)
+	while ( 1 === preg_match( '/<!--|-->|<(\/?)script[\t\n\f\r \/>]/i', $html, $m, PREG_OFFSET_CAPTURE, $i ) ) {
+		$at = $m[0][1];
+		$t  = strtolower( $m[0][0] );
+		if ( '<!--' === $t ) {
+			if ( 0 === $state ) { $state = 1; }
+			$i = $at + 2;   // (its dashes may end it at once: <!-->)
+		} elseif ( '-->' === $t ) {
+			$state = 0;
+			$i     = $at + 3;
+		} elseif ( '/' === $m[1][0] ) {
+			if ( 2 !== $state ) { return $at; }
+			$state = 1;
+			$i     = $at + 2;
+		} else {
+			if ( 1 === $state ) { $state = 2; }
+			$i = $at + 1;
+		}
+	}
+	return false;
+}
+
 // Rule 9: what a browser makes of a page's forms and marks, read from its markup as a browser's tokenizer reads it: a
 // comment to its end (<!--> and <!---> are whole ones, and --!> ends one too), a tag's attributes with their values
 // (quoted or not, entities decoded, the first of two kept), and the text of the elements whose content is no markup in
 // HTML (script, style, textarea, title and the like; a noscript's too for a browser that runs scripts, $scripting) to
-// the end tag that ends it. A browser keeps one form open from a form's start tag to the next </form>, whatever ends
-// between; inside a template a form opens and ends nothing; inside a select a browser may ignore a </form>, so none
-// there is taken to end one.
-// What it can't follow as a browser does, it says so of, and the page is refused rather than guessed at: an element's
-// text that runs on to the end of the page ('unread'); a template begun while a form is open ('template'); a script
-// whose text holds both <!-- and <script, which a browser may read on past its </script> ('escaped'); and in svg or
-// math, where a browser reads markup by other rules (a title or a style there is no text, a template no template, and
-// some are HTML again), a form tag, or one of those elements holding anything but text ('foreign'). Else 'opened' when a
-// form is opened while another is, 'button' when a button a browser gives a marked form sends it another way, or ''.
-// With what it found, wherever it stands: how many forms marked either way, descriptions and blocks there are, the
-// marked forms' ids, and the ids named (form="ID") by every tag that says how to send its form.
+// where a browser ends it (a script's by script_end()). A browser keeps one form open from a form's start tag to the
+// next </form>, whatever ends between; inside a template a form opens and ends nothing; inside a select a browser may
+// ignore a </form>, so none there is taken to end one. At a tag a browser leaves svg and math at, so does this.
+// What it can't follow as a browser does, or what libxml reads otherwise, it says so of, and the page is refused
+// rather than guessed at: a comment written <!--> or <!---> ('comment'); an id or a form value with a & that is not a
+// whole reference PHP decodes ('ampersand'); an element's text that runs on to the end of the page ('unread'); a form
+// tag in a template while a form is open ('template'); and in svg or math, where a browser reads markup by other rules,
+// what is described where 'foreign' is set below. An attribute parted from the one before by a / or a form feed sets
+// 'parted', and the page is read on. Else 'opened' when a form is opened while another is, 'button' when a button a
+// browser gives a marked form sends it another way, or ''. With what it found, wherever it stands: how many forms
+// marked either way, descriptions and blocks there are, the marked forms' ids, and the ids named (form="ID") by every
+// tag that says how to send its form.
 function as_a_browser_reads( $html, $scripting ) {
 	$text = array( 'script', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'textarea', 'title' );
 	if ( $scripting ) { $text[] = 'noscript'; }
 	// in svg or math, the elements a browser reads otherwise than in HTML (as text there, as HTML, or as neither)
 	$plain = array( 'script', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'textarea', 'title', 'noscript', 'plaintext', 'template',
 		'select', 'desc', 'foreignobject', 'mi', 'mo', 'mn', 'ms', 'mtext', 'annotation-xml' );
-	$r        = array( 'why' => '', 'forms' => 0, 'descriptions' => 0, 'blocks' => 0, 'ids' => array(), 'naming' => array() );
+	$r        = array( 'why' => '', 'parted' => false, 'forms' => 0, 'descriptions' => 0, 'blocks' => 0, 'ids' => array(), 'naming' => array() );
 	$open     = null;    // the form a browser has open: null for none, else whether it is marked
 	$template = 0;       // how deep in templates
 	$select   = false;
@@ -351,20 +400,19 @@ function as_a_browser_reads( $html, $scripting ) {
 	$len      = strlen( $html );
 	for ( $i = strpos( $html, '<' ); false !== $i; $i = $i < $len ? strpos( $html, '<', $i ) : false ) {
 		if ( '<!--' === substr( $html, $i, 4 ) ) {
-			if ( '>' === substr( $html, $i + 4, 1 ) ) { $i += 5; continue; }
-			if ( '->' === substr( $html, $i + 4, 2 ) ) { $i += 6; continue; }
+			// <!--> and <!---> end at once to a browser, and libxml reads on to the next -->: the two would see different
+			// pages from there, so a page with a marked form may have neither ('comment'). No honest page writes one:
+			// <!--[if !IE]><!--> begins with neither.
+			if ( '>' === substr( $html, $i + 4, 1 ) || '->' === substr( $html, $i + 4, 2 ) ) { $r['why'] = 'comment'; return $r; }
 			$a = strpos( $html, '-->', $i + 4 );
 			$b = strpos( $html, '--!>', $i + 4 );
 			if ( false === $a && false === $b ) { break; }   // the rest of the page is the comment, to a browser too
 			$i = ( false === $b || ( false !== $a && $a < $b ) ) ? $a + 3 : $b + 4;
 			continue;
 		}
-		if ( $foreign > 0 && '<![CDATA[' === substr( $html, $i, 9 ) ) {   // in svg or math, text to its ]]>
-			$e = strpos( $html, ']]>', $i + 9 );
-			if ( false === $e ) { $r['why'] = 'unread'; return $r; }
-			$i = $e + 3;
-			continue;
-		}
+		// In svg or math a CDATA section is text to its ]]>; in HTML, a comment to the first >. Outside an element's text
+		// (below), the two readings could be in different content, so it is not followed.
+		if ( $foreign > 0 && '<![CDATA[' === substr( $html, $i, 9 ) ) { $r['why'] = 'foreign'; return $r; }
 		if ( 1 !== preg_match( '/\G<(\/?)([A-Za-z][^\t\n\f\r \/>]*)/', $html, $m, 0, $i ) ) {
 			$next = substr( $html, $i + 1, 1 );
 			if ( '!' === $next || '?' === $next || ( '/' === $next && '>' !== substr( $html, $i + 2, 1 ) ) ) {
@@ -381,13 +429,19 @@ function as_a_browser_reads( $html, $scripting ) {
 		$tag = strtolower( $m[2] );
 		$j   = $i + strlen( $m[0] );
 		$has = array();   // its attributes, by name: the first of two, as a browser keeps it
-		while ( 1 === preg_match( '/\G[\t\n\f\r \/]*([^\t\n\f\r \/>][^\t\n\f\r \/>=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*("[^"]*(?:"|\z)|\'[^\']*(?:\'|\z)|[^\t\n\f\r >]*))?/', $html, $at, 0, $j ) ) {
-			$name = strtolower( $at[1] );
+		while ( 1 === preg_match( '/\G([\t\n\f\r \/]*)([^\t\n\f\r \/>][^\t\n\f\r \/>=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*("[^"]*(?:"|\z)|\'[^\']*(?:\'|\z)|[^\t\n\f\r >]*))?/', $html, $at, 0, $j ) ) {
+			// An attribute parted from what is before it by a / (with nothing between) or a form feed: a browser reads
+			// either as a space, and libxml drops the attribute (a form's first method, a control's form, a mark).
+			// Refused, and the page read on, for what else the two readings make of it ('parted').
+			if ( '/' === substr( $at[1], -1 ) || false !== strpos( $at[1], "\f" ) ) { $r['parted'] = true; }
+			$name = strtolower( $at[2] );
 			if ( ! array_key_exists( $name, $has ) ) {
-				$v = $at[2] ?? '';
+				$v = $at[3] ?? '';
 				if ( '' !== $v && ( '"' === $v[0] || "'" === $v[0] ) ) {
 					$v = substr( $v, -1 ) === $v[0] && strlen( $v ) > 1 ? substr( $v, 1, -1 ) : substr( $v, 1 );
 				}
+				// an id or a form value is a name the two readings must read alike ('ampersand')
+				if ( ( 'id' === $name || 'form' === $name ) && ! whole_references( $v ) ) { $r['why'] = 'ampersand'; return $r; }
 				$has[ $name ] = html_entity_decode( $v, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 			}
 			$j += strlen( $at[0] );
@@ -408,16 +462,30 @@ function as_a_browser_reads( $html, $scripting ) {
 			if ( isset( $has['id'] ) && BLOCK_ID === $has['id'] ) { $r['blocks']++; }
 			if ( isset( $has['form'] ) && array_intersect_key( $has, array_flip( SENDS ) ) ) { $r['naming'][] = $has['form']; }
 		}
+		// A tag a browser leaves svg and math at (an HTML one: a p, a div, a b, a font with a colour; </p> and </br>) is
+		// read from here as HTML's, as a browser reads it.
+		if ( $foreign > 0 && ( ( ! $end && ( in_array( $tag, BREAKOUT, true ) || ( 'font' === $tag && array_intersect_key( $has, array_flip( array( 'color', 'face', 'size' ) ) ) ) ) )
+			|| ( $end && ( 'p' === $tag || 'br' === $tag ) ) ) ) {
+			$foreign = 0;
+		}
 		if ( $foreign > 0 ) {
 			if ( 'form' === $tag ) { $r['why'] = 'foreign'; return $r; }
+			// a </template> there ends a template outside for a browser (it walks out of the svg to it), not for this
+			if ( 'template' === $tag && $end ) { $r['why'] = 'foreign'; return $r; }
 			// (a tag a browser reads as HTML's again, past a p that ends the svg for it, is a control of the open form)
 			if ( true === $open && ! $end && array_intersect_key( $has, array_flip( SENDS ) ) ) { $r['why'] = 'button'; return $r; }
 			if ( 'svg' === $tag || 'math' === $tag ) {
 				if ( $end ) { $foreign--; } elseif ( ! $self ) { $foreign++; }
 			} elseif ( ! $end && ! $self && in_array( $tag, $plain, true ) ) {
-				// followed only when it holds text, which every browser reads alike
+				// Followed only where svg's or math's reading and HTML's agree: both end it at the first </name (HTML's
+				// text does), on text, and on CDATA sections closed before that (text to svg; text to HTML too). Not a
+				// script that holds an <!-- (HTML's would end it elsewhere), and not HTML inside a foreignObject, desc,
+				// title, mi, mtext or the like: a browser builds a tree there, and whether the element's end tag ends it
+				// turns on what is open in that tree (an end tag it ignores leaves the two readings apart), which is
+				// the tree builder's work, not this reading's.
 				if ( 1 !== preg_match( '/<\/' . preg_quote( $tag, '/' ) . '[\t\n\f\r \/>]/i', $html, $e, PREG_OFFSET_CAPTURE, $i ) ) { $r['why'] = 'unread'; return $r; }
-				if ( false !== strpos( substr( $html, $i, $e[0][1] - $i ), '<' ) ) { $r['why'] = 'foreign'; return $r; }
+				$body = substr( $html, $i, $e[0][1] - $i );
+				if ( false !== strpos( (string) preg_replace( '/<!\[CDATA\[.*?\]\]>/s', '', $body ), '<' ) || ( 'script' === $tag && false !== strpos( $body, '<!--' ) ) ) { $r['why'] = 'foreign'; return $r; }
 				$i = $e[0][1];
 			}
 			continue;
@@ -428,11 +496,11 @@ function as_a_browser_reads( $html, $scripting ) {
 		}
 		if ( $template > 0 ) {
 			if ( 'template' === $tag ) { $template += $end ? -1 : 1; }
+			// a form tag in a template opens and ends nothing to a browser, as to this; but not while a form is open
+			// ('template'): there it is refused rather than reasoned about
+			elseif ( 'form' === $tag && null !== $open ) { $r['why'] = 'template'; return $r; }
 		} elseif ( 'template' === $tag ) {
-			if ( ! $end ) {
-				if ( null !== $open ) { $r['why'] = 'template'; return $r; }
-				$template = 1;
-			}
+			if ( ! $end ) { $template = 1; }
 		} elseif ( 'form' === $tag ) {
 			if ( $end ) {
 				if ( ! $select ) { $open = null; }
@@ -450,10 +518,11 @@ function as_a_browser_reads( $html, $scripting ) {
 		}
 		if ( ! $end && 'plaintext' === $tag ) { $r['why'] = 'unread'; return $r; }   // the rest of the page is its text
 		if ( ! $end && in_array( $tag, $text, true ) ) {
-			if ( 1 !== preg_match( '/<\/' . $tag . '[\t\n\f\r \/>]/i', $html, $e, PREG_OFFSET_CAPTURE, $i ) ) { $r['why'] = 'unread'; return $r; }
-			$body = substr( $html, $i, $e[0][1] - $i );
-			if ( 'script' === $tag && false !== strpos( $body, '<!--' ) && false !== stripos( $body, '<script' ) ) { $r['why'] = 'escaped'; return $r; }
-			$i = $e[0][1];
+			// its text, to where a browser ends it: a script's by the script data states, the others' at their end tag
+			$e = 'script' === $tag ? script_end( $html, $i )
+				: ( 1 === preg_match( '/<\/' . $tag . '[\t\n\f\r \/>]/i', $html, $em, PREG_OFFSET_CAPTURE, $i ) ? $em[0][1] : false );
+			if ( false === $e ) { $r['why'] = 'unread'; return $r; }
+			$i = $e;
 		}
 	}
 	return $r;
@@ -469,8 +538,9 @@ foreach ( $it as $file ) {
 	$html = file_get_contents( $file->getPathname() );
 	if ( false === $html ) { $found[ "$rel: could not be read" ] = true; continue; }
 	// An .xml file in UTF-16 or UTF-32 (a feed may be: the address check reads it in its own encoding; or an XHTML page,
-	// which a browser renders) is read here in UTF-8, as a browser would decode it: by its byte order mark, or by how its
-	// first character is written. Every character of it holds NUL bytes as written, at the first of which libxml would
+	// which a browser renders) is converted to UTF-8 and read so: its encoding told by its byte order mark or, with none,
+	// by the zero bytes beside its first <, as the XML specification tells one (an encoding its XML declaration names
+	// otherwise is not looked at). Every character of it holds NUL bytes as written, at the first of which libxml would
 	// stop and read nothing.
 	if ( 'xml' === strtolower( $file->getExtension() ) && 1 === preg_match( '/\A(\x00\x00\xFE\xFF|\xFF\xFE\x00\x00|\xFE\xFF|\xFF\xFE|\x00\x00\x00<|<\x00\x00\x00|\x00<|<\x00)/', $html, $bom ) ) {
 		$encodings = array( "\x00\x00\xFE\xFF" => 'UTF-32BE', "\xFF\xFE\x00\x00" => 'UTF-32LE', "\xFE\xFF" => 'UTF-16BE', "\xFF\xFE" => 'UTF-16LE',
@@ -693,9 +763,11 @@ foreach ( $it as $file ) {
 			$found[ "$rel: is a feed, and carries the words a form shows once sent" . named( (string) $w ) . '; ' . IN_FEED ] = true;
 		}
 	}
-	// How a browser reads the page (rule 9), by a browser that runs scripts and by one that doesn't: where the page has a
-	// marked form, or its bytes name a mark at all (a browser may see a form libxml doesn't). (A feed may have none: 5.)
-	if ( ! $feed && ( $marked || $forms || false !== stripos( $html, FORMS_MARK ) || false !== stripos( $html, FORM_MARK ) ) ) {
+	// How a browser reads the page (rule 9), by a browser that runs scripts and by one that doesn't: on a site with a
+	// pigeonhole, where the page has a marked form, or its bytes name a mark at all (a browser may see a form libxml
+	// doesn't). (A feed may have none: rule 5. On a site with none, rule 8 refuses every marked form libxml sees, and a
+	// post that only names the mark in its words is no form.)
+	if ( null !== $want && ! $feed && ( $marked || $forms || false !== stripos( $html, FORMS_MARK ) || false !== stripos( $html, FORM_MARK ) ) ) {
 		$ids = array();   // the marked forms' ids, as libxml reads them
 		foreach ( array_merge( $marked, null !== $own ? array( $own ) : array() ) as $f ) {
 			if ( $f->hasAttribute( 'id' ) ) { $ids[] = $f->getAttribute( 'id' ); }
@@ -706,9 +778,11 @@ foreach ( $it as $file ) {
 			'named'    => "has a button that names a form made to send to the pigeonhole by its id and says how to send it, where this check's HTML parser doesn't see it; it could post what a visitor typed, readable.",
 			'unseen'   => "has a form made to send to the pigeonhole, its description or the pigeonhole's block where a browser sees it and this check's HTML parser does not, or the other way round; a page may have none such.",
 			'unread'   => "has an element whose text runs on to the end of the page (it is never closed), so the rest can't be read as a browser reads it; a page with a form made to send to the pigeonhole may have none.",
-			'template' => "begins a template while a form is open, which this check can't follow as a browser does; a page with a form made to send to the pigeonhole may have none.",
-			'escaped'  => 'has a script whose text holds both <!-- and <script, which a browser may read on past its </script>; a page with a form made to send to the pigeonhole may have none.',
-			'foreign'  => "has a form tag inside svg or math, or an element there that holds more than text (a browser reads markup there by other rules), which this check can't follow; a page with a form made to send to the pigeonhole may have none.",
+			'template' => "has a form tag inside a template while a form is open, which this check can't follow as a browser does; a page with a form made to send to the pigeonhole may have none.",
+			'foreign'  => "has, inside svg or math, what this check can't follow as a browser does (a form tag, a </template>, a CDATA section outside an element's text, or a title, style, script, desc, foreignObject, mtext or the like holding more than text); a page with a form made to send to the pigeonhole may have none.",
+			'parted'   => "has a tag whose attributes are parted by a / or a form feed, which a browser reads as a space and this check's HTML parser drops the next attribute at; a page with a form made to send to the pigeonhole may have none.",
+			'comment'  => "has a comment written <!--> or <!--->, which a browser ends at once and this check's HTML parser reads on to the next -->; a page with a form made to send to the pigeonhole may have none.",
+			'ampersand' => 'has an id or a form attribute holding a & that is not a whole character reference (one ending in ;) this check reads as a browser does, so the two could read different names in it; a page with a form made to send to the pigeonhole may have none.',
 		);
 		foreach ( array( true, false ) as $scripting ) {
 			$read = as_a_browser_reads( $html, $scripting );
@@ -719,6 +793,7 @@ foreach ( $it as $file ) {
 			// a button that names a marked form and says how to send it, wherever it stands, seen or not by libxml (rule 3)
 			if ( '' === $why && array_intersect( $read['naming'], array_merge( $read['ids'], $ids ) ) ) { $why = 'named'; }
 			if ( '' !== $why && ! ( $button_said && ( 'button' === $why || 'named' === $why ) ) ) { $found[ "$rel: " . $says[ $why ] ] = true; }
+			if ( $read['parted'] ) { $found[ "$rel: " . $says['parted'] ] = true; }
 		}
 	}
 

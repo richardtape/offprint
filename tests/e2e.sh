@@ -971,7 +971,8 @@ wp option update comment_registration 0 >/dev/null
 # Offprint each form's tag and describes the form, and says which form it can't show. The tag comes back unable to post
 # (the method dialog, the path, the mark, the field no person sees); the page carries the pigeonhole's block and the
 # loader once, whether it has a comment form, forms, or both, then one description for each form; and the export warns
-# of the form not shown. (What bin/check-site holds such a page to is tested in tests/check-site.test.sh.)
+# of the form not shown. (What bin/check-site holds such a page to is tested in tests/check-site.test.sh; the export
+# is checked at the end.)
 wp plugin activate forms-standin >/dev/null
 forms_contact
 FM_BOTH=$(wp post create --post_title='Form and comments' --post_name=form-and-comments --post_status=publish --post_author=1 --comment_status=open --post_content='[my-forms id="3"] [my-forms id="3"]' --porcelain)
@@ -1058,6 +1059,15 @@ check "forms and comments: ... one description for the two"    equals "$(grep -o
 check "forms and comments: ... the block, exactly, once"       equals "$(grep -oF "$PG_BLOCK" "$FM_BOTH_PAGE" | wc -l | tr -d ' ')" 1
 check "forms and comments: ... and the loader once"            equals "$(grep -o 'pigeonhole-loader.js' "$FM_BOTH_PAGE" | wc -l | tr -d ' ')" 1
 check "forms and comments: ... and no form there posts"        sh -c "! grep -Eiq \"<form [^>]*method=['\\\"]?post\" '$FM_BOTH_PAGE'"
+# The export, checked as a publish checks it (bin/check-site-pigeonhole.php): the page with the form twice and the
+# comment form beside it passes, and so does form 3 on the contact page; form 5, which the plugin printed though
+# Offprint could not take its description, has none on the page, and is refused (the script would send nothing from
+# it: a form that looks usable and loses what is typed). Every other page of a real theme's passes as well.
+CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS="$PG_DAILY $PG_RECOVERY" check_site_as_published "$FM" "$WORK/forms-contract-checked"
+FM_CHECK=$?; FM_LINES=$(printf '%s\n' "$CHECK_OUT" | grep -v '^warning: \|PATH entries left out')   # (its refusals, not a warning)
+check "forms: the export, checked as a publish checks it, is refused" equals "$FM_CHECK" 1
+check "forms: ... for the form whose description Offprint couldn't take, and nothing else ($FM_LINES)" \
+  equals "$FM_LINES" 'contact/index.html: its form my-forms:5 is not as this Offprint prints it: the page has no description of it.'
 wp post delete "$FM_CONTACT" "$FM_BOTH" --force >/dev/null; wp plugin deactivate forms-standin >/dev/null; rm -rf "$FM_PLUGIN"
 
 # --- the admin bar, for a site that takes comments ---------------------------------------------------------------

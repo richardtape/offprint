@@ -874,8 +874,9 @@ hint() {
 # cannot see that. So one page that has a comment form, and the two scripts, are fetched from the public site as any
 # visitor fetches them, and three things are asked of them:
 #   - the same check an export is given before it may be committed (bin/check-site-pigeonhole.php: the page's
-#     settings are exactly site.json's path and keys, its form can't post by itself, nothing else sends to the path,
-#     and each of the two scripts is the tool's own, byte for byte);
+#     settings are exactly site.json's path and keys, its form can't post by itself, nor can a forms plugin's form
+#     on it, nothing else sends to the path, and each of the two scripts is the tool's own, byte for byte), all but
+#     what needs the whole export (the page a form's redirect leads to), which it isn't told it has;
 #   - that the page still has the comment form's settings at all;
 #   - that the page runs the scripts the published page runs, and no others (bin/check-live-page.php): one script
 #     added to the page reads a comment as it is typed, whatever keys the page names.

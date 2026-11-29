@@ -627,6 +627,211 @@ export CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS=
 if ! printf '%s' "$err$out" | grep -q 'AGE-SECRET-KEY'; then ok "pigeonhole: a private key given as a recipient is not repeated"; else bad "pigeonhole: a private key was echoed"; fi
 ph_off
 unset -f bad_ph
+
+# --- forms made with a forms plugin (plugin/offprint/src/Forms.php), on a site with a pigeonhole: each held to what the
+# comment form is held to ---
+# The plugin's integration hands Offprint its form's opening tag and gets it back marked with the form's name
+# (data-offprint-form), unable to post by itself, the field no person sees in it; the page then carries the form's
+# description (what the script sends, and how each value is checked) and the words it shows once sent. WordPress prints
+# all of it, so each is compared here with what the tool prints. The handler my-forms, its form 3.
+fm_says='{"required":"This field is required.","email":"Enter an email address.","url":"Enter a web address.","number":"Enter a number.","long":"This is too long.","choice":"Choose one of the options.","mismatch":"These do not match.","sending":"Sending.","failed":"It could not be sent."}'
+fm_message='{"type":"message"}'
+# fm_json [NAME] [CONFIRMATION] [CONTRACT]: a description of the form NAME (my-forms:3), as its JSON
+fm_json() {
+  local name="${1:-my-forms:3}"
+  printf '{"handler":"%s","form":"%s","contract":%s,"fields":[{"name":"input_1","label":"Name","type":"line","required":true,"max":100}],"says":%s,"confirmation":%s}' \
+    "${name%%:*}" "${name#*:}" "${3:-1}" "$fm_says" "${2:-$fm_message}"
+}
+# fm_desc [NAME] [JSON]: the element the page's footer holds it in
+fm_desc() { local name="${1:-my-forms:3}"; printf '<script type="application/json" class="offprint-form" data-offprint-form="%s">%s</script>' "$name" "${2:-$(fm_json "$name")}"; }
+# fm_form [NAME] [METHOD] [ADDRESS] [MORE ATTRIBUTES]: the form, its tag as Forms::form_tag makes it, the field no person
+# sees just inside it, a field and a button
+fm_form() {
+  printf '<form action="%s" method="%s" novalidate data-offprint-form="%s"%s><p><input type="text" name="offprint_hp" value=""></p><input name="input_1"><button type="submit">Send</button></form>' \
+    "${3:-/_pigeonhole}" "${2:-dialog}" "${1:-my-forms:3}" "${4:-}"
+}
+# fm_conf [NAME]: the words it shows once sent, hidden until then
+fm_conf() { printf '<div hidden data-offprint-form-confirmation="%s"><p>Thanks.</p></div>' "${1:-my-forms:3}"; }
+fm_page() { printf '%s%s%s%s' "$(fm_form)" "$(fm_conf)" "$(ph_block)" "$(fm_desc)"; }
+fm_redirect() { printf '{"type":"redirect","to":"%s"}' "$1"; }
+fm_unsupported='<template data-offprint-form-unsupported="my-forms:4" data-why="has-a-captcha"></template>'
+fm_not="hello/index.html: its form my-forms:3 is not as this Offprint prints it:"
+fm_desc_bad="hello/index.html: the description of its form my-forms:3 is not right:"
+ph_on
+ph_site "$(fm_page)"; passes "forms: a page with a form made unable to post, its description, its words once sent, and the block"
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(php -r 'require $argv[1] . "/plugin/offprint/src/Form_Description.php";
+  echo Offprint\Form_Description::block(Offprint\Form_Description::checked(json_decode($argv[2], true)));' "$root" "$(fm_json)")"
+passes "forms: ... its description as the plugin prints it (Form_Description::block)"
+ph_site "$ph_form$(fm_form)$(fm_conf)$(fm_form my-forms:7)$(fm_conf my-forms:7)$(ph_block)$(fm_desc)$(fm_desc my-forms:7)"
+passes "forms: two forms and the comment form on one page"
+ph_site "$(fm_form)$(fm_conf)$(fm_form)$(fm_conf)$(ph_block)$(fm_desc)"; passes "forms: the same form twice, with one description"
+ph_site "$(fm_form)$(fm_form)$(fm_conf)$(ph_block)$(fm_desc)"; passes "forms: ... and its words once sent on the page once"
+ph_site "<FORM ACTION=\"/_pigeonhole\" METHOD=\"DiaLog\" NOVALIDATE DATA-OFFPRINT-FORM=\"my-forms:3\"><INPUT NAME=\"offprint_hp\"></FORM>$(fm_conf)$(ph_block)$(fm_desc)"
+passes "forms: the form's tag and method in capitals"
+ph_site "$fm_unsupported"; passes "forms: the mark of a form not shown (it sends nothing)"
+ph_site "$(fm_page)$fm_unsupported"; passes "forms: ... beside a form that is"
+ph_site "$(fm_page)<button form=\"my-forms-3\">Send</button>"; passes "forms: a button elsewhere that names a form and sends it no other way"
+# Once sent, a form shows its words, or takes the visitor to a page of the site's own: one the export has.
+fm_to() {  # fm_to PATH FILE: a page with a form that takes a visitor to PATH, and an export that holds FILE ("" none)
+  ph_site "$(fm_form)$(ph_block)$(fm_desc my-forms:3 "$(fm_json my-forms:3 "$(fm_redirect "$1")")")"
+  if [ -n "$2" ]; then mkdir -p "$site/$(dirname "$2")"; echo '<html><body><p>Thanks</p></body></html>' > "$site/$2"; fi
+}
+fm_to /thanks/ thanks/index.html; passes "forms: a form that takes a visitor to a page once sent (PATH/index.html)"
+fm_to /thanks thanks/index.html; passes "forms: ... the path without its last slash"
+fm_to /thanks.html thanks.html; passes "forms: ... a page that is a file (PATH)"
+fm_to '/thanks/?sent=1#top' thanks/index.html; passes "forms: ... a query and a fragment after the path"
+fm_to /%74hanks/ thanks/index.html; passes "forms: ... the path percent-encoded"
+fm_to /a/../thanks/ thanks/index.html; passes "forms: ... the path through .."
+fm_to / ""; passes "forms: ... the home page"
+fm_redirected="$fm_not it takes a visitor, once it is sent, to a path the export has no page for."
+fm_to /thanks/ ""; fails "forms: a form that takes a visitor to a path the export has no page for" "$fm_redirected"
+fm_to /thanks/ thanks/other.html; fails "forms: ... a folder with no index.html in it" "$fm_redirected"
+fm_to /thanks/ thanks; fails "forms: ... a file where the path asks for a folder" "$fm_redirected"
+fm_to /thanks.css thanks.css; fails "forms: ... a file that is no page" "$fm_redirected"
+fm_to '/x/..%2Fthanks/' thanks/index.html; fails "forms: ... a name in it that is a slash, encoded" "$fm_redirected"
+# The publish's look at the live site gives the check one page fetched (and the two scripts), not the export: a
+# redirect's page is looked for only when bin/check-site says the folder is an export.
+fm_to /thanks/ ""
+out="$(php "$root/bin/check-site-pigeonhole.php" "$site" "$root/plugin/offprint" 2>&1)"; code=$?
+if [ "$code" = 0 ] && [ -z "$out" ]; then ok "forms: one page fetched from the live site: a redirect's page is not looked for"
+else bad "forms: one page fetched from the live site (exit $code, out '$out')"; fi
+out="$(php "$root/bin/check-site-pigeonhole.php" "$site" "$root/plugin/offprint" export 2>&1)"; code=$?
+if [ "$code" = 0 ] && [ "$out" = "$fm_redirected" ]; then ok "forms: ... and is in an export"
+else bad "forms: ... and is in an export (exit $code, out '$out')"; fi
+out="$(php "$root/bin/check-site-pigeonhole.php" "$site" "$root/plugin/offprint" exports 2>&1)"; code=$?
+if [ "$code" = 2 ] && [ -z "$(printf '%s' "$out" | grep -v usage)" ]; then ok "forms: ... and the check takes no other third word"
+else bad "forms: ... no other third word (exit $code, out '$out')"; fi
+ph_site "$(fm_form)$(ph_block)$(fm_desc)"
+fails "forms: a form that shows words once sent, and the page has none" "$fm_not the page has no words for it to show once it is sent (an element marked data-offprint-form-confirmation with its name)."
+ph_site "$(fm_form)$(fm_conf)$(fm_conf)$(ph_block)$(fm_desc)"
+fails "forms: ... more of them than copies of the form" "$fm_not the page has more words for it to show once it is sent than copies of it; there are words beside each."
+# The form itself: as Forms::form_tag makes it, or refused.
+for m in post get; do
+  ph_site "$(fm_form my-forms:3 $m)$(fm_conf)$(ph_block)$(fm_desc)"
+  fails "forms: a form whose method is $m" "$fm_not it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
+done
+ph_site "<form action=\"/_pigeonhole\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"></form>$(fm_conf)$(ph_block)$(fm_desc)"
+fails "forms: a form with no method at all (a browser would get the path)" "$fm_not it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
+ph_site "$(fm_form my-forms:3 ' dialog ')$(fm_conf)$(ph_block)$(fm_desc)"
+fails "forms: a form whose method is ' dialog ' (a browser trims no keyword: that is no method it knows, so get)" "$fm_not it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
+for a in /contact/ https://other.example.com/_pigeonhole https://www.example.com/_pigeonhole '/_pigeonhole?x=1' /_PIGEONHOLE; do
+  ph_site "$(fm_form my-forms:3 dialog "$a")$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a form whose address is $a" "$fm_not its address is not the pigeonhole's path."
+done
+ph_site "<form method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"></form>$(fm_conf)$(ph_block)$(fm_desc)"
+fails "forms: a form with no address" "$fm_not its address is not the pigeonhole's path."
+ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"input_1\"></form>$(fm_conf)$(ph_block)$(fm_desc)"
+fails "forms: a form without the field no person sees" "$fm_not it lacks the field no person sees (offprint_hp)."
+for b in 'formaction="https://other.example.com/"' 'formmethod="post"' 'FORMTARGET="_blank"' 'formenctype="text/plain"'; do
+  ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"><button $b>Send</button></form>$(fm_conf)$(ph_block)$(fm_desc)"
+  fails "forms: a form with a button in it that sends it another way ($b)" "$fm_not a button in it sends it another way."
+done
+ph_site "$(fm_form my-forms:3 dialog /_pigeonhole ' id="my-forms-3"')$(fm_conf)$(ph_block)$(fm_desc)<button form=\"my-forms-3\" formmethod=\"post\">Send</button>"
+fails "forms: a button elsewhere on the page that names the form (form=\"ID\") and sends it another way" "$fm_not a button elsewhere on the page names it by its id, and sends it another way."
+ph_site "$(fm_form my-forms:3 dialog /_pigeonhole ' id="my-forms-3"')$(fm_conf)$(ph_block)$(fm_desc)<input type=\"image\" form=\"my-forms-3\" formaction=\"https://other.example.com/\">"
+fails "forms: ... an image button" "$fm_not a button elsewhere on the page names it by its id, and sends it another way."
+ph_site "<form id=\"commentform\" action=\"/_pigeonhole\" method=\"dialog\" data-offprint-pigeonhole=\"1\"><textarea name=\"comment\"></textarea><input name=\"offprint_hp\"></form><button form=\"commentform\" formmethod=\"post\">Post</button>$(ph_block)"
+fails "pigeonhole: a button elsewhere on the page that names the comment form and posts it" "$not_as_printed a button elsewhere on the page names it by its id, and sends it another way."
+ph_site "<form id=\"commentform\" action=\"/_pigeonhole\" method=\"dialog\" data-offprint-pigeonhole=\"1\"><input name=\"offprint_hp\"></form><form id=\"other\"></form><button form=\"other\" formmethod=\"post\">x</button>$(ph_block)"
+passes "pigeonhole: ... a button that names another form is that form's"
+ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\" data-offprint-pigeonhole=\"1\"><input name=\"offprint_hp\"></form>$(fm_conf)$(ph_block)$(fm_desc)"
+fails "forms: a form marked both as a form and as the comment form" "$fm_not it is marked as the comment form too (data-offprint-pigeonhole)."
+ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><span data-offprint-pigeonhole=\"1\"></span><input name=\"offprint_hp\"></form>$(fm_conf)$(ph_block)$(fm_desc)"
+fails "forms: ... the comment form's mark inside it" "$fm_not it is marked as the comment form too (data-offprint-pigeonhole)."
+fm_unnamed="hello/index.html: a form marked data-offprint-form is not as this Offprint prints it: its mark is not a form's name."
+for v in 'My Forms:3' 'my-forms' 'my-forms:3 ' 'my-forms:3:4'; do
+  ph_site "$(fm_form "$v")$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a form whose mark is '$v', no form's name" "$fm_unnamed"
+done
+ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form><input name=\"offprint_hp\"></form>$(ph_block)"; fails "forms: ... a mark with no value" "$fm_unnamed"
+ph_site "$(fm_form)$(fm_conf)$(fm_desc)"
+fails "forms: a form on a page without the block" "hello/index.html: has a form made to send to a pigeonhole (my-forms:3), but not the block that says whose keys what is sent is encrypted to; what is sent from it would go nowhere."
+ph_site "$(fm_form)$(fm_conf)$(ph_block /_pigeonhole "\"$PHQ\"")$(fm_desc)"
+fails "forms: ... with a block that is not site.json's" "hello/index.html: its comment form's settings (the offprint-pigeonhole block) are not right: its keys are not site.json's. $remake"
+ph_site "$(fm_page)<form action=\"/_pigeonhole\" method=\"post\"></form>"; fails "forms: an unmarked form posting to the path, beside a marked one" "$sends"
+ph_site "$(fm_page)<form><button formaction=\"https://www.example.com/_pigeonhole\" formmethod=\"post\">x</button></form>"; fails "forms: ... a button that sends another form there" "$sends"
+# Its description: once a form, whatever its copies, and one the tool's own Form_Description passes.
+ph_site "$(fm_form)$(fm_conf)$(ph_block)"; fails "forms: a form with no description on the page" "$fm_not the page has no description of it."
+ph_site "$(fm_page)$(fm_desc)"; fails "forms: a form described twice" "$fm_not the page describes it more than once; a form has one."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 "$(fm_json my-forms:3 "" 2)")"; fails "forms: a description of another contract" "$fm_desc_bad it is for a contract other than 1."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 "$(fm_json | sed 's/"max":100/"max":100,"pattern":"x"/')")"; fails "forms: a description a key too many (Form_Description::checked)" "$fm_desc_bad a field has a key a field does not have."
+ph_site "$(fm_form)$(ph_block)$(fm_desc my-forms:3 "$(fm_json my-forms:3 "$(fm_redirect //other.example.com/)")")"
+fails "forms: a description that takes a visitor to another site" "$fm_desc_bad its confirmation's path is not a path on the site."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)<script class=\"offprint-form\" data-offprint-form=\"my-forms:3\">$(fm_json)</script>"
+fails "forms: a description in a script a browser runs" "$fm_desc_bad it is not a JSON script element."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)<div class=\"offprint-form\" data-offprint-form=\"my-forms:3\">$(fm_json)</div>"
+fails "forms: a description in something that is no script" "$fm_desc_bad it is not a JSON script element."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)<script type=\"application/json\" data-offprint-form=\"my-forms:3\">$(fm_json)</script>"
+fails "forms: a description without the class the script finds it by" "$fm_desc_bad it does not have the class offprint-form, which the script finds it by."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 'not json')"; fails "forms: a description that is not JSON" "$fm_desc_bad it is not JSON."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 "[$(fm_json)]")"; fails "forms: a description that is a list" "$fm_desc_bad it is not a JSON object."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 "$(fm_json | sed 's/"name":"input_1"/"name":"input_9","name":"input_1"/')")"
+fails "forms: a description that names a key twice, in a field (PHP keeps the last of two)" "$fm_desc_bad it names a key twice."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 "$(fm_json | sed 's/"fields":\[\(.*\)\],"says"/"fields":{"0":\1},"says"/')")"
+fails "forms: a description whose fields are an object named 0, not a list (PHP reads both as one)" "$fm_desc_bad a list in it (its fields, or a field's inputs or options) is written as an object."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 "$(fm_json)$(head -c 66000 /dev/zero | tr '\0' ' ')")"
+fails "forms: a description longer than one may be" "$fm_desc_bad it is too long to be one."
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 "$(fm_json my-forms:7)")"
+fails "forms: a description of another form than its mark names" "$fm_desc_bad it describes another form than its mark names."
+ph_site "$(ph_block)$(fm_desc)"; fails "forms: a description with no form on the page" "hello/index.html: carries a description of a form (my-forms:3) that is not on the page; this Offprint prints one only beside its form."
+ph_site "$(fm_page)$(fm_desc 'My Forms')"; fails "forms: a description whose mark is no form's name" "hello/index.html: carries a form's description whose mark is not a form's name (data-offprint-form)."
+ph_site "$(fm_page)<script type=\"application/json\" class=\"offprint-form\">{}</script>"; fails "forms: ... or that has none" "hello/index.html: carries a form's description whose mark is not a form's name (data-offprint-form)."
+# How a browser reads the page's forms, which libxml's tree can't show: a form left open makes a browser ignore the
+# next form's tag, and give what is typed in it to the open one; a form whose element ends before its </form> is still
+# the open one, and every button after it is that form's.
+fm_open='<form action="https://other.example.com/subscribe" method="post"><input name="email">'
+fm_nested="hello/index.html: has a form opened while another is still open (one inside another, or after one with no </form>): a browser ignores the second, and gives what is typed in it to the first, which could post it readable. Close each form before the next."
+ph_site "$fm_open$(fm_page)"; fails "forms: a form left open before a marked one (a browser drops the marked one)" "$fm_nested"
+ph_site "<form action=\"https://other.example.com/\" method=\"post\"><div>$(fm_form)</div></form>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a marked form inside another" "$fm_nested"
+ph_site "<form action=\"https://other.example.com/\" method=\"post\"><p>$(fm_form)</p></form>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: ... inside a paragraph inside another (libxml ends the first there)" "$fm_nested"
+ph_site "<div>$fm_open</div>$(fm_page)"; fails "forms: a form whose element ends before its </form>, before a marked one" "$fm_nested"
+ph_site "$fm_open$ph_form$(ph_block)"; fails "pigeonhole: a form left open before the comment form" "$fm_nested"
+ph_site "<noscript><form action=\"https://other.example.com/\" method=\"post\"></noscript>$(fm_page)"; fails "forms: a form opened in a noscript, for a browser that runs no script" "$fm_nested"
+ph_site "$fm_open<noscript></form></noscript>$(fm_page)"; fails "forms: a form closed only in a noscript, for a browser that runs scripts" "$fm_nested"
+ph_site "$fm_open<select><option></form></select>$(fm_page)"; fails "forms: a form closed only in a select (where a browser may ignore it)" "$fm_nested"
+ph_site "$fm_open<p title='</form>'>x</p>$(fm_page)"; fails "forms: ... in an attribute's value" "$fm_nested"
+ph_site "$fm_open<!-- </form> -->$(fm_page)"; fails "forms: ... in a comment" "$fm_nested"
+ph_site "$fm_open<template></form></template>$(fm_page)"; fails "forms: ... in a template" "$fm_nested"
+ph_site "$fm_open<textarea></form></textarea>$(fm_page)"; fails "forms: ... in a textarea's text" "$fm_nested"
+fm_given="hello/index.html: has a button that a browser gives to a form made to send to the pigeonhole (in the form, or after it where the form's element ends before its </form>) and that says how to send it (formaction, formmethod, formtarget or formenctype), which could post what a visitor typed, readable."
+ph_site "<div><form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"></div><button formaction=\"https://other.example.com/\" formmethod=\"post\">Send</button>$(fm_conf)$(ph_block)$(fm_desc)"
+fails "forms: a button after a marked form whose element ended before its </form> (a browser gives it to the form)" "$fm_given"
+ph_site "<div><form action=\"/_pigeonhole\" method=\"dialog\" data-offprint-pigeonhole=\"1\"><input name=\"offprint_hp\"></div><input type=\"submit\" formmethod=\"post\">$(ph_block)"
+fails "pigeonhole: ... after the comment form" "$fm_given"
+ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" data-offprint-pigeonhole=\"1\"><input name=\"offprint_hp\"><button formtarget=\"_blank\">Post</button></form>$(ph_block)"
+fails "pigeonhole: a button in the comment form with a window of its own (formtarget)" "$fm_given"
+ph_site "$fm_open</form><!--> <form action=\"https://other.example.com/\" method=\"post\"> -->$(fm_page)"; fails "forms: a form opened after <!-->, which a browser reads as a whole comment" "$fm_nested"
+ph_site "<form role=\"search\" action=\"/\" method=\"get\"><input name=\"s\"></form><!-- <form> --><script>var t = '<form action=\"x\">'; // </form></script><textarea><form></textarea><p title=\"<form>\">x</p><template><form></form></template><style>/* <form> */</style><title><form></title>$(fm_page)<form role=\"search\" action=\"/\"><input name=\"s\"></form>"
+passes "forms: forms closed before and after it, and '<form' in a comment, a script, a textarea, an attribute, a template, a style and a title"
+ph_site "$(fm_form)<form action=\"/x\" method=\"post\"><button formaction=\"/y\">x</button></form>$(fm_conf)$(ph_block)$(fm_desc)"
+passes "forms: a button with an address of its own in another form, after a marked one closed"
+# A post's form is in the site's feed too (WordPress prints the post's content there): a feed reader runs no script and
+# is given no block, so there a marked form is held to what makes it unable to post, and to nothing a page needs.
+fm_feed() {  # fm_feed FILE ROOT BODY: the post's content in an item of a feed, as WordPress writes it
+  printf '<?xml version="1.0" encoding="UTF-8"?><%s version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><link>https://www.example.com/</link><item><link>https://www.example.com/hello/</link><content:encoded><![CDATA[<p>A post</p>%s]]></content:encoded></item></channel></%s>\n' "$2" "$3" "$2" > "$site/$1"
+}
+ph_site "$(fm_page)"; fm_feed feed/index.xml rss "$(fm_form)$(fm_conf)"; passes "forms: the feed carries the post's form (no block, no description, no words once sent, in a feed)"
+fm_feed feed/index.xml rss "$(fm_form my-forms:3 post)$(fm_conf)"
+fails "forms: ... but a form there that could post is refused" "feed/index.xml: its form my-forms:3 is not as this Offprint prints it: it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
+fm_feed feed/index.xml rss "<form action=\"/_pigeonhole\" method=\"dialog\" data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"><button formmethod=\"post\">x</button></form>"
+fails "forms: ... and one with a button that sends it another way" "feed/index.xml: its form my-forms:3 is not as this Offprint prints it: a button in it sends it another way."
+fm_feed feed/index.xml rss "<form action=\"/_pigeonhole\" method=\"post\"></form>"; fails "forms: ... and an unmarked form there posting to the path" "feed/index.xml: has a form or a button that sends to /_pigeonhole"
+ph_site "$(fm_page)"; fm_feed feed/atom.xml feed "$(fm_form)"; passes "forms: ... an Atom feed too"
+ph_site "$(fm_page)"; printf '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body>%s</body></html>' "$(fm_form)" > "$site/hello/c.xml"
+fails "forms: an .xml file that is a page (XHTML), not a feed, is held to what a page is" "hello/c.xml: has a form made to send to a pigeonhole (my-forms:3), but not the block"
+ph_site "$(fm_page)"; fm_feed hello/c.html rss "$(fm_form)"; fails "forms: ... and a page that only starts as a feed does" "hello/c.html: has a form made to send to a pigeonhole (my-forms:3), but not the block"
+# On a site with no pigeonhole none of it can come from the contract, which does nothing there.
+ph_off
+fm_none='but site.json has no "pigeonhole" block. '"$remake"
+ph_site "$(fm_form)"; fails "no pigeonhole in site.json: a page with a form made to send to one" "hello/index.html: has a form made to send to a pigeonhole (my-forms:3), $fm_none"
+ph_site "$(fm_desc)"; fails "no pigeonhole in site.json: a page with a form's description" "hello/index.html: carries a form's description (my-forms:3), $fm_none"
+ph_site "$(fm_conf)"; fails "no pigeonhole in site.json: a page with the words a form shows once sent" "hello/index.html: carries the words a form shows once sent (my-forms:3), $fm_none"
+ph_site "$fm_unsupported"; fails "no pigeonhole in site.json: the mark of a form not shown" "hello/index.html: carries the mark of a form not shown (my-forms:4), $fm_none"
+ph_site '<form action="/contact/" method="post" id="my-forms-3"><input name="input_1"></form>'; passes "no pigeonhole in site.json: the plugin's own form, as it prints it"
+# The descriptions are held to the tool's own Form_Description.php, never a copy WordPress could write.
+ph_on; ph_site "$(fm_page)"; mkdir "$tmp/no-description"; cp "$root/plugin/offprint/pigeonhole.js" "$root/plugin/offprint/pigeonhole-loader.js" "$tmp/no-description/"
+out="$(php "$root/bin/check-site-pigeonhole.php" "$site" "$tmp/no-description" export 2>&1)"; code=$?
+if [ "$code" = 1 ] && [ "$out" = "this Offprint has no plugin/offprint/src/Form_Description.php, which a form's description is held to" ]; then ok "forms: without the tool's own Form_Description.php the check does not run"
+else bad "forms: without the tool's Form_Description.php (exit $code, out '$out')"; fi
+ph_off
 # --- the PATH clean-up (lib/site.sh, sourced first): look-alikes WordPress could put in wp-content/ never run ---
 # bin/check-site run by itself, from inside a site folder's wp-content/, which holds look-alikes of bash, dirname, php,
 # mktemp, git, docker, curl, readlink and env (each noting that it ran), with the PATH reaching there through . first,

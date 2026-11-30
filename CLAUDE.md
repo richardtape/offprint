@@ -221,7 +221,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 729 tests
+composer install && vendor/bin/phpunit      # 840 tests
 node --test tests/*.test.js                 # 80 tests
 bash tests/check-site.test.sh               # 688
 bash tests/new.test.sh                      # 381

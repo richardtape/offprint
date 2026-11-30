@@ -26,7 +26,8 @@
 # Exits 2, having read nothing, on a missing DIR, a missing or malformed host, or a malformed name or limit.
 # The address checks (links, images, forms, CSS, feeds) are in bin/check-site-addresses.php; the comment-form checks
 # (what a page's form carries is site.json's, the two scripts are the tool's own, a forms plugin's form can't post by
-# itself any more than the comment form can) in bin/check-site-pigeonhole.php.
+# itself any more than the comment form can; each page read as a browser builds it, by one that runs scripts and by one
+# that doesn't) in bin/check-site-pigeonhole.php.
 set -u
 # lib/site.sh first, found by the shell's own builtins: it makes the PATH safe to use before anything is looked up on it
 # (php, below, among others). Of the rest of it, only TOOL is used here.
@@ -193,8 +194,11 @@ addr="$(php "$here/check-site-addresses.php" . 2>&1)" || { bad "the address chec
 # keys it is encrypted, and serves the two scripts that do it from the plugin copy it can write: with other keys what is
 # sent could be read by whoever holds them, with another script by anyone; and a form that can post by itself sends
 # what a visitor typed, readable. So each is compared with site.json's own and the tool's own (the script's header says
-# what that does and doesn't stop). Its settings are held to their patterns there, before anything is read. "export":
-# this folder is a whole export, so a form's redirect is looked for in it.
+# what that does and doesn't stop). Each page is read there as a browser builds it (PHP's HTML parser, the standard's),
+# by a browser that runs scripts and by one that doesn't, and one it can't read so is refused. Its settings are held to
+# their patterns there, and the PHP's parser to today's standard, before anything is read (exit 2 says which). A page
+# that takes too long to read stops it, and it could not run. "export": this folder is a whole export, so a form's
+# redirect is looked for in it.
 forms="$(php "$here/check-site-pigeonhole.php" . "$TOOL/plugin/offprint" export 2>&1)"; forms_rc=$?
 if [ "$forms_rc" = 2 ]; then echo "bin/check-site: $forms" >&2; exit 2; fi
 if [ "$forms_rc" != 0 ]; then bad "the comment-form check could not run: $forms"; forms=""; fi

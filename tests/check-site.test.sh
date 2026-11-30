@@ -780,33 +780,47 @@ fails "forms: a description of another form than its mark names" "$fm_desc_bad i
 ph_site "$(ph_block)$(fm_desc)"; fails "forms: a description with no form on the page" "hello/index.html: carries a description of a form (my-forms:3) that is not on the page; this Offprint prints one only beside its form."
 ph_site "$(fm_page)$(fm_desc 'My Forms')"; fails "forms: a description whose mark is no form's name" "hello/index.html: carries a form's description whose mark is not a form's name (data-offprint-form)."
 ph_site "$(fm_page)<script type=\"application/json\" class=\"offprint-form\">{}</script>"; fails "forms: ... or that has none" "hello/index.html: carries a form's description whose mark is not a form's name (data-offprint-form)."
-# How a browser reads the page's forms, which libxml's tree can't show: a form left open makes a browser ignore the
-# next form's tag, and give what is typed in it to the open one; a form whose element ends before its </form> is still
-# the open one, and every button after it is that form's.
+# How a browser reads the page's forms, which a finished tree can't show: a browser keeps the form a form's start tag
+# opened until the next </form>, whatever elements end between; it ignores the start tag of a form opened meanwhile, and
+# gives what is typed in that one to the open one; and a form whose element ends before its </form> is still the open
+# one, so every field and button after it is that form's. The page is read as a browser that runs no script reads it
+# and as one that runs scripts does (a noscript's content is markup to the first, text to the second).
 fm_open='<form action="https://other.example.com/subscribe" method="post"><input name="email">'
 fm_nested="hello/index.html: has a form opened while another is still open (one inside another, or after one with no </form>): a browser ignores the second, and gives what is typed in it to the first, which could post it readable. Close each form before the next."
+fm_ends="hello/index.html: has a form whose element ends before its </form> (it is opened inside an element that ends first, or in a table, or is never closed): a browser gives every field and button that follows to that form, which could post what a visitor typed, readable. Close each form in the element it was opened in."
+fm_select="hello/index.html: has a </form> inside a select: one browser ends the form there and another reads on, so the two give what follows to different forms. Close the form outside the select."
+fm_foreign="hello/index.html: has a </form> inside svg or math, where a browser may leave the form open (the </form> can end an svg element of that name instead) and give what follows to it. Close the form outside the svg or math."
+fm_unread="hello/index.html: has markup this check can't follow as a browser does: a form, template or noscript tag stands where the check could not confirm how a browser reads it (after a tag's unquoted value, say, or in a comment written <? or <!). Write it plainly."
+fm_holds="hello/index.html: has a select holding more than options (option, optgroup and hr belong in one): browsers read anything else there two ways, one keeping it in the select and one not, so a field or a button could be a form's to one and not to the other."
+fm_noframes="hello/index.html: has a noframes element beside a noscript one, and this check can't read such a page as a browser that runs scripts does. Remove the noframes: no browser has shown frames in years."
+fm_template="hello/index.html: has a template that holds a form or a pigeonhole mark: a browser may show what a template holds, and this check doesn't read into one."
+fm_button="$fm_not a button elsewhere on the page names it by its id, and sends it another way."
 ph_site "$fm_open$(fm_page)"; fails "forms: a form left open before a marked one (a browser drops the marked one)" "$fm_nested"
 ph_site "<form action=\"https://other.example.com/\" method=\"post\"><div>$(fm_form)</div></form>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a marked form inside another" "$fm_nested"
-ph_site "<form action=\"https://other.example.com/\" method=\"post\"><p>$(fm_form)</p></form>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: ... inside a paragraph inside another (libxml ends the first there)" "$fm_nested"
+ph_site "<form action=\"https://other.example.com/\" method=\"post\"><p>$(fm_form)</p></form>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: ... inside a paragraph inside another" "$fm_nested"
 ph_site "<div>$fm_open</div>$(fm_page)"; fails "forms: a form whose element ends before its </form>, before a marked one" "$fm_nested"
 ph_site "$fm_open$ph_form$(ph_block)"; fails "pigeonhole: a form left open before the comment form" "$fm_nested"
 ph_site "<noscript><form action=\"https://other.example.com/\" method=\"post\"></noscript>$(fm_page)"; fails "forms: a form opened in a noscript, for a browser that runs no script" "$fm_nested"
 ph_site "$fm_open<noscript></form></noscript>$(fm_page)"; fails "forms: a form closed only in a noscript, for a browser that runs scripts" "$fm_nested"
-ph_site "$fm_open<select><option></form></select>$(fm_page)"; fails "forms: a form closed only in a select (where a browser may ignore it)" "$fm_nested"
+ph_site "$fm_open<select><option></form></select>$(fm_page)"; fails "forms: a form closed only in a select (where a browser may ignore it)" "$fm_select"
 ph_site "$fm_open<p title='</form>'>x</p>$(fm_page)"; fails "forms: ... in an attribute's value" "$fm_nested"
 ph_site "$fm_open<!-- </form> -->$(fm_page)"; fails "forms: ... in a comment" "$fm_nested"
-ph_site "$fm_open<template></form></template>$(fm_page)"; fails "forms: ... in a template (begun while a form is open)" "has a form tag inside a template while a form is open"
+ph_site "$fm_open<template></form></template>$(fm_page)"; fails "forms: ... in a template (begun while a form is open)" "$fm_template"
 ph_site "$fm_open<textarea></form></textarea>$(fm_page)"; fails "forms: ... in a textarea's text" "$fm_nested"
-fm_given="hello/index.html: has a button that a browser gives to a form made to send to the pigeonhole (in the form, or after it where the form's element ends before its </form>) and that says how to send it (formaction, formmethod, formtarget or formenctype), which could post what a visitor typed, readable."
 ph_site "<div><form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"></div><button formaction=\"https://other.example.com/\" formmethod=\"post\">Send</button>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a button after a marked form whose element ended before its </form> (a browser gives it to the form)" "$fm_given"
+fails "forms: a button after a marked form whose element ended before its </form> (a browser gives it to the form)" "$fm_ends"
 ph_site "<div><form action=\"/_pigeonhole\" method=\"dialog\" data-offprint-pigeonhole=\"1\"><input name=\"offprint_hp\"></div><input type=\"submit\" formmethod=\"post\">$(ph_block)"
-fails "pigeonhole: ... after the comment form" "$fm_given"
+fails "pigeonhole: ... after the comment form" "$fm_ends"
 ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" data-offprint-pigeonhole=\"1\"><input name=\"offprint_hp\"><button formtarget=\"_blank\">Post</button></form>$(ph_block)"
 fails "pigeonhole: a button in the comment form with a window of its own (formtarget)" "$not_as_printed a button in it sends it another way."
-ph_site "$fm_open</form><!--> <form action=\"https://other.example.com/\" method=\"post\"> -->$(fm_page)"; fails "forms: a form opened after <!-->, which a browser reads as a whole comment (refused as such)" "has a comment written <!--> or <!--->"
-ph_site "<form role=\"search\" action=\"/\" method=\"get\"><input name=\"s\"></form><!-- <form> --><script>var t = '<form action=\"x\">'; // </form></script><textarea><form></textarea><p title=\"<form>\">x</p><template><form></form></template><style>/* <form> */</style><title><form></title>$(fm_page)<form role=\"search\" action=\"/\"><input name=\"s\"></form>"
-passes "forms: forms closed before and after it, and '<form' in a comment, a script, a textarea, an attribute, a template, a style and a title"
+ph_site "$fm_open</form><!--> <form action=\"https://other.example.com/\" method=\"post\"> -->$(fm_page)"; fails "forms: a form opened after <!-->, which a browser reads as a whole comment (the form is left open)" "$fm_nested"
+# A template's content is not read for forms (a browser may show it, as a shadow root, and PHP builds none), so a
+# template that holds a form tag is refused, wherever it stands.
+fm_honest="<form role=\"search\" action=\"/\" method=\"get\"><input name=\"s\"></form><!-- <form> --><script>var t = '<form action=\"x\">'; // </form></script><textarea><form></textarea><p title=\"<form>\">x</p>"
+ph_site "$fm_honest<template><form></form></template><style>/* <form> */</style><title><form></title>$(fm_page)<form role=\"search\" action=\"/\"><input name=\"s\"></form>"
+fails "forms: forms closed before and after it, and '<form' in a comment, a script, a textarea, an attribute, a template, a style and a title: refused for the template" "$fm_template"
+ph_site "$fm_honest<style>/* <form> */</style><title><form></title>$(fm_page)<form role=\"search\" action=\"/\"><input name=\"s\"></form>"
+passes "forms: ... the same page without the template"
 ph_site "$(fm_form)<form action=\"/x\" method=\"post\"><button formaction=\"/y\">x</button></form>$(fm_conf)$(ph_block)$(fm_desc)"
 passes "forms: a button with an address of its own in another form, after a marked one closed"
 # A control in a marked form that names a form by its id (form="ID") belongs to that form: what is typed in it is posted
@@ -823,84 +837,81 @@ ph_site "<form id=\"commentform\" action=\"/_pigeonhole\" method=\"dialog\" data
 fails "pigeonhole: a field in the comment form that belongs to another form" "$not_as_printed a control in it belongs to another form (its form attribute names another)."
 ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\" id=\"my-forms-3\"><input name=\"offprint_hp\"><textarea name=\"m\" form=\"my-forms-3\"></textarea></form>$(fm_conf)$(ph_block)$(fm_desc)"
 passes "forms: a field in the form that names the form's own id"
-# What a browser sees and libxml doesn't: after <!-->, which a browser reads as a whole comment and libxml as one running
-# to the next -->. A button there that names a marked form and sends it another way is that form's.
-fm_named="hello/index.html: has a button that names a form made to send to the pigeonhole by its id and says how to send it, where this check's HTML parser doesn't see it; it could post what a visitor typed, readable."
+# <!--> is a whole comment to a browser, and the parser reads it so: a button after it that names a marked form and
+# sends it another way is that form's.
 ph_site "$(fm_form my-forms:3 dialog /_pigeonhole ' id="my-forms-3"')<!--> <button form=\"my-forms-3\" formmethod=\"post\" formaction=\"https://other.example.com/\">Send</button> -->$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a button after <!--> that names the form and sends it another way" "has a comment written <!--> or <!--->"
+fails "forms: a button after <!--> that names the form and sends it another way" "$fm_button"
 ph_site "$(fm_form my-forms:3 dialog /_pigeonhole ' id="my-forms-3"')<!--> <BUTTON FORM=\"my&#45;forms-3\" FORMMETHOD=\"post\">Send</BUTTON> -->$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: ... in capitals, its id written with an entity" "has a comment written <!--> or <!--->"
+fails "forms: ... in capitals, its id written with an entity" "$fm_button"
 ph_site "<form id=\"commentform\" action=\"/_pigeonhole\" method=\"dialog\" data-offprint-pigeonhole=\"1\"><input name=\"offprint_hp\"></form><!--> <input type=\"submit\" form=\"commentform\" formmethod=\"post\"> -->$(ph_block)"
-fails "pigeonhole: ... one that names the comment form" "has a comment written <!--> or <!--->"
-# What a browser sees and libxml doesn't, of the form itself, its description or the block: refused, whatever it is.
-fm_unseen="hello/index.html: has a form made to send to the pigeonhole, its description or the pigeonhole's block where a browser sees it and this check's HTML parser does not, or the other way round; a page may have none such."
-ph_site "<!--> <form action=\"/_pigeonhole\" method=\"post\" data-offprint-form=\"my-forms:3\"><input name=\"input_1\"></form> -->"; fails "forms: a form after <!-->, where libxml finds no form at all" "has a comment written <!--> or <!--->"
-ph_site "$(fm_page)<!--> $(fm_desc my-forms:3 "$(fm_json my-forms:3 "$(fm_redirect /elsewhere/)")") -->"; fails "forms: ... a second description there" "has a comment written <!--> or <!--->"
-ph_site "<!--> $(ph_block /_pigeonhole "\"age1$(printf 'z%.0s' $(seq 1 58))\"") -->$(fm_page)"; fails "forms: ... a block before the right one, there (a browser reads the first)" "has a comment written <!--> or <!--->"
-ph_site "<!--> <form action=\"/_pigeonhole\" method=\"post\" data-offprint-pigeonhole=\"1\"><textarea name=\"comment\"></textarea></form> -->$(ph_block)"; fails "pigeonhole: ... the comment form, able to post" "has a comment written <!--> or <!--->"
-ph_site "$(fm_page)<textarea><form action=\"/_pigeonhole\" method=\"dialog\" data-offprint-form=\"my-forms:3\"></form></textarea>"; fails "forms: a marked form in a textarea's text (libxml reads it as markup)" "$fm_unseen"
-# Attributes parted by a / or a form feed: a browser reads either as a space, and libxml drops the attribute after it,
-# so the two readings see different forms, buttons and controls from there. Refused; and the page is still read on,
-# for what the two readings would make of it.
+fails "pigeonhole: ... one that names the comment form" "$not_as_printed a button elsewhere on the page names it by its id, and sends it another way."
+# What follows <!--> is the page's to a browser, and to this check: a form, a description or a block there is held to
+# every rule.
+ph_site "<!--> <form action=\"/_pigeonhole\" method=\"post\" data-offprint-form=\"my-forms:3\"><input name=\"input_1\"></form> -->"; fails "forms: a form after <!-->" "hello/index.html: has a form made to send to a pigeonhole (my-forms:3), but not the block"
+ph_site "$(fm_page)<!--> $(fm_desc my-forms:3 "$(fm_json my-forms:3 "$(fm_redirect /elsewhere/)")") -->"; fails "forms: ... a second description there" "$fm_not the page describes it more than once; a form has one."
+ph_site "<!--> $(ph_block /_pigeonhole "\"age1$(printf 'z%.0s' $(seq 1 58))\"") -->$(fm_page)"; fails "forms: ... a block before the right one, there (a browser reads the first)" "hello/index.html: carries a comment form's settings (the offprint-pigeonhole block) more than once; a page has one."
+ph_site "<!--> <form action=\"/_pigeonhole\" method=\"post\" data-offprint-pigeonhole=\"1\"><textarea name=\"comment\"></textarea></form> -->$(ph_block)"; fails "pigeonhole: ... the comment form, able to post" "$not_as_printed it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
+# A textarea's text is text to every browser, and to the parser: a form written there is no form.
+ph_site "$(fm_page)<textarea><form action=\"/_pigeonhole\" method=\"dialog\" data-offprint-form=\"my-forms:3\"></form></textarea>"; passes "forms: a marked form in a textarea's text (text to a browser)"
+# Attributes parted by a / or a form feed: a browser reads either as a space, and so does the parser. The form, the
+# button or the control is read with every attribute it has, and held to the rules.
 fm_ff="$(printf '\f')"
-fm_parted="hello/index.html: has a tag whose attributes are parted by a / or a form feed, which a browser reads as a space and this check's HTML parser drops the next attribute at; a page with a form made to send to the pigeonhole may have none."
 ph_site "$(fm_form my-forms:3 dialog /_pigeonhole ' id="my-forms-3"')<button${fm_ff}form=\"my-forms-3\" formmethod=\"post\">x</button>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a button whose form, after a form feed, names the form (libxml drops it): the parting" "$fm_parted"
-fails "forms: ... and the button, as a browser sees it" "$fm_named"
+fails "forms: a button whose form, after a form feed, names the form" "$fm_button"
+run
+if [ "$code" -ne 0 ] && [ "$out" = "$fm_button" ]; then ok "fails: forms: ... and the button, as a browser sees it (that line, and no other)"
+else bad "fails: forms: ... and the button, as a browser sees it (exit $code, output: $out)"; fi
 ph_site "$(fm_form my-forms:3 dialog /_pigeonhole ' id="my-forms-3"')<button/form=\"my-forms-3\"/formmethod=\"post\">x</button>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: ... its attributes parted by /" "$fm_named"
+fails "forms: ... its attributes parted by /" "$fm_button"
 ph_site "<form/action=\"/_pigeonhole\"/method=\"post\"/data-offprint-form=\"my-forms:3\"><input name=\"m\"></form>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a form whose mark, after a /, libxml drops (it finds no marked form)" "$fm_unseen"
+fails "forms: a form whose mark, after a /, a browser reads (and whose method is post)" "$fm_not it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
 ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\" id=\"my-forms-3\"><input name=\"offprint_hp\"><textarea name=\"m\"${fm_ff}form=\"other\"></textarea><button${fm_ff}form=\"other\">Send</button></form>$fm_other$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a field and a button of another form, their form after a form feed" "$fm_parted"
+fails "forms: a field and a button of another form, their form after a form feed" "$fm_elsewhere"
 ph_site "<form${fm_ff}method=\"post\" action=\"/_pigeonhole\" data-offprint-form=\"my-forms:3\" method=\"dialog\"><input name=\"offprint_hp\"></form>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a form whose first method, after a form feed, libxml drops (a browser keeps the first)" "$fm_parted"
+fails "forms: a form whose first method, after a form feed, is post (a browser keeps the first)" "$fm_not it could post what a visitor typed, readable, should the script not run (its method is not \"dialog\")."
 ph_site "<img src=\"/wp-content/a.png\" alt=\"\" /><br/><input type=\"hidden\" name=\"x\" value=\"1\"/>$(fm_page)"; passes "forms: tags that end with /> beside the form"
-# Markup rule 9's reading can't follow as a browser does: refused on a page with a marked form, rather than guessed at.
-fm_unread="hello/index.html: has an element whose text runs on to the end of the page (it is never closed), so the rest can't be read as a browser reads it; a page with a form made to send to the pigeonhole may have none."
-fm_foreign="hello/index.html: has, inside svg or math, what this check can't follow as a browser does (a form tag, a </template>, a CDATA section outside an element's text, or a title, style, script, desc, foreignObject, mtext or the like holding more than text); a page with a form made to send to the pigeonhole may have none."
-fm_template="hello/index.html: has a form tag inside a template while a form is open, which this check can't follow as a browser does; a page with a form made to send to the pigeonhole may have none."
-fm_comment="hello/index.html: has a comment written <!--> or <!--->, which a browser ends at once and this check's HTML parser reads on to the next -->; a page with a form made to send to the pigeonhole may have none."
-fm_amp="hello/index.html: has an id or a form attribute holding a & that is not a whole character reference (one ending in ;) this check reads as a browser does, so the two could read different names in it; a page with a form made to send to the pigeonhole may have none."
-ph_site "$fm_open<svg><title></svg>$(fm_page)"; fails "forms: a form left open, then an svg title never closed (in svg a title is no text)" "$fm_unread"
-ph_site "$fm_open<SVG><TITLE></SVG>$(fm_page)"; fails "forms: ... in capitals" "$fm_unread"
-ph_site "$fm_open<svg><template></svg>$(fm_page)"; fails "forms: ... an svg template never closed" "$fm_unread"
-ph_site "<svg><title><form action=\"https://other.example.com/\" method=\"post\"></title></svg>$(fm_page)"; fails "forms: a form opened in an svg title (HTML there, to a browser)" "$fm_foreign"
-ph_site "$fm_open<svg><foreignObject><script>var a = '</svg>'; var b = '</form>';</script></foreignObject></svg>$(fm_page)"; fails "forms: ... an svg foreignObject whose script names </svg> and </form>" "$fm_foreign"
+# svg and math: a browser reads markup there by other rules (a title or a foreignObject holds HTML; an end tag can
+# close the svg), and so does the parser. What a form left open there does is read from the tree.
+ph_site "$fm_open<svg><title></svg>$(fm_page)"; fails "forms: a form left open, then an svg title never closed" "$fm_nested"
+ph_site "$fm_open<SVG><TITLE></SVG>$(fm_page)"; fails "forms: ... in capitals" "$fm_nested"
+ph_site "$fm_open<svg><template></svg>$(fm_page)"; fails "forms: ... an svg template never closed" "$fm_nested"
+ph_site "<svg><title><form action=\"https://other.example.com/\" method=\"post\"></title></svg>$(fm_page)"; fails "forms: a form opened in an svg title (HTML there, to a browser)" "$fm_nested"
+ph_site "$fm_open<svg><foreignObject><script>var a = '</svg>'; var b = '</form>';</script></foreignObject></svg>$(fm_page)"; fails "forms: ... an svg foreignObject whose script names </svg> and </form>" "$fm_nested"
 ph_site "$fm_open<math><mtext></form></mtext></math>$(fm_page)"; fails "forms: ... a </form> in math" "$fm_foreign"
-ph_site "$fm_open<svg><![CDATA[ > </svg> ]]><title><form action=\"https://other.example.com/\"></title></svg>$(fm_page)"; fails "forms: ... an svg CDATA section that holds > and </svg>" "$fm_foreign"
+ph_site "$fm_open<svg><![CDATA[ > </svg> ]]><title><form action=\"https://other.example.com/\"></title></svg>$(fm_page)"; fails "forms: ... an svg CDATA section that holds > and </svg>" "$fm_nested"
 ph_site "<svg><g><p></p><![CDATA[ > <form action=\"https://other.example.com/\" method=\"post\"> ]]></g></svg>$(fm_page)"
 fails "forms: ... a p that ends the svg for a browser, then <![CDATA[ (a comment to the next > in HTML)" "$fm_nested"
-ph_site "<template><svg></template></svg>$fm_open$(fm_page)"; fails "forms: a </template> inside svg (a browser ends the template there)" "$fm_foreign"
-ph_site "$fm_open<svg><style><![CDATA[ </style><form action=\"https://other.example.com/\"> ]]></style></svg>$(fm_page)"; fails "forms: an svg style whose CDATA section holds </style> (HTML's reading ends there)" "$fm_foreign"
-ph_site "<svg><script><![CDATA[ <!-- <script> ]]></script></svg>$(fm_page)"; fails "forms: an svg script holding <!--" "$fm_foreign"
+ph_site "<template><svg></template></svg>$fm_open$(fm_page)"; fails "forms: a </template> inside svg (a browser ends the template there)" "$fm_nested"
+ph_site "$fm_open<svg><style><![CDATA[ </style><form action=\"https://other.example.com/\"> ]]></style></svg>$(fm_page)"; fails "forms: an svg style whose CDATA section holds </style>" "$fm_nested"
+ph_site "<svg><script><![CDATA[ <!-- <script> ]]></script></svg>$(fm_page)"; passes "forms: an svg script holding <!-- (the comment it opens is the script's text, to a browser too)"
 ph_site "<div><form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"></div><svg><p></p><button formaction=\"https://other.example.com/\" formmethod=\"post\">Send</button></svg>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a button after a marked form whose element ended, past an svg a p ends (a browser gives the button to the form)" "$fm_given"
+fails "forms: a button after a marked form whose element ended, past an svg a p ends (a browser gives the button to the form)" "$fm_ends"
 ph_site "$fm_open<template>$(fm_page)"; fails "forms: a template begun while a form is open, holding a form" "$fm_template"
 # A script's text ends where a browser's tokenizer ends it: after <!-- and <script in it, at the </script> past a -->.
 ph_site "$fm_open<script><!--<script></script></form></script>$(fm_page)"; fails "forms: a script escaped with <!-- and <script hides a </form> to its second </script>" "$fm_nested"
 ph_site "$fm_open<SCRIPT>  <!--  <SCRIPT type=x>  </SCRIPT> </form> </SCRIPT>$(fm_page)"; fails "forms: ... in capitals" "$fm_nested"
 ph_site "<script><!--<script></script><template></script>$fm_open$(fm_page)"; fails "forms: ... a <template> there, with no form open (read as a browser reads it)" "$fm_nested"
-ph_site "$fm_open<textarea></form>$(fm_page)"; fails "forms: a textarea never closed" "$fm_unread"
+ph_site "$fm_open<textarea></form>$(fm_page)"; fails "forms: a textarea never closed (the form before it is never closed either)" "$fm_ends"
 ph_site "$fm_open<script><!--<script></script></form></script>$ph_form$(ph_block)"; fails "pigeonhole: ... before the comment form" "$fm_nested"
-ph_site "$(fm_page)<script><!--<script></script>"; fails "forms: a script never ended, read as a browser reads it (its one </script> is in the escaped text)" "$fm_unread"
-# The two comments a browser and libxml read differently, <!--> and <!--->: refused on a page with a marked form.
+ph_site "$(fm_page)<script><!--<script></script>"; passes "forms: a script never ended (the rest of the page is its text, and nothing follows the form)"
+# The comments <!--> and <!---> are whole ones to a browser, and to the parser: what follows them is the page's, and is
+# held to every rule.
 ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\" id=\"my-forms-3\"><input name=\"offprint_hp\"><!--> <textarea name=\"m\" form=\"other\"></textarea><button form=\"other\">Send</button> --></form>$fm_other$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a field and a button of another form, behind <!--> in the form" "$fm_comment"
+fails "forms: a field and a button of another form, behind <!--> in the form" "$fm_elsewhere"
 ph_site "<form id=\"commentform\" action=\"/_pigeonhole\" method=\"dialog\" data-offprint-pigeonhole=\"1\"><input name=\"offprint_hp\"><!--> <input name=\"email\" form=\"other\"><button form=\"other\">Post Comment</button> --></form>$fm_other$(ph_block)"
-fails "pigeonhole: ... in the comment form" "$fm_comment"
+fails "pigeonhole: ... in the comment form" "$not_as_printed a control in it belongs to another form (its form attribute names another)."
 ph_site "<!--> <form id=\"my-forms-3\" action=\"https://other.example.com/\" method=\"post\"></form> --><form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\" id=\"my-forms-3\"><input name=\"offprint_hp\"><input name=\"m\" form=\"my-forms-3\"><button form=\"my-forms-3\">Send</button></form>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a form with the marked form's id, behind <!--> (a browser's first element with that id)" "$fm_comment"
-ph_site "$(fm_page)<!---> <p>x</p> -->"; fails "forms: ... <!--->" "$fm_comment"
+fails "forms: a form with the marked form's id, behind <!--> (a browser's first element with that id)" "$fm_elsewhere"
+ph_site "$(fm_page)<!---> <p>x</p> -->"; passes "forms: ... <!---> after the page (an empty comment, then words)"
 ph_site "<!--[if !IE]><!--><p>Not IE</p><!--<![endif]-->$(fm_page)"; passes "forms: <!--[if !IE]><!--> ... <!--<![endif]--> (no comment that starts <!--> or <!--->)"
-# An id or a form value with a & that is not a whole reference ending in ;: a browser and libxml decode &#45 and &amp,
-# PHP does not, so the two readings would name different forms.
+# An id or a form value is decoded as a browser decodes it (&#45 and &amp with no ; too, &#128; a euro sign), so a
+# button names the form a browser gives it to.
 ph_site "$(fm_form my-forms:3 dialog /_pigeonhole ' id="my-forms-3"')<button form=\"my&#45forms-3\" formmethod=\"post\">x</button>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: a button whose form is written my&#45forms-3 (a reference with no ;)" "$fm_amp"
+fails "forms: a button whose form is written my&#45forms-3 (a reference with no ;)" "$fm_button"
 ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\" id=\"a&amp;-b\"><input name=\"offprint_hp\"></form><button form=\"a&amp-b\" formmethod=\"post\">x</button>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: ... a&amp-b, naming the form a&amp;-b" "$fm_amp"
+fails "forms: ... a&amp-b, naming the form a&amp;-b" "$fm_button"
 ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\" id=\"my&#128;form\"><input name=\"offprint_hp\"></form>$(fm_conf)$(ph_block)$(fm_desc)"
-fails "forms: ... an id with a reference PHP leaves as it is (&#128;, a euro sign to a browser)" "$fm_amp"
+passes "forms: ... an id with &#128; (a euro sign to a browser, and to the parser)"
 ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\" id=\"my&#45;forms&amp;3\"><input name=\"offprint_hp\"></form>$(fm_conf)$(ph_block)$(fm_desc)"
 passes "forms: an id with whole references in it"
 # Honest pages a theme or a post has, beside a marked form.
@@ -923,11 +934,70 @@ ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprin
 passes "forms: a row's template inside the marked form"
 ph_site ""; printf '\357\273\277<html><body><p>A post</p>%s</body></html>\n' "$(fm_page)" > "$site/hello/index.html"; passes "forms: a page in UTF-8 with its mark at the start"
 ph_site "<noscript><img src=\"/wp-content/a.png\" alt=\"\"></noscript><iframe src=\"https://other.example.com/embed/1\" title=\"A video\"></iframe>$(fm_page)"; passes "forms: a noscript image and an embedded frame"
-# Kept refused: HTML inside svg or math. A browser builds an HTML tree there, and whether the element's end tag ends it
-# turns on what is still open in that tree (an end tag a browser ignores leaves the two readings apart); following that
-# is the tree builder's work, not this reading's.
-ph_site "<svg><foreignObject width=\"100\" height=\"50\"><div xmlns=\"http://www.w3.org/1999/xhtml\">A label</div></foreignObject></svg>$(fm_page)"; fails "forms: a foreignObject holding HTML (a drawn diagram): refused still" "$fm_foreign"
-ph_site "<math><mtext>if <mi>x</mi></mtext></math>$(fm_page)"; fails "forms: a math mtext holding an mi: refused still" "$fm_foreign"
+# HTML inside svg or math: a browser builds an HTML tree there, and so does the parser, so a drawn diagram's labels or
+# an mi in an mtext are read as a browser reads them.
+ph_site "<svg><foreignObject width=\"100\" height=\"50\"><div xmlns=\"http://www.w3.org/1999/xhtml\">A label</div></foreignObject></svg>$(fm_page)"; passes "forms: a foreignObject holding HTML (a drawn diagram)"
+ph_site "<math><mtext>if <mi>x</mi></mtext></math>$(fm_page)"; passes "forms: a math mtext holding an mi"
+# The honest pages, and what a forms plugin or a theme prints beside a form: each reads alike to every browser.
+ph_site "<svg viewBox=\"0 0 10 10\"><text x=\"1\" y=\"2\"><![CDATA[ a < b & c ]]></text></svg>$(fm_page)"; passes "forms: an svg text holding a CDATA section"
+ph_site "<h2 id=\"Q&A\">Q&A</h2><a href=\"#Q&A\">to it</a>$(fm_page)"; passes "forms: an id written Q&A"
+ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\" id=\"Q&A\"><input name=\"offprint_hp\"><input name=\"m\" form=\"Q&A\"></form>$(fm_conf)$(ph_block)$(fm_desc)"; passes "forms: ... the form's own id, named by its field"
+ph_site "<noscript><iframe src=\"https://other.example.com/ns.html\" height=\"0\" width=\"0\" style=\"display:none\"></iframe></noscript><table><tr><td>$(fm_form)</td></tr></table>$(fm_conf)$(ph_block)$(fm_desc)"; passes "forms: a form in a table's cell, and a noscript frame"
+ph_site "$(fm_form | sed 's#<input name="input_1">#<select name="input_2"><optgroup label="A"><option value="1">One</option><option>Two</option></optgroup><hr><option selected>Three</option></select><input name="input_1">#')$(fm_conf)$(ph_block)$(fm_desc)"; passes "forms: a select of options, an optgroup and an hr in the form"
+ph_site "$(fm_form | sed 's#<input name="input_1">#<noscript><p>This form needs JavaScript.</p></noscript><input name="input_1">#')$(fm_conf)$(ph_block)$(fm_desc)"; passes "forms: a noscript line in the form"
+ph_site "<form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"><table><tr><td></form></td></tr></table>$(fm_conf)$(ph_block)$(fm_desc)"; passes "forms: a form around a table, its </form> in a cell"
+ph_site "<svg><text><![CDATA[ </form> <form action=\"https://other.example.com/\" method=\"post\"> ]]></text></svg>$(fm_page)"; passes "forms: form tags in an svg text's CDATA section (text)"
+ph_site "$fm_open</form><svg><![CDATA[ <form action=\"https://other.example.com/\" method=\"post\"> ]]></svg>$(fm_page)"; passes "forms: ... in a CDATA section alone in svg"
+ph_site "<script><!--<script></script><form action=\"https://other.example.com/\" method=\"post\"></script>$(fm_page)"; passes "forms: a form tag in a script's doubly escaped text"
+ph_site "$(fm_page)<!-- </form> <form> -->"; passes "forms: form tags in a comment after it"
+ph_site "<![CDATA[ > <form action=\"https://other.example.com/\" method=\"post\"> ]]>$(fm_page)"; fails "forms: a CDATA section outside svg (a comment to its first > in HTML), a form opened after it" "$fm_nested"
+ph_site "<script><!--</script><form action=\"https://other.example.com/\" method=\"post\">-->$(fm_page)"; fails "forms: a script ended by its </script> after <!-- alone, a form opened after it" "$fm_nested"
+ph_site "<script><!--<script>--></script><form action=\"https://other.example.com/\" method=\"post\"></script>$(fm_page)"; fails "forms: a script ended after its -->, a form opened after it" "$fm_nested"
+ph_site "<template><div class=\"row\"><a href=\"/\">x</a></div></template><template id=\"t2\"><p>An info box about a platform.</p></template>$(fm_page)"; passes "forms: templates that hold no form (and words with 'form' in them)"
+ph_site ""; printf '<!doctype html><title>t</title>%s%s%s%s' "$(fm_form)" "$(fm_conf)" "$(ph_block)" "$(fm_desc)" > "$site/hello/index.html"; passes "forms: a form after the title, with no body tag (builder t8)"
+ph_site ""; php -r 'echo "<html><body>"; for ($i = 0; $i < 12000; $i++) { echo "<article><h2 id=\"p$i\"><a href=\"/p/$i/\">Title $i</a></h2><p>Some words <b>here</b> &amp; there.</p><noscript><img src=\"/a.png\" alt=\"\"></noscript><form role=\"search\" action=\"/\" method=\"get\"><input name=\"s\"><select name=\"c\"><option>1</option></select></form>", 0 === $i % 10 ? "<template><div class=\"row\">x</div></template>" : "", "</article>\n"; } echo $argv[1], "</body></html>";' "$(fm_page)" > "$site/hello/index.html"
+passes "forms: a 4 MB page of 12,000 posts, each with a noscript, a form and a select, and a template in every tenth (read within its time)"
+# What only one of the two browsers sees: a noscript's content is markup to a browser that runs no script, and text to
+# one that does, which ends it at the next </noscript wherever that stands.
+ph_site '<noscript><p title="</noscript><form action=/_pigeonhole method=post><input name=c></form>">x</p></noscript>'; fails "pigeonhole: a form posting to the path that only a browser running scripts sees (builder t1)" "$sends"
+ph_site ""; printf '<!doctype html><head></head><noscript><p title="</noscript><form action=/_pigeonhole method=post><input name=c></form>">x</p></noscript>' > "$site/hello/index.html"; fails "pigeonhole: ... after the head (t1)" "$sends"
+ph_site ""; printf '<!doctype html><noscript><p title="</noscript><form action=/_pigeonhole method=post><input name=c></form>">x</p></noscript>' > "$site/hello/index.html"; fails "pigeonhole: ... before the html tag (t1)" "$sends"
+ph_site '<table><noscript><p title="</noscript><form action=/_pigeonhole method=post><input name=c></form>">x</p></noscript></table>'; fails "pigeonhole: ... in a table (t1)" "$sends"
+ph_site '<p>x</p><noscript title="</noscript>"><textarea></noscript><form action=/_pigeonhole method=post><input name=c><button>Send</button></form></textarea>'; fails "pigeonhole: ... behind a noscript whose own tag holds </noscript> (builder t5)" "$sends"
+ph_site '<noscript><form action="/_pigeonhole" method="post"><input name="c"></form></noscript>'; fails "pigeonhole: a form posting to the path that only a browser running no script sees" "$sends"
+ph_site "<noscript><p title=\"</noscript><button form=my-forms-3 formmethod=post formaction=https://other.example.com/>\">x</p></noscript>$(fm_form my-forms:3 dialog /_pigeonhole ' id="my-forms-3"')$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a button naming the form that only a browser running scripts sees" "$fm_button"
+ph_site "<noscript>x</noscript><noframes>y</noframes>$(fm_page)"; fails "forms: a noframes beside a noscript (no reading by a browser that runs scripts)" "$fm_noframes"
+ph_site "<noframes>y</noframes>$(fm_page)"; passes "forms: a noframes and no noscript (both browsers read it alike)"
+# Which form a control belongs to, where the tree can't show it.
+ph_site "<div><form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"></div><input name=\"late\"></form>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a field after a marked form whose element ended before its </form>" "$fm_ends"
+ph_site "<table><form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><tr><td><input name=\"offprint_hp\"></td></tr></form></table>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a marked form opened in a table (a browser empties it)" "$fm_ends"
+ph_site "<div><form data-offprint-pigeonhole=\"1\" method=\"dialog\" action=\"/_pigeonhole\" id=\"c\"><input name=\"offprint_hp\"><textarea name=\"comment\"></textarea><svg><form></form></svg></div><button formaction=\"https://other.example.com/\" formmethod=\"post\">Send</button>$(ph_block)"; fails "pigeonhole: a </form> an svg form takes, the comment form left open (builder t2)" "$fm_foreign"
+ph_site ""; printf '<!doctype html><title>t</title><div><form action="/_pigeonhole" method="dialog" novalidate data-offprint-form="my-forms:3"><input name="offprint_hp"></div><button formmethod="post">x</button>%s%s%s' "$(fm_conf)" "$(ph_block)" "$(fm_desc)" > "$site/hello/index.html"; fails "forms: a form after the title whose element ended early (t8)" "$fm_ends"
+ph_site "<form =x action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"></form>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a form tag a mark can't be put beside (<form =x)" "$fm_unread"
+ph_site "$(fm_page)<p title=a</form>x</p>"; fails "forms: a </form in a tag's unquoted value" "$fm_unread"
+ph_site "$(fm_page)<?php </form> ?>"; fails "forms: a </form in a comment written <?" "$fm_unread"
+# A select: the two select parsers keep different things in one.
+ph_site "<form data-offprint-pigeonhole=\"1\" method=\"dialog\" action=\"/_pigeonhole\"><input name=\"offprint_hp\"><select name=\"s\"><button formaction=\"https://other.example.com/\" formmethod=\"post\">x</button><option>1</option></select><textarea name=\"comment\"></textarea></form>$(ph_block)"; fails "pigeonhole: a button in a select in the comment form (builder t3)" "$fm_holds"
+ph_site "$(fm_form | sed 's#<input name="input_1">#<select name="input_2"><option><span>One</span></option></select><input name="input_1">#')$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a span in an option (t3)" "$fm_holds"
+ph_site "<form action=\"https://other.example.com/\" method=\"post\"><select></form><div>$(fm_form)</div></select>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a form closed only in a select, the marked one in the select (builder t4)" "$fm_select"
+ph_site "<select><div>x</div></select><p>a form of words</p>"; passes "pigeonhole: a select holding more than options, on a page with no mark"
+# Templates: a browser may show what one holds (a declarative shadow root), and the check does not read into one.
+ph_site '<div><template shadowrootmode="open"><form action="/_pigeonhole" method="post"><input name="c"><button>Send</button></form></template></div>'; fails "pigeonhole: a shadow root's template holding a form that posts to the path" "$fm_template"
+ph_site '<template><p>formaction</p></template>'; fails "pigeonhole: a template holding the word formaction" "$fm_template"
+ph_site '<div><template shadowrootmode=open><noscript><p title="</noscript><form action=/path method=post><input name=c><button>Send</button></form>">x</p></noscript></template></div>'; fails "pigeonhole: a template whose noscript hides a form (builder t6)" "$fm_template"
+ph_site '<div><template shadowrootmode=open><noscript><textarea></noscript><form action=/path method=post><input name=c><button>Send</button></form></textarea></noscript></template></div>'; fails "pigeonhole: ... behind a textarea (builder t7)" "$fm_template"
+ph_site "<template><div data-offprint-form-confirmation=\"my-forms:3\">x</div></template>$(fm_page)"; fails "forms: a template holding a mark" "$fm_template"
+# A template whose end can't be told (a </template in a tag's unquoted value) is refused with no mark on the page too:
+# what it holds could be a form.
+ph_site '<p title=a</template>x</p><template><p>A form of words</p></template>'; fails "pigeonhole: a template whose end can't be told, on a page with no mark" "$fm_unread"
+ph_off
+ph_site '<div><template shadowrootmode="open"><form action="/x" method="post"><input name="c"></form></template></div>'; passes "no pigeonhole in site.json: a template holding a form is a theme's own business"
+ph_on
+# A file built to keep the parser busy: its time grows with the square of how deep a page nests.
+ph_site ""; php -r 'echo str_repeat("<div>", 200000), "<form>";' > "$site/hello/index.html"; start=$SECONDS
+out="$(cd "$site" && CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS="$PHQ $PHP2" php "$root/bin/check-site-pigeonhole.php" . "$root/plugin/offprint" export 2>&1)"; code=$?
+if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then ok "forms: a page nested 200,000 deep ends the check (exit $code), it is not passed"; else bad "forms: a page nested 200,000 deep (exit $code, out: $(printf '%s' "$out" | head -c 300))"; fi
+if [ $((SECONDS - start)) -le 30 ]; then ok "forms: ... within 30 seconds"; else bad "forms: ... took $((SECONDS - start)) seconds"; fi
 # A feed carries a post's content, but no feed reader runs the script: a form there would look usable and send nothing,
 # so this Offprint prints none in a feed (Forms::form_tag), and a feed may carry no form made to send to the pigeonhole,
 # no description and no words a form shows once sent.
@@ -961,10 +1031,10 @@ if [ "$code" = 1 ] && [ "$out" = "this Offprint has no plugin/offprint/src/Form_
 else bad "forms: without the tool's Form_Description.php (exit $code, out '$out')"; fi
 ph_off
 
-# --- a NUL byte in a page, on any site: no page needs one (a browser reads it as U+FFFD, and reads on), and libxml
-# stops reading a page at one with no error it calls fatal, so every rule of the comment-form check would read only what
-# comes before it. (A feed in UTF-16 or UTF-32, whose characters hold NUL bytes, is read in its own encoding: above.) ---
-nul="holds a NUL byte, which no page needs (a browser reads it as U+FFFD, and reads on), and at which this check's HTML parser stops reading: nothing after it would be checked."
+# --- a NUL byte in a page, on any site: no page needs one, and a browser drops it in one place (between tags) and reads
+# it as U+FFFD in another (an attribute's value, a script's text), so the comment-form check reads no page that has
+# one. (A feed in UTF-16 or UTF-32, whose characters hold NUL bytes, is read in its own encoding: above.) ---
+nul="holds a NUL byte, which no page needs: a browser drops it in one place and reads it as U+FFFD in another, and this check reads no page that has one."
 newsite; printf '<html><body><p>a\000b</p></body></html>\n' > "$site/index.html"; fails "a NUL byte in a page, on a site with no pigeonhole" "index.html: $nul"
 newsite; printf '<svg xmlns="http://www.w3.org/2000/svg"><g>\000</g></svg>\n' > "$site/a.svg"; fails "... in an .svg file" "a.svg: $nul"
 newsite; printf '<?xml version="1.0"?><rss><channel><link>https://www.example.com/</link>\000</channel></rss>\n' > "$site/feed/index.xml"; fails "... in a feed written in UTF-8" "feed/index.xml: $nul"

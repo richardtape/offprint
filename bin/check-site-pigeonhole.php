@@ -109,6 +109,9 @@
 //      may lead to the path (rule 3). A file whose DOCTYPE declares things of its own (an internal subset) is refused
 //      unread: a browser expands what it declares, and this check does not, so an entity could hold a form only the
 //      browser sees. A drawing program writes such a DOCTYPE into an honest svg; the line says how to save one without.
+//      And a file whose parse stops before its end is refused (libxml stops at a depth, 256 here, and at an error it
+//      can't mend, keeping only what came before, where a browser's XML parser may read on): lib/html.php tells it by a
+//      marker after the file's last byte that the parser never reached, and no file is read short.
 //      On a site with no pigeonhole there is nothing for such a file to send to, so it is not read as XML (a feed's
 //      marks aside: rule 5). A file the XML parser can't read at all is left to the page's reading (a browser shows an
 //      error for it).
@@ -122,12 +125,12 @@
 // can't be read from them (above), the page is refused, never guessed at. A browser whose parser is not the
 // standard's of today is modelled only for a select. What a template holds is not read into: one that holds a form or
 // a mark is refused instead, on a site with a pigeonhole only; in a file read as XML (rule 11), nothing an XHTML
-// template holds is read (a browser's XML parser makes no shadow root of one, so it shows none of it). Rule 11 reads no
-// deeper than PHP's XML parser goes (256 elements): what a file nests deeper is not in its tree. Each file is given a
-// time to be read in (offprint_html_deadline: the parser's time grows with the square of how deep a page nests); one
-// that takes longer stops the check, which bin/check-site then reports as unable to run. Rule 9 is asked on a site with
-// a pigeonhole only, of a page that has a marked form or names a mark. None of this is a post's author's to write:
-// WordPress lets them write no form tag at all.
+// template holds is read (a browser's XML parser makes no shadow root of one, so it shows none of it). PHP's XML parser
+// goes no deeper than 256 elements here, where a browser's may: a file read as XML whose parse stops before its end is
+// refused (rule 11), never read short. Each file is given a time to be read in (offprint_html_deadline: the parser's
+// time grows with the square of how deep a page nests); one that takes longer stops the check, which bin/check-site
+// then reports as unable to run. Rule 9 is asked on a site with a pigeonhole only, of a page that has a marked form or
+// names a mark. None of this is a post's author's to write: WordPress lets them write no form tag at all.
 
 ini_set( 'memory_limit', '512M' );
 const BLOCK_ID = 'offprint-pigeonhole';
@@ -144,9 +147,10 @@ const SCRIPTS_AT = 'wp-content/mu-plugins/offprint';
 const MAX_MARKUP_BYTES = 32 * 1024 * 1024;
 const REMAKE = 'WordPress takes these when its container is made: run offprint compose up -d, then publish again.';
 const IN_FEED = 'this Offprint prints none in a feed: no feed reader runs the script, so it would look usable and send nothing.';
-// Rule 11's two lines.
+// Rule 11's three lines.
 const IN_XML = "is a file a browser reads as XML, and carries a pigeonhole's mark or block there; this Offprint prints none in such a file.";
 const XML_SUBSET = 'is a file a browser reads as XML, with a DOCTYPE that declares things of its own (an internal subset): a browser expands what it declares, and this check does not, so the file was not read. Save it without those declarations (an SVG exported as plain SVG has none).';
+const XML_STOPPED = "is a file a browser reads as XML, and this check's XML parser stopped before the file's end (it nests deeper than the parser goes, or is broken past mending): a browser may read on, so what follows was not read. Make it well-formed, and no more than 250 elements deep.";
 // what a template's source may not hold (rule 9), in any letter case: a form's tag, a button's address, a mark
 const TEMPLATE_HOLDS = array( '<form', '</form', 'formaction', 'data-offprint', 'offprint-pigeonhole' );
 // Rule 9's lines (and rule 10's for a page the parser fails on), by what lib/html.php says of the page.
@@ -735,6 +739,10 @@ foreach ( $it as $file ) {
 		// a form only the browser sees. So it is refused all the same, with what to do; on a site with no pigeonhole it
 		// is not read as XML at all (there is nothing for it to send to).
 		if ( 'subset' === $xml ) { $found[ "$rel: " . XML_SUBSET ] = true; }
+		// A file whose parse stopped before its end (it nests deeper than libxml goes, 256 here, or an error libxml
+		// can't mend) is refused: the tree holds only what came before, and a browser's XML parser may read on, to a
+		// form that sends to the path or a mark this reading would never see.
+		elseif ( 'stopped' === $xml ) { $found[ "$rel: " . XML_STOPPED ] = true; }
 		elseif ( $xml instanceof Dom\XMLDocument ) { read_xml( $xml, $rel, $want, $host, $found ); }
 		if ( ! $feed ) { $xml = null; }   // (a feed reads the same tree below; a page frees it for its own)
 	}
@@ -743,8 +751,8 @@ foreach ( $it as $file ) {
 		// A feed (rule 5): read as a feed reader reads it, by the XML parser (from its bytes as they are: it reads their
 		// encoding itself); the HTML of each post in it (an RSS content:encoded or description, an Atom content or
 		// summary: its elements, as XML writes them, and its text) is read as a page is, both ways, and held to rules 1
-		// to 8 with a feed's lines. A feed the XML parser won't read (a DOCTYPE that declares its own, say) is refused by
-		// bin/check-site-addresses.php.
+		// to 8 with a feed's lines. A feed the XML parser won't read (a DOCTYPE that declares its own, say), or whose
+		// parse stops before its end (one nested too deep), is refused by bin/check-site-addresses.php.
 		$xml ??= offprint_html_xml( $bytes );
 		if ( is_string( $xml ) ) { continue; }
 		// On a site with no pigeonhole, a mark anywhere in the feed's tree, not only in a post's content (a form written

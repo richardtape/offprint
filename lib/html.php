@@ -530,17 +530,46 @@ function offprint_html_unrenamed( string $s ): string {
 
 /**
  * A file read as a browser's XML parser reads it (an .xhtml, .svg or .xml file: an XHTML-namespace element there is
- * HTML), or 'subset' (a DOCTYPE with an internal subset: not read) or 'unread'. No network and nothing substituted or
- * loaded (no LIBXML_NOENT, LIBXML_DTDLOAD or LIBXML_DTDATTR); with recovery, so what a browser renders before an error
- * is read. A browser expands what an internal subset declares and this does not, so such a file is refused before any
- * node is read: what it declares could be a form only a browser sees.
+ * HTML), or 'subset' (a DOCTYPE with an internal subset: not read), 'stopped' (the parser stopped before the file's end)
+ * or 'unread'. No network and nothing substituted or loaded (no LIBXML_NOENT, LIBXML_DTDLOAD or LIBXML_DTDATTR, nor
+ * LIBXML_PARSEHUGE, which lifts libxml's guards against entities that multiply); with recovery, so what a browser
+ * renders before an error is read. A browser expands what an internal subset declares and this does not, so such a file
+ * is refused before any node is read: what it declares could be a form only a browser sees.
+ *
+ * libxml stops at a depth (256 here, more on a newer one) and at some errors, and keeps only what came before; a
+ * browser's XML parser may read on, past any such limit. So whether the parse reached the file's end is asked of the
+ * tree, not of libxml's errors (their codes and words differ between versions): a comment holding a nonce, new for each
+ * parse, is put after the file's last byte, and the file is read only when that comment is in the tree (anywhere: after
+ * a recovered error it may stand in an element left open), which it then leaves. The marker locates; the parser decides.
+ * It is written in the file's own encoding, since the parser is handed the bytes as they are: UTF-16 or UTF-32 by a
+ * byte order mark, or with none by the zero bytes beside the first <; anything else gets ASCII. A file in an encoding in
+ * which those bytes are not read as that comment gives 'stopped': it is refused, not read short.
  */
 function offprint_html_xml( string $bytes ): Dom\XMLDocument|string {
+	if ( '' === $bytes ) { return 'unread'; }
+	$nonce  = bin2hex( random_bytes( 8 ) );
+	$marker = "<!--$nonce-->";
+	$wide   = array( "\x00\x00\xFE\xFF" => 'UTF-32BE', "\xFF\xFE\x00\x00" => 'UTF-32LE', "\xFE\xFF" => 'UTF-16BE', "\xFF\xFE" => 'UTF-16LE',
+		"\x00\x00\x00<" => 'UTF-32BE', "<\x00\x00\x00" => 'UTF-32LE', "\x00<" => 'UTF-16BE', "<\x00" => 'UTF-16LE' );
+	foreach ( $wide as $start => $encoding ) {   // (the longer starts first: a UTF-32 mark begins as a UTF-16 one)
+		if ( str_starts_with( $bytes, $start ) ) { $marker = (string) mb_convert_encoding( $marker, $encoding, 'UTF-8' ); break; }
+	}
 	$was = libxml_use_internal_errors( true );   // libxml's complaints about a page are never the check's output
 	try {
-		$doc    = Dom\XMLDocument::createFromString( $bytes, LIBXML_NONET | LIBXML_RECOVER | LIBXML_NOERROR );
+		$doc    = Dom\XMLDocument::createFromString( $bytes . $marker, LIBXML_NONET | LIBXML_RECOVER | LIBXML_NOERROR );
 		$subset = $doc->doctype?->internalSubset;
-		return ( null !== $subset && '' !== $subset ) ? 'subset' : $doc;
+		if ( null !== $subset && '' !== $subset ) { return 'subset'; }
+		// Every node, templates' too, with no recursion (a file can nest deeply): the marker is the parse's last node.
+		for ( $node = $doc->firstChild; null !== $node; ) {
+			if ( $node instanceof Dom\Comment && $nonce === $node->data ) {
+				$node->remove();
+				return $doc;
+			}
+			if ( null !== $node->firstChild ) { $node = $node->firstChild; continue; }
+			while ( null !== $node && null === $node->nextSibling ) { $node = $node->parentNode; }
+			$node = $node?->nextSibling;
+		}
+		return 'stopped';
 	} catch ( Throwable ) {
 		return 'unread';
 	} finally {

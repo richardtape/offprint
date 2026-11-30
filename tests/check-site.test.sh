@@ -1014,6 +1014,26 @@ ph_site ""; printf '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE svg PUBLIC
 ph_off
 ph_site ""; printf "$drawn" > "$site/hello/logo.svg"; passes "no pigeonhole in site.json: that svg is not read as XML (it has nothing to send to)"
 ph_on
+# The XML parser stops at a depth (256 on the Mac's libxml) and keeps only what came before; a browser's may read on. A
+# file whose parse stops before its end is refused, never read short. 300 deep is past the Mac's libxml only: a libxml
+# that reads on finds the form there and refuses it by rule 3, so those cases accept either line (they must not pass);
+# 3000 deep is past every libxml's limit (2048 with its huge option), so that case pins the stop itself.
+xml_stopped="is a file a browser reads as XML, and this check's XML parser stopped before the file's end"
+deep_xhtml() {  # deep_xhtml DEPTH BEFORE|AFTER: an xmp's form posting to the path, inside DEPTH divs or after them
+  php -r '$d = (int) $argv[1]; $f = "<xmp><form action=\"/_pigeonhole\" method=\"post\"><input name=\"c\"/></form></xmp>";
+    echo "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body>", str_repeat("<div>", $d), "inside" === $argv[2] ? $f : "x", str_repeat("</div>", $d), "inside" === $argv[2] ? "" : $f, "</body></html>";' "$1" "$2"
+}
+ph_site ""; deep_xhtml 300 inside > "$site/hello/c.xhtml"; fails_either "pigeonhole: an .xhtml file whose xmp holds a form posting to the path, 300 deep" "hello/c.xhtml: $xml_stopped" "hello/c.xhtml: has a form or a button that sends to /_pigeonhole"
+ph_site ""; deep_xhtml 300 after > "$site/hello/c.xhtml"; fails_either "pigeonhole: ... after a block 300 deep, closed again" "hello/c.xhtml: $xml_stopped" "hello/c.xhtml: has a form or a button that sends to /_pigeonhole"
+ph_site ""; deep_xhtml 3000 after > "$site/hello/c.xhtml"; fails "pigeonhole: ... after a block 3000 deep: refused as stopped, with what to do" "hello/c.xhtml: $xml_stopped (it nests deeper than the parser goes, or is broken past mending): a browser may read on, so what follows was not read. Make it well-formed, and no more than 250 elements deep."
+ph_site ""; php -r 'echo "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\">", str_repeat("<g>", 200), "<text>a form of words</text>", str_repeat("</g>", 200), "</svg>";' > "$site/hello/logo.svg"; passes "pigeonhole: an honest svg 200 deep"
+ph_off
+newsite; php -r 'echo "<?xml version=\"1.0\"?><rss><channel><link>https://www.example.com/</link><item>", str_repeat("<x>", 3000), str_repeat("</x>", 3000), "</item></channel></rss>";' > "$site/feed/index.xml"; fails "a feed whose XML parse stops before its end (3000 deep) is refused by the checks as a whole" "feed/index.xml: could not be read completely"
+ph_on
+ph_site ""; { printf '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body>'; php -r 'echo str_repeat("<div>", 200000);'; printf '<xmp><form action="/_pigeonhole"/></xmp>'; } > "$site/hello/c.xhtml"; start=$SECONDS
+out="$(cd "$site" && CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS="$PHQ $PHP2" php "$root/bin/check-site-pigeonhole.php" . "$root/plugin/offprint" export 2>&1)"; code=$?
+if { [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; } || { [ "$code" -eq 0 ] && printf '%s' "$out" | grep -qF 'hello/c.xhtml: '; }; then ok "pigeonhole: an .xhtml file nested 200,000 deep is not passed (exit $code)"; else bad "pigeonhole: an .xhtml file nested 200,000 deep (exit $code, out: $(printf '%s' "$out" | head -c 300))"; fi
+if [ $((SECONDS - start)) -le 30 ]; then ok "pigeonhole: ... within 30 seconds"; else bad "pigeonhole: ... took $((SECONDS - start)) seconds"; fi
 # A feed carries a post's content, but no feed reader runs the script: a form there would look usable and send nothing,
 # so this Offprint prints none in a feed (Forms::form_tag), and a feed may carry no form made to send to the pigeonhole,
 # no description and no words a form shows once sent.

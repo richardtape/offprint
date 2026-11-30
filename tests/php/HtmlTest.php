@@ -662,6 +662,79 @@ final class HtmlTest extends TestCase
         $forms = $r->getElementsByTagNameNS(OFFPRINT_HTML_NS, 'form');
         $this->assertSame(1, $forms->length);
         $this->assertSame('form', $forms->item(0)->localName);
+        $this->assertNoComment($r);
+    }
+
+    // libxml stops at a depth (256 on the Mac's 2.9.13) and keeps only what came before; a browser's XML parser may read
+    // on. A file whose parse stops before its end is 'stopped', never a document read short. 3000 deep is past every
+    // libxml's limit, with or without its huge option (2048), so these pin the stop itself on any libxml.
+    public static function stopping(): array
+    {
+        $open = '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body>';
+        return [
+            'a form 3000 deep' => [$open . str_repeat('<div>', 3000) . '<form action="/a"/>' . str_repeat('</div>', 3000) . '</body></html>'],
+            'a form after a block 3000 deep' => [$open . str_repeat('<div>', 3000) . 'x' . str_repeat('</div>', 3000) . '<form action="/a"/></body></html>'],
+            'utf-16, 3000 deep' => ["\xFE\xFF" . mb_convert_encoding(str_replace('?>', ' encoding="UTF-16"?>', $open) . str_repeat('<div>', 3000) . '</body></html>', 'UTF-16BE', 'UTF-8')],
+        ];
+    }
+
+    #[DataProvider('stopping')]
+    public function testAFileWhoseParseStopsBeforeItsEndIsStopped(string $bytes): void
+    {
+        $this->assertSame('stopped', offprint_html_xml($bytes));
+    }
+
+    // 300 deep is past the Mac's libxml only: there it stops; a libxml that reads on to its end finds the form. Either
+    // way the form is never lost.
+    public static function deep(): array
+    {
+        $open = '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body>';
+        return [
+            'a form 300 deep' => [$open . str_repeat('<div>', 300) . '<form action="/a"/>' . str_repeat('</div>', 300) . '</body></html>'],
+            'a form after a block 300 deep, closed again' => [$open . str_repeat('<div>', 300) . 'x' . str_repeat('</div>', 300) . '<form action="/a"/></body></html>'],
+        ];
+    }
+
+    #[DataProvider('deep')]
+    public function testAFormPastTheMacsDepthIsNeverReadShort(string $bytes): void
+    {
+        $r = offprint_html_xml($bytes);
+        $this->assertTrue('stopped' === $r || ($r instanceof Dom\XMLDocument && 1 === $r->getElementsByTagNameNS(OFFPRINT_HTML_NS, 'form')->length), 'a document read short');
+    }
+
+    public function testAnHonestFile200DeepIsReadWhole(): void
+    {
+        $r = offprint_html_xml('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg">' . str_repeat('<g>', 200) . '<path d="M0 0"/>' . str_repeat('</g>', 200) . '</svg>');
+        $this->assertInstanceOf(Dom\XMLDocument::class, $r);
+        $this->assertSame(1, $r->getElementsByTagName('path')->length);
+        $this->assertNoComment($r);
+        $this->assertStringNotContainsString('<!--', $r->saveXml());
+    }
+
+    // What the reader adds to find the file's end is gone from what it returns, wherever recovery put it.
+    public function testTheMarkerIsNotLeftInTheDocument(): void
+    {
+        $r = offprint_html_xml('<html xmlns="http://www.w3.org/1999/xhtml"><body><form action="/a"><input name="m"/></form><p>unclosed</body></html>');
+        $this->assertInstanceOf(Dom\XMLDocument::class, $r);
+        $this->assertSame(1, $r->getElementsByTagNameNS(OFFPRINT_HTML_NS, 'form')->length);
+        $this->assertNoComment($r);
+        $this->assertStringNotContainsString('<!--', $r->saveXml());
+        // and a file's own comment is kept
+        $own = offprint_html_xml('<svg xmlns="http://www.w3.org/2000/svg"><!-- drawn by hand --></svg>');
+        $this->assertInstanceOf(Dom\XMLDocument::class, $own);
+        $this->assertSame('<svg xmlns="http://www.w3.org/2000/svg"><!-- drawn by hand --></svg>', $own->saveXml($own->documentElement));
+    }
+
+    private function assertNoComment(Dom\Node $doc): void
+    {
+        $comments = 0;
+        for ($n = $doc->firstChild; null !== $n;) {
+            if ($n instanceof Dom\Comment) { $comments++; }
+            if (null !== $n->firstChild) { $n = $n->firstChild; continue; }
+            while (null !== $n && null === $n->nextSibling) { $n = $n->parentNode; }
+            $n = $n?->nextSibling;
+        }
+        $this->assertSame(0, $comments);
     }
 
     public static function collecting(): array

@@ -275,6 +275,27 @@ newsite; mkdir "$site/.wp-admin"; echo '<a href="x.html">x</a>' > "$site/.wp-adm
 newsite; mkdir "$site/p"; echo '<!DOCTYPE html><a href="/wp-admin/z">x</a>' > "$site/p/noext"; fails "extensionless HTML" "p/noext"
 newsite; mkdir "$site/p"; printf '<?xml version="1.0"?><rss><link>/wp-admin/z</link></rss>' > "$site/p/feedfile"; fails "extensionless XML" "p/feedfile"
 newsite; mkdir "$site/p"; echo 'just words <a href="/wp-admin/z">' > "$site/p/notes"; passes "extensionless plain text is not parsed"
+# The address check reads a page as a browser builds it, by one that runs scripts and one that doesn't.
+newsite; echo '<noscript><p title="</noscript><a href=/wp-admin/ns>">x</p></noscript>' > "$site/index.html"; fails "an address only a browser running scripts sees" "wp-admin/ns"
+newsite; echo '<noscript><a href="/wp-admin/nons">x</a></noscript>' > "$site/index.html"; fails "an address only a browser running no script sees" "wp-admin/nons"
+newsite; echo '<!--><a href="/wp-admin/c">x</a> -->' > "$site/index.html"; fails "an address after <!--> (a whole comment to a browser)" "wp-admin/c"
+newsite; echo '<a/href="/wp-admin/s">x</a>' > "$site/index.html"; fails "an attribute parted from its tag's name by a /" "wp-admin/s"
+newsite; echo '<svg><style>a{fill:url(/wp-admin/svgstyle)}</style></svg>' > "$site/index.html"; fails "url() in an svg <style> (an element of another namespace)" "wp-admin/svgstyle"
+newsite; echo '<template><a href="/wp-admin/t">x</a></template>' > "$site/index.html"; fails "an address in a template" "wp-admin/t"
+newsite; echo '<template><template><a href="/wp-admin/tt">x</a></template></template>' > "$site/index.html"; fails "... in a template in a template" "wp-admin/tt"
+newsite; echo "<iframe srcdoc='<noscript>x</noscript><a href=\"/wp-admin/in2\">x</a>'></iframe>" > "$site/index.html"; run
+if [ "$code" -eq 1 ] && [ "$out" = "index.html: /wp-admin/in2 points at /wp-admin" ]; then ok "a srcdoc holding </noscript> is read, and only its address is reported"; else bad "a srcdoc holding </noscript> (exit $code, output: $out)"; fi
+newsite; echo "<template><script>document.write('<noscript>x</noscript>')</script><p>Hello</p></template>" > "$site/index.html"; passes "a template whose script holds the text </noscript>"
+newsite; echo '<template><noframes>x</noframes><a href="/wp-admin/nf">x</a></template>' > "$site/index.html"; fails "an address after a noframes in a template, on a page with no noscript (nothing there was renamed)" "wp-admin/nf"
+newsite; echo '<noscript>x</noscript><noframes>y</noframes>' > "$site/index.html"; fails "a noframes beside a noscript: not read completely (fail closed)" "index.html: could not be read completely (a noframes element beside a noscript one"
+newsite; php -r 'echo "<p>x</p>", str_repeat("<template>", 10), "<a href=\"/ok\">x</a>";' > "$site/index.html"; fails "templates nested ten deep" "index.html: could not be read completely (templates or frames nested more than 8 deep)"
+# A file built to exhaust the Mac fails the check: in time (the parser's time grows with the square of nesting depth),
+# and in memory (the parser's memory counts against PHP's limit).
+newsite; php -r 'echo str_repeat("<div>", 200000), "<a href=\"/ok\">x</a>";' > "$site/index.html"; start=$SECONDS
+fails "a page nested 200,000 deep: the address check gives up" "the address check could not run"
+if [ $((SECONDS - start)) -le 40 ]; then ok "... within 40 seconds"; else bad "the deep page took $((SECONDS - start)) seconds"; fi
+newsite; php -r 'echo "<html><body>", str_repeat("<p>x <b>y</b> <i>z</i></p>\n", 1100000), "</body></html>";' > "$site/index.html"
+fails "a 30 MB page of small elements: refused, not passed" "the address check could not run"
 
 # --- extra slashes before the host, other hosts' spellings ---
 for a in 'https:///www.example.com/wp-admin/' '///www.example.com/wp-admin/' 'https:\\\www.example.com\wp-admin' '////www.example.com/wp-admin/' 'https://www。example.com/wp-admin/' 'https://www．example.com/wp-admin/' 'https://www｡example.com/wp-admin/' 'https://ｗｗｗ.example.com/wp-admin/' ; do
@@ -1102,6 +1123,32 @@ ph_site "$(fm_page)"; fm_feed feed/index.xml rss "$(fm_form)"; iconv -f UTF-8 -t
 fails "a feed in UTF-16 that carries a form made to send to the pigeonhole" "feed/index.xml: is a feed, and has a form made to send to a pigeonhole (my-forms:3)"
 ph_site ""; printf '<?xml version="1.0"?><rss><channel><link>https://www.example.com/</link><title>a\000b</title></channel></rss>' | iconv -f UTF-8 -t UTF-16BE > "$site/feed/index.xml"
 fails "a feed in UTF-16 that holds a NUL character" "feed/index.xml: $nul"
+# bin/check-live-page.php by itself: the scripts a browser runs, as the live site serves a page and as it was published.
+lp="$tmp/livepage"; mkdir "$lp"
+lp_page() { printf '<html><head><script src="/a.js"></script></head><body>%s<p>%s</p><form></form></body></html>' "${1:-}" "${2:-Hello}"; }   # lp_page [MORE] [WORDS]
+lp_page > "$lp/pub.html"
+live() {  # live DESCRIPTION LIVE-PAGE EXIT OUTPUT
+  printf '%s' "$2" > "$lp/live.html"; out="$(php "$root/bin/check-live-page.php" "$lp/pub.html" "$lp/live.html" 2>&1)"; code=$?
+  if [ "$code" = "$3" ] && [ "$out" = "$4" ]; then ok "live page: $1"; else bad "live page: $1 (exit $code, out '$out')"; fi
+}
+lp_two='the page runs 2 scripts as the live site serves it, and 1 as it was published; the first that differs is number 2'
+lp_x='<script src="https://other.example.com/x.js"></script>'
+live "the same page" "$(lp_page)" 0 ""
+live "its words differ, its scripts don't" "$(lp_page '' 'Hello there')" 0 ""
+live "one script more" "$(lp_page "$lp_x")" 1 "$lp_two"
+live "a script only a browser running scripts sees (behind a noscript's </noscript>)" "$(lp_page "<noscript><p title=\"</noscript>$lp_x\">x</p></noscript>")" 1 "$lp_two"
+live "a script after <!-->" "$(lp_page "<!-->$lp_x -->")" 1 "$lp_two"
+live "a script in a noscript runs in no browser" "$(lp_page "<noscript>$lp_x</noscript>")" 0 ""
+live "a script in svg" "$(lp_page '<svg><script href="https://other.example.com/x.js"></script></svg>')" 1 "$lp_two"
+live "a script in a template (a shadow root's runs)" "$(lp_page "<div><template shadowrootmode=\"open\">$lp_x</template></div>")" 1 "$lp_two"
+live "a noframes beside a noscript: not read" "$(lp_page '<noscript>x</noscript><noframes>y</noframes>')" 2 "a page could not be read"
+live "templates nested ten deep: not read" "$(lp_page "$(php -r 'echo str_repeat("<template>", 10);')")" 2 "a page could not be read"
+lp_t="<noscript>x</noscript><template><script>document.write('<noscript>y</noscript>')</script></template>"
+lp_page "$lp_t" > "$lp/pub.html"
+live "a template whose script holds the text </noscript>, on a page with a noscript: read, the same" "$(lp_page "$lp_t")" 0 ""
+lp_page > "$lp/pub.html"
+start=$SECONDS; php -r 'echo str_repeat("<div>", 200000);' > "$lp/live.html"; php "$root/bin/check-live-page.php" "$lp/pub.html" "$lp/live.html" > /dev/null 2>&1; code=$?
+if [ "$code" -ne 0 ] && [ $((SECONDS - start)) -le 30 ]; then ok "live page: one nested 200,000 deep ends the check (exit $code) within 30 seconds"; else bad "live page: the deep page (exit $code, $((SECONDS - start)) seconds)"; fi
 ph_off
 # --- the PATH clean-up (lib/site.sh, sourced first): look-alikes WordPress could put in wp-content/ never run ---
 # bin/check-site run by itself, from inside a site folder's wp-content/, which holds look-alikes of bash, dirname, php,

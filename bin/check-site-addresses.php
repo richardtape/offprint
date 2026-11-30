@@ -8,11 +8,23 @@
 // host; links to other sites are allowed. Text, <code>/<pre> and .js files are not checked.
 // Both hosts come from the environment only (bin/check-site needs them; bin/publish and offprint check set them from
 // site.json), and each must look like a hostname, or this exits 2 having read nothing.
+// A page (and a post's HTML in a feed) is read with PHP's HTML parser as a browser builds it (lib/html.php: the HTML
+// standard's own tokenizer and tree builder), twice: as a browser that runs no script builds it and as one that runs
+// scripts does (a noscript's content is markup to the first, text to the second); an address in either is checked. What
+// a template holds, and a srcdoc, is read again as markup, to a depth; a template's content is read from the parser's
+// serialization of it, which in a crafted page can differ from its source (bin/check-site also searches every file's
+// bytes for the local host). A page with no reading by a browser that runs scripts is reported as not read completely.
 // A file the HTML or XML parser could not read completely is itself reported (fail closed), and so is a page or a
 // stylesheet written in UTF-16 or UTF-32 (by the mark at its start), which a browser reads and nothing here can.
+// Each file is given a time to be read in (lib/html.php's offprint_html_deadline: the parser's time grows with the
+// square of how deep a page nests); one that takes longer stops this script, and bin/check-site says it could not run.
+// Exits 2, having read nothing, when this PHP can't read a page as a browser does (lib/html.php says why, in one line).
 
-// A finite limit: anything that blows up (a file built to) fails this check instead of exhausting the Mac.
+// A finite limit: anything that blows up (a file built to) fails this check instead of exhausting the Mac. The HTML
+// parser's memory counts against it.
 ini_set( 'memory_limit', '512M' );
+require_once __DIR__ . '/../lib/html.php';
+offprint_html_require_parser();
 if ( $argc < 2 || ! is_dir( $argv[1] ) ) { fwrite( STDERR, "usage: check-site-addresses.php DIR\n" ); exit( 2 ); }
 $root = rtrim( $argv[1], '/' );
 
@@ -116,41 +128,67 @@ function css_addresses( $css ) {
 	return $all;
 }
 
-// Check every address in markup. Adds "address => reason" to $hits; sets $fatal to a message if the parser gave up.
-function html_scan( $html, $ctx, &$hits, &$fatal ) {
-	$doc = new DOMDocument();
-	libxml_use_internal_errors( true );
-	libxml_clear_errors();
-	$doc->loadHTML( '<?xml encoding="utf-8"?>' . $html, LIBXML_NONET | LIBXML_PARSEHUGE );
-	foreach ( libxml_get_errors() as $e ) {
-		if ( ( LIBXML_ERR_FATAL === $e->level || preg_match( '/huge|excessive depth/i', $e->message ) ) && null === $fatal ) {
-			$fatal = trim( $e->message );
-		}
+// How deep templates' content and srcdoc documents are read again, each inside the last: past it, the file is reported
+// (an honest page nests a template or a frame a level or two at most).
+const NESTED_DEPTH = 8;
+// Why a page could not be read completely, by what lib/html.php's offprint_html_readings() says ('why').
+const NOT_READ = array(
+	'noframes'  => 'a noframes element beside a noscript one: the checks can\'t read it as a browser that runs scripts does',
+	'unread'    => 'a noscript tag stands where the checks could not confirm how a browser reads it',
+	'unsettled' => 'its noscript elements could not be settled',
+	'thrown'    => 'the parser failed on it',
+);
+
+// Check every address in markup, as a browser builds the page: once as one that runs no script builds it and once as
+// one that runs scripts does (a noscript's content is markup to the first and text to the second), each address in
+// either. Adds "address => reason" to $hits; sets $fatal (the first reason kept) when the page could not be read
+// completely: when it has no reading by a browser that runs scripts (an address only that browser sees would go
+// unread), when the parser failed on it, or when templates or srcdoc documents nest past NESTED_DEPTH.
+function html_scan( $html, $ctx, &$hits, &$fatal, $depth = 0 ) {
+	if ( $depth > NESTED_DEPTH ) {
+		if ( null === $fatal ) { $fatal = 'templates or frames nested more than ' . NESTED_DEPTH . ' deep'; }
+		return;
 	}
-	libxml_clear_errors();
-	foreach ( $doc->getElementsByTagName( 'base' ) as $b ) {   // the first <base href> decides how relative addresses resolve
-		if ( $b->hasAttribute( 'href' ) ) {
-			$p = parse_address( $b->getAttribute( 'href' ), $ctx['dir'], $ctx['host'] );
-			if ( $p ) { $ctx = array( 'dir' => substr( $p[1], 0, strrpos( $p[1], '/' ) + 1 ), 'host' => $p[0] ); }
-			break;
-		}
+	$r = offprint_html_readings( (string) $html );
+	if ( '' !== $r['why'] && null === $fatal ) { $fatal = NOT_READ[ $r['why'] ]; }
+	foreach ( offprint_html_each( $r ) as $reading ) { tree_scan( $reading, $ctx, $hits, $fatal, $depth ); }
+}
+
+// Every address in one reading's tree. What a template holds is in no tree here (offprint_html_nodes skips it), and a
+// browser may show it (a declarative shadow root) or a script may: so its content, as the parser serializes it, is read
+// again as markup, as a srcdoc's is. A string out of a reading whose noscripts were renamed (lib/html.php) has its
+// </noscript given back first: else an honest srcdoc or template holding that text would be read as one with a
+// noframes, and not read.
+function tree_scan( $reading, $ctx, &$hits, &$fatal, $depth ) {
+	$again = function ( $s ) use ( $reading ) { return $reading['renamed'] ? offprint_html_unrenamed( $s ) : $s; };
+	$els   = array();
+	$base  = null;
+	foreach ( offprint_html_nodes( $reading['doc'] ) as $n ) {
+		if ( ! $n instanceof Dom\Element ) { continue; }
+		$els[] = $n;
+		if ( null === $base && offprint_html_is( $n, 'base' ) && $n->hasAttribute( 'href' ) ) { $base = $n; }
+	}
+	if ( null !== $base ) {   // the first <base href> decides how relative addresses resolve
+		$p = parse_address( offprint_html_attr( $base, 'href' ), $ctx['dir'], $ctx['host'] );
+		if ( $p ) { $ctx = array( 'dir' => substr( $p[1], 0, strrpos( $p[1], '/' ) + 1 ), 'host' => $p[0] ); }
 	}
 	$single = array( 'href', 'src', 'action', 'poster', 'data', 'formaction', 'cite', 'longdesc', 'manifest', 'background', 'xlink:href' );
 	$list   = array();
-	foreach ( $doc->getElementsByTagName( '*' ) as $el ) {
+	foreach ( $els as $el ) {
 		foreach ( $el->attributes as $at ) {
-			$name = strtolower( $at->nodeName );
-			$val  = $at->nodeValue;
+			$name = strtolower( $at->name );   // (an svg element's xlink:href is named so, with its prefix)
+			$val  = $at->value;
 			if ( in_array( $name, $single, true ) ) { $list[] = $val; }
 			elseif ( 'srcset' === $name || 'imagesrcset' === $name ) {
 				foreach ( explode( ',', $val ) as $cand ) { $tok = preg_split( '/\s+/', trim( $cand ) ); $list[] = $tok[0]; }
 			} elseif ( 'ping' === $name ) { $list = array_merge( $list, preg_split( '/\s+/', trim( $val ) ) ); }
 			elseif ( 'style' === $name ) { $list = array_merge( $list, css_addresses( $val ) ); }
-			elseif ( 'srcdoc' === $name ) { html_scan( $val, $ctx, $hits, $fatal ); }
-			elseif ( 'content' === $name && 'meta' === $el->nodeName && 'refresh' === strtolower( trim( $el->getAttribute( 'http-equiv' ) ) )
+			elseif ( 'srcdoc' === $name ) { html_scan( $again( $val ), $ctx, $hits, $fatal, $depth + 1 ); }
+			elseif ( 'content' === $name && offprint_html_is( $el, 'meta' ) && 'refresh' === strtolower( trim( offprint_html_attr( $el, 'http-equiv' ) ) )
 				&& preg_match( '/^\s*[\d.]*\s*[;,]?\s*(?:url\s*=\s*)?[\'"]?([^\'"]*)/i', $val, $m ) ) { $list[] = $m[1]; }
 		}
-		if ( 'style' === $el->nodeName ) { $list = array_merge( $list, css_addresses( $el->textContent ) ); }
+		if ( 'style' === $el->localName ) { $list = array_merge( $list, css_addresses( $el->textContent ) ); }   // (an svg one too)
+		if ( offprint_html_is( $el, 'template' ) ) { html_scan( $again( $el->innerHTML ), $ctx, $hits, $fatal, $depth + 1 ); }
 	}
 	foreach ( $list as $address ) {
 		$why = forbidden( $address, $ctx );
@@ -248,6 +286,10 @@ $found = array();
 $it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ) );
 foreach ( $it as $file ) {
 	if ( $file->isLink() || ! $file->isFile() ) { continue; }
+	// Each file is given a time to be read in, from here (file_kind reads the start of one with no extension): a page
+	// built to keep the parser busy (nested deep enough) would hold the check for hours. One that takes longer stops
+	// this script, and the check is reported as unable to run.
+	offprint_html_deadline( $file->getSize() );
 	$kind = file_kind( $file->getPathname(), strtolower( $file->getExtension() ) );
 	if ( '' === $kind ) { continue; }
 	$rel  = substr( $file->getPathname(), strlen( $root ) + 1 );

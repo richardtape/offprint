@@ -551,6 +551,27 @@ final class HtmlTest extends TestCase
         $this->assertSame($spans, offprint_html_structure($r['plain'])['templates']);
     }
 
+    public static function leftOpen(): array
+    {
+        $open = '<div><template shadowrootmode="open"><template></template><form action="/_pigeonhole" method="post"><input name="comment"><button>Send</button>';
+        return [
+            'the page ends in a comment (review C2)' => [$open . '<!--'],
+            'the page ends in a tag\'s value' => [$open . '<p title="'],
+        ];
+    }
+
+    // A template left open at the page's end holds no probe of its own </template>: its span runs to the end of the
+    // source, not to the greatest probe it holds (an inner template's).
+    #[DataProvider('leftOpen')]
+    public function testATemplateLeftOpenAtThePagesEndRunsToTheEnd(string $page): void
+    {
+        $each = offprint_html_each(offprint_html_readings(self::B . $page));
+        $this->assertCount(1, $each);
+        $spans = offprint_html_structure($each[0])['templates'];
+        $this->assertCount(1, $spans);
+        $this->assertStringContainsString('<form', $spans[0]);
+    }
+
     public static function shadowed(): array
     {
         return [

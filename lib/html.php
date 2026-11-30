@@ -17,9 +17,11 @@
  * removed, must be the unprobed page's byte for byte. A probe that changed the page (an attribute probe that took the
  * page's value, a comment probe whose > ended a value or a comment) fails that, and the page is not read at all.
  *
- * With probes it gives: the reading by a browser that runs scripts (the noscripts it opens renamed noframes, found to a
- * fixed point); each form's window (a form whose element ends before its </form>, or a form tag the parser dropped,
- * is where a browser gives a control to a form the tree doesn't show it in); and what each template's source holds.
+ * With probes it gives: the reading by a browser that runs scripts (the noscripts of the main tree it opens renamed
+ * noframes, found to a fixed point; a noscript in a template's content is not seen there, so is not read so, and
+ * bin/check-site-pigeonhole.php refuses a template that holds a noscript tag); each form's window (a form whose
+ * element ends before its </form>, or a form tag the parser dropped, is where a browser gives a control to a form the
+ * tree doesn't show it in); and what each template's source holds.
  * Without them: the select rule (what both select parsers keep), a control's form, and the XML reading.
  *
  * What this does not do:
@@ -91,7 +93,11 @@ function offprint_html_deadline( int $bytes ): void {
 	set_time_limit( 10 + 2 * (int) ceil( $bytes / 1048576 ) );
 }
 
-/** The tree a browser builds of $html (UTF-8: the address check refuses a page in another encoding). */
+/**
+ * The tree a browser builds of $html, read as UTF-8. The address check refuses a page that starts with a UTF-16 or
+ * UTF-32 byte order mark; a page that names another encoding in a meta is not refused, and is read as UTF-8 all the
+ * same.
+ */
 function offprint_html_parse( string $html ): Dom\HTMLDocument {
 	return Dom\HTMLDocument::createFromString( $html, LIBXML_NOERROR, 'UTF-8' );
 }
@@ -303,6 +309,9 @@ function offprint_html_readings( string $html, ?callable $parse = null ): array 
  * ends each one's text where that browser does. Which ones it opens depends on which others it opened (one may be
  * text inside another), so it is found to a fixed point: first those the plain parse made; then, each round, the
  * renamed ones that made a noframes and the others that made a noscript, until a round's answer is its question.
+ * The noscripts found are those of the main tree (offprint_html_probed walks no template's content, which PHP keeps out
+ * of reach): one in a template is not renamed, so a browser that runs scripts may end that template elsewhere than this
+ * reading does. It is not read here; bin/check-site-pigeonhole.php refuses a template whose source holds a noscript tag.
  */
 function offprint_html_scripting( string $html, string $saved, callable $parse ): array|string {
 	$p = offprint_html_probed( $html, $saved, array( 'noscript' ), array(), false, $parse );
@@ -402,12 +411,16 @@ function offprint_html_structure( array $reading, ?callable $parse = null ): arr
 	$forms  = array();   // K of each <form, in K order
 	$ends   = array();   // K of each probe a window may end at (before a </form, and the end) that is in the tree, in K order
 	$held   = '/<!--\?offprint-probe-' . $p['nonce'] . '-(\d+)-->/';
+	// Whether the end-of-page probe is a comment in the main tree: then the page ends in the data state with no template
+	// open (one open would have taken the comment into its content), so each template was closed by a </template whose
+	// probe it holds. Otherwise a template may be left open at the end, holding no probe of its own end.
+	$closed = isset( $p['comment'][ array_key_last( $p['kinds'] ) ] );
 	foreach ( $p['kinds'] as $k => $kind ) {
 		if ( 'start' === $kind[0] && 'form' === $kind[1] ) {
 			$forms[] = $k;
 		} elseif ( 'start' === $kind[0] ) {
 			if ( offprint_html_is( $p['made'][ $k ] ?? null, 'template' ) ) {
-				$spans[] = offprint_html_span( $source, $p, $k, $held );
+				$spans[] = offprint_html_span( $source, $p, $k, $held, $closed );
 			}
 		} elseif ( isset( $p['comment'][ $k ] ) && ( 'eof' === $kind[0] || 'form' === $kind[1] ) ) {
 			$ends[] = $k;
@@ -464,10 +477,15 @@ function offprint_html_structure( array $reading, ?callable $parse = null ): arr
  * or before its start tag's true end, so nothing it holds is left out; the contract's mark of a form not shown sits
  * on the start tag itself) to the probe of the greatest K its innerHTML holds as a comment (before a </template or
  * </form it holds, or the end), or to the end of the source when it holds none (so whatever is left open in it counts).
+ * That greatest probe is the one before its own </template only when $closed (the end-of-page probe is a comment in the
+ * main tree, so no template was open at the end). Otherwise every span runs to the end of the source: a template left
+ * open at the end of a page that ends inside a comment or a tag's value holds no probe of its own end, and the
+ * greatest it holds may be a nested template's, long before what it goes on to hold (a declarative shadow root shows
+ * all of it).
  */
-function offprint_html_span( string $source, array $p, int $k, string $held ): string {
+function offprint_html_span( string $source, array $p, int $k, string $held, bool $closed ): string {
 	$to = strlen( $source );
-	if ( preg_match_all( $held, $p['made'][ $k ]->innerHTML, $m ) ) {
+	if ( $closed && preg_match_all( $held, $p['made'][ $k ]->innerHTML, $m ) ) {
 		$to = $p['kinds'][ max( array_map( 'intval', $m[1] ) ) ][2] ?? $to;
 	}
 	$gt   = strpos( $source, '>', $p['kinds'][ $k ][2] );

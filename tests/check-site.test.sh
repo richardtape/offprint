@@ -989,6 +989,11 @@ ph_site '<noscript><form action="/_pigeonhole" method="post"><input name="c"></f
 ph_site "<noscript><p title=\"</noscript><button form=my-forms-3 formmethod=post formaction=https://other.example.com/>\">x</p></noscript>$(fm_form my-forms:3 dialog /_pigeonhole ' id="my-forms-3"')$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a button naming the form that only a browser running scripts sees" "$fm_button"
 ph_site "<noscript>x</noscript><noframes>y</noframes>$(fm_page)"; fails "forms: a noframes beside a noscript (no reading by a browser that runs scripts)" "$fm_noframes"
 ph_site "<noframes>y</noframes>$(fm_page)"; passes "forms: a noframes and no noscript (both browsers read it alike)"
+# A page with no reading by a browser that runs scripts is refused on a site with a pigeonhole, mark or no mark: rules 1
+# to 8 would otherwise be asked of the other reading alone, and the form only a browser running scripts sees go unread.
+fm_c1="<noscript><p title=\"</noscript><form action='/_pigeonhole' method='post'><input name='x'><button>Send</button></form>\"></p></noscript>"
+ph_site "<noframes></noframes>$fm_c1"; fails "pigeonhole: a noframes beside a noscript, on a page with no mark (no reading by a browser that runs scripts)" "$fm_noframes"
+ph_site "<noscript =x></noscript>$fm_c1"; fails "pigeonhole: ... a noscript tag a mark can't be put beside, on a page with no mark" "$fm_unread"
 # Which form a control belongs to, where the tree can't show it.
 ph_site "<div><form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><input name=\"offprint_hp\"></div><input name=\"late\"></form>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a field after a marked form whose element ended before its </form>" "$fm_ends"
 ph_site "<table><form action=\"/_pigeonhole\" method=\"dialog\" novalidate data-offprint-form=\"my-forms:3\"><tr><td><input name=\"offprint_hp\"></td></tr></form></table>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a marked form opened in a table (a browser empties it)" "$fm_ends"
@@ -1002,6 +1007,7 @@ ph_site "<form data-offprint-pigeonhole=\"1\" method=\"dialog\" action=\"/_pigeo
 ph_site "$(fm_form | sed 's#<input name="input_1">#<select name="input_2"><option><span>One</span></option></select><input name="input_1">#')$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a span in an option (t3)" "$fm_holds"
 ph_site "<form action=\"https://other.example.com/\" method=\"post\"><select></form><div>$(fm_form)</div></select>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a form closed only in a select, the marked one in the select (builder t4)" "$fm_select"
 ph_site "<select><div>x</div></select><p>a form of words</p>"; passes "pigeonhole: a select holding more than options, on a page with no mark"
+ph_site "<select><form action=\"/elsewhere\"></select><form action=\"/_pigeonhole\" method=\"post\"><input name=\"x\"><button>Send</button></form>"; fails "pigeonhole: a form in a select, on a page with no mark (the older select parser builds the next form, today's drops its tag)" "$fm_holds"
 # Templates: a browser may show what one holds (a declarative shadow root), and the check does not read into one.
 ph_site '<div><template shadowrootmode="open"><form action="/_pigeonhole" method="post"><input name="c"><button>Send</button></form></template></div>'; fails "pigeonhole: a shadow root's template holding a form that posts to the path" "$fm_template"
 ph_site '<template><p>formaction</p></template>'; fails "pigeonhole: a template holding the word formaction" "$fm_template"
@@ -1011,6 +1017,16 @@ ph_site "<template><div data-offprint-form-confirmation=\"my-forms:3\">x</div></
 # A template whose end can't be told (a </template in a tag's unquoted value) is refused with no mark on the page too:
 # what it holds could be a form.
 ph_site '<p title=a</template>x</p><template><p>A form of words</p></template>'; fails "pigeonhole: a template whose end can't be told, on a page with no mark" "$fm_unread"
+# A template left open at the page's end, which ends inside a comment or a tag's value: what it holds runs to the end.
+ph_site ""; printf '<!DOCTYPE html><html><body><p>A post</p><div><template shadowrootmode="open"><template></template><form action="/_pigeonhole" method="post"><input name="comment"><button>Send</button><!--' > "$site/hello/index.html"
+fails "pigeonhole: a shadow root's template left open at the page's end, in a comment" "$fm_template"
+ph_site ""; printf '<!DOCTYPE html><html><body><p>A post</p><div><template shadowrootmode="open"><template></template><form action="/_pigeonhole" method="post"><input name="comment"><button>Send</button><p title="' > "$site/hello/index.html"
+fails "pigeonhole: ... in a tag's value" "$fm_template"
+# A noscript in a template: a browser that runs scripts reads its content as text, and may end the template elsewhere.
+fm_tnoscript="hello/index.html: has a template that holds a noscript tag: a browser that runs scripts reads a noscript's content as text, so it may end such a template at another place than this check does, and this check doesn't read into one. Take the noscript out of the template."
+ph_site '<template><noscript><template></noscript></template><base href="/"></template><form action="_pigeonhole" method="post"><input name="x"><button>Send</button></form>'; fails "pigeonhole: a template holding a noscript (a browser that runs scripts ends the template earlier)" "$fm_tnoscript"
+ph_site "<form action=\"https://other.example.com/\" method=\"post\"><template><noscript><template></noscript></template><select></template></form>$(fm_page)"; fails "forms: ... beside a marked form" "$fm_tnoscript"
+ph_site "<template><p>A noscript note</p></template>$(fm_page)"; passes "forms: a template holding the word noscript"
 ph_off
 ph_site '<div><template shadowrootmode="open"><form action="/x" method="post"><input name="c"></form></template></div>'; passes "no pigeonhole in site.json: a template holding a form is a theme's own business"
 ph_on
@@ -1027,6 +1043,10 @@ ph_site ""; printf '<?xml version="1.0"?><h:html xmlns:h="http://www.w3.org/1999
 ph_site ""; mkdir "$site/p"; printf '%s' "$xmp_form" > "$site/p/noext"; fails "pigeonhole: ... a page with no extension that starts <?xml" "p/noext: has a form or a button that sends to /_pigeonhole"
 xml_mark="is a file a browser reads as XML, and carries a pigeonhole's mark or block there; this Offprint prints none in such a file."
 ph_site ""; printf '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><xmp><form data-offprint-form="my-forms:3" action="/x" method="post"/></xmp></body></html>' > "$site/hello/c.xhtml"; fails "forms: a mark only the XML parser sees" "hello/c.xhtml: $xml_mark"
+ph_site ""; printf '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><base href="/"/></head><body><xmp><form action="_pigeonhole" method="post"><input name="c"/></form></xmp></body></html>' > "$site/hello/c.xhtml"
+fails "pigeonhole: an .xhtml file whose base leads an xmp's form to the path" "hello/c.xhtml: has a form or a button that sends to /_pigeonhole"
+ph_site ""; printf '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><xmp><form action="/x" method="post"><input name="c"/><button formaction="/_pigeonhole">Send</button></form></xmp></body></html>' > "$site/hello/c.xhtml"
+fails "pigeonhole: an .xhtml file whose button's formaction leads to the path" "hello/c.xhtml: has a form or a button that sends to /_pigeonhole"
 xml_subset="is a file a browser reads as XML, with a DOCTYPE that declares things of its own (an internal subset)"
 ph_site ""; printf '<?xml version="1.0"?><!DOCTYPE html [<!ENTITY f "<form xmlns=\x27http://www.w3.org/1999/xhtml\x27 action=\x27/_pigeonhole\x27 method=\x27post\x27/>">]><html xmlns="http://www.w3.org/1999/xhtml"><body>&f;</body></html>' > "$site/hello/c.xhtml"; fails "pigeonhole: an .xhtml whose DOCTYPE declares a form as an entity" "hello/c.xhtml: $xml_subset"
 drawn='<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n<!ENTITY ns_extend "http://ns.example.com/Extensibility/1.0/">\n]>\n<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:x="&ns_extend;"><path d="M0 0"/><text>a form of words &amp; more</text></svg>'
@@ -1048,6 +1068,20 @@ ph_site ""; deep_xhtml 300 inside > "$site/hello/c.xhtml"; fails_either "pigeonh
 ph_site ""; deep_xhtml 300 after > "$site/hello/c.xhtml"; fails_either "pigeonhole: ... after a block 300 deep, closed again" "hello/c.xhtml: $xml_stopped" "hello/c.xhtml: has a form or a button that sends to /_pigeonhole"
 ph_site ""; deep_xhtml 3000 after > "$site/hello/c.xhtml"; fails "pigeonhole: ... after a block 3000 deep: refused as stopped, with what to do" "hello/c.xhtml: $xml_stopped (it nests deeper than the parser goes, or is broken past mending): a browser may read on, so what follows was not read. Make it well-formed, and no more than 250 elements deep."
 ph_site ""; php -r 'echo "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\">", str_repeat("<g>", 200), "<text>a form of words</text>", str_repeat("</g>", 200), "</svg>";' > "$site/hello/logo.svg"; passes "pigeonhole: an honest svg 200 deep"
+# Rule 11 reads a file a browser reads as XML before anything looks at its bytes, and only in UTF-8: a file the XML
+# parser can't read at all, or in another encoding, is refused. (Which of the two lines a name the parser doesn't know
+# gets is the libxml's own: one refuses the file, another reads it and reports the name. Either is a refusal.)
+xml_unread="is a file a browser reads as XML, and this check's XML parser could not read it at all (its encoding's name may be one the parser doesn't know): a browser may read it, so it was not checked. Save it as well-formed XML in UTF-8."
+xml_encoding="is a file a browser reads as XML, in an encoding other than UTF-8: a browser and this check may not decode it alike, so it was not checked. Save it in UTF-8."
+xmp_body='<html xmlns="http://www.w3.org/1999/xhtml"><body><xmp><form action="/_pigeonhole" method="post"><input name="x"/><button>Send</button></form></xmp></body></html>'
+ph_site ""; printf '<?xml version="1.0" encoding="x-user-defined"?>%s' "$xmp_body" > "$site/hello/page.xhtml"; fails_either "pigeonhole: an .xhtml file whose encoding's name the XML parser doesn't know (x-user-defined)" "hello/page.xhtml: $xml_unread" "hello/page.xhtml: $xml_encoding"
+ph_site ""; printf '<?xml version="1.0" encoding="x-bogus"?>%s' "$xmp_body" > "$site/hello/page.xhtml"; fails_either "pigeonhole: ... (x-bogus)" "hello/page.xhtml: $xml_unread" "hello/page.xhtml: $xml_encoding"
+ph_site ""; printf '<?xml version="1.0" encoding="ISO-2022-JP"?><html xmlns="http://www.w3.org/1999/xhtml"><body><fo\033(Brm action="/_pig\033(Beonhole" method="post"><input name="x"/><button>Send</button></fo\033(Brm></body></html>' > "$site/hello/page.xhtml"
+fails "pigeonhole: an .xhtml file in ISO-2022-JP, whose escapes hide every word from its bytes" "hello/page.xhtml: $xml_encoding"
+ph_site ""; printf '<?xml version="1.0" encoding="ISO-8859-1"?><html xmlns="http://www.w3.org/1999/xhtml"><body><form action="/_pigeonhole" method="post"><input name="x"/></form></body></html>' > "$site/hello/page.xhtml"
+fails "pigeonhole: an .xhtml file declared in ISO-8859-1, with a form posting to the path" "hello/page.xhtml: $xml_encoding"
+ph_site ""; : > "$site/hello/empty.svg"; passes "pigeonhole: an empty .svg file"
+ph_site ""; printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path d="M0 0h1"/></svg>' > "$site/hello/plain.svg"; passes "pigeonhole: an .svg file in UTF-8 with no declaration and no word the check looks for"
 ph_off
 newsite; php -r 'echo "<?xml version=\"1.0\"?><rss><channel><link>https://www.example.com/</link><item>", str_repeat("<x>", 3000), str_repeat("</x>", 3000), "</item></channel></rss>";' > "$site/feed/index.xml"; fails "a feed whose XML parse stops before its end (3000 deep) is refused by the checks as a whole" "feed/index.xml: could not be read completely"
 ph_on
@@ -1069,6 +1103,7 @@ fm_feed feed/index.xml rss "$(fm_desc)"; fails "forms: a feed that carries a for
 fm_feed feed/index.xml rss "$(fm_conf)"; fails "forms: a feed that carries the words a form shows once sent" "feed/index.xml: is a feed, and carries the words a form shows once sent (my-forms:3); $fm_in_feed"
 fm_feed feed/index.xml rss "<form action=\"/_pigeonhole\" method=\"post\"></form>"; fails "forms: ... and an unmarked form there posting to the path, as anywhere" "feed/index.xml: has a form or a button that sends to /_pigeonhole"
 ph_site "$(fm_page)"; fm_feed feed/atom.xml feed "$(fm_form)"; fails "forms: ... an Atom feed too" "feed/atom.xml: is a feed, and has a form made to send to a pigeonhole (my-forms:3); $fm_in_feed"
+ph_site ""; fm_feed feed/index.xml rss "<noframes></noframes>$fm_c1"; fails "forms: a feed whose post has a noframes beside a noscript (no reading by a browser that runs scripts)" "feed/index.xml: has a noframes element beside a noscript one, and this check can't read such a page as a browser that runs scripts does."
 # A mark written as XML in a feed itself, outside any post's content (a form in an item): a browser that shows the feed
 # renders it as a form, and no feed reader runs the script. On a site with a pigeonhole it is a mark in a file read as XML.
 raw_feed() {

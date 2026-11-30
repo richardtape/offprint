@@ -20,7 +20,8 @@
 // line either gives is printed once. What a finished tree can't show (which form a browser gave a control to, what a
 // template's source holds) lib/html.php recovers by parsing the page again with markers and reading where the parser
 // put them; each such parse is read only once it is shown to be the same page, and a page where it can't be is refused
-// (rule 9). A feed is read by PHP's XML parser, and the HTML of each post in it by the HTML parser, both ways.
+// (rule 9). A feed is read by PHP's XML parser, and the HTML of each post in it by the HTML parser, both ways. On a site
+// with a pigeonhole, a file a browser reads with its XML parser is read by PHP's XML parser too (rule 11).
 //
 //   1. An element with the id offprint-pigeonhole (the block the scripts read: where a comment is posted, and to whose
 //      keys it is encrypted) must be a JSON script holding exactly site.json's path and keys and the tool's own proof
@@ -55,7 +56,9 @@
 //      .xml file whose root is rss, feed or rdf:RDF: WordPress prints a post's content there) may have none, nor a
 //      description, nor the words a form shows once sent: no feed reader runs the script, so a form there would look
 //      usable and send nothing, and Forms::form_tag prints none in a feed. (So rule 9, and what it asks of templates,
-//      is not asked of a feed: every mark there is refused already.)
+//      is not asked of a feed: every mark there is refused already.) A mark written as XML in the feed itself, outside
+//      any post's content (a form in an item, which a browser showing the feed renders as one), is refused too: by rule
+//      11 on a site with a pigeonhole, and on one with none by rule 8, from every element of the feed's XML tree.
 //   6. Each has one description on its page, however many copies of the form the page has: a JSON script of the
 //      class offprint-form, marked with the form's name, which says what the script reads from the form and how it
 //      checks each value. It is read as the block is (its length first; a key named twice, at any depth, refused: PHP
@@ -96,6 +99,19 @@
 //      file in UTF-16 or UTF-32 (a feed may be; an XHTML page a browser renders may be), every character of which holds
 //      NUL bytes as written, is read in UTF-8 first, as a browser decodes it. And on any site, a page the parser fails
 //      on is refused, with nothing in it checked.
+//  11. On a site with a pigeonhole, a file a browser reads with its XML parser (an .xhtml, .svg or .xml file, or one
+//      with no extension whose first bytes, after a UTF-8 mark and white space, are <?xml) is read twice: as a page or
+//      a feed, above, and by PHP's XML parser (lib/html.php's offprint_html_xml: nothing loaded from the network,
+//      nothing substituted; from the file's bytes as they are on disk). A browser renders such a file as XML, where an element
+//      in the XHTML namespace is HTML: a form there works, and what the HTML parser reads as text (an xmp's content, a
+//      name with a prefix) is markup. So on that tree no element may carry a mark or the block's id (the contract and
+//      the comment form print none into such a file), and no XHTML form's address, nor any XHTML element's formaction,
+//      may lead to the path (rule 3). A file whose DOCTYPE declares things of its own (an internal subset) is refused
+//      unread: a browser expands what it declares, and this check does not, so an entity could hold a form only the
+//      browser sees. A drawing program writes such a DOCTYPE into an honest svg; the line says how to save one without.
+//      On a site with no pigeonhole there is nothing for such a file to send to, so it is not read as XML (a feed's
+//      marks aside: rule 5). A file the XML parser can't read at all is left to the page's reading (a browser shows an
+//      error for it).
 //
 // What this does not do: a plugin that can put a script of its own on a page can read what a visitor types there
 // whatever the block says, and one that can write markup no filter has seen can hide an element from one browser and
@@ -105,11 +121,13 @@
 // would) is refused by bin/check-site-addresses.php. The markers decide no tag themselves: where the parser's answer
 // can't be read from them (above), the page is refused, never guessed at. A browser whose parser is not the
 // standard's of today is modelled only for a select. What a template holds is not read into: one that holds a form or
-// a mark is refused instead, on a site with a pigeonhole only. Each file is given a time to be read in
-// (offprint_html_deadline: the parser's time grows with the square of how deep a page nests); one that takes longer
-// stops the check, which bin/check-site then reports as unable to run. Rule 9 is asked on a site with a pigeonhole only,
-// of a page that has a marked form or names a mark. None of this is a post's author's to write: WordPress lets them
-// write no form tag at all.
+// a mark is refused instead, on a site with a pigeonhole only; in a file read as XML (rule 11), nothing an XHTML
+// template holds is read (a browser's XML parser makes no shadow root of one, so it shows none of it). Rule 11 reads no
+// deeper than PHP's XML parser goes (256 elements): what a file nests deeper is not in its tree. Each file is given a
+// time to be read in (offprint_html_deadline: the parser's time grows with the square of how deep a page nests); one
+// that takes longer stops the check, which bin/check-site then reports as unable to run. Rule 9 is asked on a site with
+// a pigeonhole only, of a page that has a marked form or names a mark. None of this is a post's author's to write:
+// WordPress lets them write no form tag at all.
 
 ini_set( 'memory_limit', '512M' );
 const BLOCK_ID = 'offprint-pigeonhole';
@@ -126,6 +144,9 @@ const SCRIPTS_AT = 'wp-content/mu-plugins/offprint';
 const MAX_MARKUP_BYTES = 32 * 1024 * 1024;
 const REMAKE = 'WordPress takes these when its container is made: run offprint compose up -d, then publish again.';
 const IN_FEED = 'this Offprint prints none in a feed: no feed reader runs the script, so it would look usable and send nothing.';
+// Rule 11's two lines.
+const IN_XML = "is a file a browser reads as XML, and carries a pigeonhole's mark or block there; this Offprint prints none in such a file.";
+const XML_SUBSET = 'is a file a browser reads as XML, with a DOCTYPE that declares things of its own (an internal subset): a browser expands what it declares, and this check does not, so the file was not read. Save it without those declarations (an SVG exported as plain SVG has none).';
 // what a template's source may not hold (rule 9), in any letter case: a form's tag, a button's address, a mark
 const TEMPLATE_HOLDS = array( '<form', '</form', 'formaction', 'data-offprint', 'offprint-pigeonhole' );
 // Rule 9's lines (and rule 10's for a page the parser fails on), by what lib/html.php says of the page.
@@ -242,6 +263,35 @@ function site_path( $address, $dir, $base, $host ) {
 		elseif ( '' !== $segment && '.' !== $segment ) { $out[] = $segment; }
 	}
 	return '/' . strtolower( implode( '/', $out ) );
+}
+
+// What a page's first <base href> ($el) makes of a relative address, for site_path: array( its host or null, its
+// folder ).
+function base_of( Dom\Element $el, $dir, $host ) {
+	$href  = str_replace( '\\', '/', (string) preg_replace( '/[\x00-\x20\x7f]+/', '', offprint_html_attr( $el, 'href' ) ) );
+	$bhost = null;
+	if ( preg_match( '#\A(?:[a-z][a-z0-9+.-]*:)?//+([^/?\#]*)#i', $href, $m ) ) {
+		$bhost = rtrim( (string) preg_replace( '/:[0-9]*\z/', '', strtolower( (string) preg_replace( '/\A.*@/', '', $m[1] ) ) ), '.' );
+	}
+	$bpath = site_path( $href, $dir, null, null === $bhost ? $host : $bhost );
+	$bpath = null === $bpath ? '/' : $bpath;
+	return array( $bhost, '/' === substr( (string) preg_replace( '/[?\#].*\z/s', '', $href ), -1 ) ? rtrim( $bpath, '/' ) . '/' : rtrim( dirname( $bpath ), '/' ) . '/' );
+}
+
+// The folder a page's relative addresses are written in, from its path in the export: '/' or '/a/b/'.
+function dir_of( $rel ) {
+	$d = dirname( $rel );
+	return '.' === $d ? '/' : '/' . $d . '/';
+}
+
+// Rule 3's line, for whatever sends to the path and is not the comment form.
+function sends_line( $rel, $path ) {
+	return "$rel: has a form or a button that sends to $path, the pigeonhole's path, and is not the comment form this Offprint prints; it would post what a visitor typed, readable.";
+}
+
+// Rule 8's line: WHAT (a form's name, if it has one, said after it) on a site with no pigeonhole.
+function no_pigeonhole( $rel, $what, $name = null ) {
+	return "$rel: $what" . ( null === $name ? '' : named( $name ) ) . ', but site.json has no "pigeonhole" block. ' . REMAKE;
 }
 
 function is_page( $file, $ext ) {
@@ -387,8 +437,7 @@ function has_page( $root, $to ) {
 // or a mark. array( 'marked' => whether it has a marked form, or a form that holds the hidden field; 'good' => whether
 // it has the right block ).
 function read_tree( Dom\HTMLDocument $doc, $rel, $feed, $want, $host, $root, $export, array &$found ) {
-	$d     = dirname( $rel );
-	$dir   = '.' === $d ? '/' : '/' . $d . '/';
+	$dir   = dir_of( $rel );
 	$base  = null;
 	$els   = array();   // every element, in document order
 	$first = array();   // the first element with each id (a control naming an id belongs to it)
@@ -398,16 +447,7 @@ function read_tree( Dom\HTMLDocument $doc, $rel, $feed, $want, $host, $root, $ex
 		$i     = offprint_html_attr( $n, 'id' );
 		if ( '' !== $i && ! isset( $first[ $i ] ) ) { $first[ $i ] = $n; }
 		// the first <base href> decides how a relative address resolves
-		if ( null === $base && offprint_html_is( $n, 'base' ) && $n->hasAttribute( 'href' ) ) {
-			$href  = str_replace( '\\', '/', (string) preg_replace( '/[\x00-\x20\x7f]+/', '', offprint_html_attr( $n, 'href' ) ) );
-			$bhost = null;
-			if ( preg_match( '#\A(?:[a-z][a-z0-9+.-]*:)?//+([^/?\#]*)#i', $href, $m ) ) {
-				$bhost = rtrim( (string) preg_replace( '/:[0-9]*\z/', '', strtolower( (string) preg_replace( '/\A.*@/', '', $m[1] ) ) ), '.' );
-			}
-			$bpath = site_path( $href, $dir, null, null === $bhost ? $host : $bhost );
-			$bpath = null === $bpath ? '/' : $bpath;
-			$base  = array( $bhost, '/' === substr( (string) preg_replace( '/[?\#].*\z/s', '', $href ), -1 ) ? rtrim( $bpath, '/' ) . '/' : rtrim( dirname( $bpath ), '/' ) . '/' );
-		}
+		if ( null === $base && offprint_html_is( $n, 'base' ) && $n->hasAttribute( 'href' ) ) { $base = base_of( $n, $dir, $host ); }
 	}
 
 	$blocks = array(); $forms = array(); $senders = array();
@@ -456,7 +496,7 @@ function read_tree( Dom\HTMLDocument $doc, $rel, $feed, $want, $host, $root, $ex
 	$good = false;
 	if ( $blocks ) {
 		if ( null === $want ) {
-			$found[ "$rel: carries a comment form's settings (the " . BLOCK_ID . ' block), but site.json has no "pigeonhole" block. ' . REMAKE ] = true;
+			$found[ no_pigeonhole( $rel, "carries a comment form's settings (the " . BLOCK_ID . ' block)' ) ] = true;
 		} elseif ( count( $blocks ) > 1 ) {
 			$found[ "$rel: carries a comment form's settings (the " . BLOCK_ID . ' block) more than once; a page has one.' ] = true;
 		} else {
@@ -470,7 +510,7 @@ function read_tree( Dom\HTMLDocument $doc, $rel, $feed, $want, $host, $root, $ex
 	$own = null;
 	if ( $forms ) {
 		if ( null === $want ) {
-			$found[ "$rel: has a pigeonhole's comment form, but site.json has no \"pigeonhole\" block. " . REMAKE ] = true;
+			$found[ no_pigeonhole( $rel, "has a pigeonhole's comment form" ) ] = true;
 		} elseif ( ! $blocks ) {
 			$found[ "$rel: has a pigeonhole's comment form, but not the block that says whose keys a comment is encrypted to; a comment sent from it would go nowhere." ] = true;
 		} elseif ( count( $forms ) > 1 ) {
@@ -496,7 +536,7 @@ function read_tree( Dom\HTMLDocument $doc, $rel, $feed, $want, $host, $root, $ex
 	foreach ( $marked as $f ) {
 		$fname = offprint_html_attr( $f, FORMS_MARK );
 		if ( null === $want ) {
-			$found[ "$rel: has a form made to send to a pigeonhole" . named( $fname ) . ', but site.json has no "pigeonhole" block. ' . REMAKE ] = true;
+			$found[ no_pigeonhole( $rel, 'has a form made to send to a pigeonhole', $fname ) ] = true;
 			continue;
 		}
 		if ( $feed ) {
@@ -526,7 +566,7 @@ function read_tree( Dom\HTMLDocument $doc, $rel, $feed, $want, $host, $root, $ex
 	foreach ( $descriptions as $el ) {
 		$dname = offprint_html_attr( $el, FORMS_MARK );
 		if ( null === $want ) {
-			$found[ "$rel: carries a form's description" . named( $dname ) . ', but site.json has no "pigeonhole" block. ' . REMAKE ] = true;
+			$found[ no_pigeonhole( $rel, "carries a form's description", $dname ) ] = true;
 			continue;
 		}
 		if ( $feed ) {
@@ -561,10 +601,10 @@ function read_tree( Dom\HTMLDocument $doc, $rel, $feed, $want, $host, $root, $ex
 	// On a site with no pigeonhole, none of it can come from the contract, which does nothing there (rule 8).
 	if ( null === $want ) {
 		foreach ( array_keys( $words ) as $w ) {
-			$found[ "$rel: carries the words a form shows once sent" . named( (string) $w ) . ', but site.json has no "pigeonhole" block. ' . REMAKE ] = true;
+			$found[ no_pigeonhole( $rel, 'carries the words a form shows once sent', (string) $w ) ] = true;
 		}
 		foreach ( $not_shown as $u ) {
-			$found[ "$rel: carries the mark of a form not shown" . named( $u ) . ', but site.json has no "pigeonhole" block. ' . REMAKE ] = true;
+			$found[ no_pigeonhole( $rel, 'carries the mark of a form not shown', $u ) ] = true;
 		}
 	} elseif ( $feed ) {   // (rule 5: nor does a feed)
 		foreach ( array_keys( $words ) as $w ) {
@@ -576,10 +616,76 @@ function read_tree( Dom\HTMLDocument $doc, $rel, $feed, $want, $host, $root, $ex
 	foreach ( $senders as $id => $el ) {
 		if ( null !== $own && spl_object_id( $own ) === $id ) { continue; }
 		if ( isset( $is_marked[ $id ] ) ) { continue; }   // a form of rule 5: its own rules say what is wrong with it
-		$found[ "$rel: has a form or a button that sends to {$want['path']}, the pigeonhole's path, and is not the comment form this Offprint prints; it would post what a visitor typed, readable." ] = true;
+		$found[ sends_line( $rel, $want['path'] ) ] = true;
 		break;
 	}
 	return array( 'marked' => $marked || $forms, 'good' => $good );
+}
+
+// Whether a browser reads a file with its XML parser (rule 11): an .xhtml, .svg or .xml file, or one with no extension
+// whose first bytes, after a UTF-8 mark and white space, are <?xml (a browser sniffs such a file as XML).
+function reads_as_xml( $bytes, $ext ) {
+	if ( in_array( $ext, array( 'xhtml', 'svg', 'xml' ), true ) ) { return true; }
+	return '' === $ext && 1 === preg_match( '/\A(?:\xEF\xBB\xBF)?[ \t\n\f\r]*<\?xml/i', $bytes );
+}
+
+// The marks an XML element carries (rule 11, and a feed's on a site with no pigeonhole): array( attribute name => its
+// value ), for each of the four marks it has, and 'id' when its id is the block's. An attribute's name is its local
+// name in lower case, so no prefix and no letter case hides a mark (of two that read alike so, the first's value).
+function xml_marks( Dom\Element $el ) {
+	$out = array();
+	foreach ( $el->attributes as $a ) {
+		$n = strtolower( $a->localName );
+		if ( in_array( $n, array( FORM_MARK, FORMS_MARK, CONFIRMATION_MARK, UNSUPPORTED_MARK ), true ) ) { $out[ $n ] ??= $a->value; }
+		if ( 'id' === $n && BLOCK_ID === $a->value ) { $out['id'] = BLOCK_ID; }
+	}
+	return $out;
+}
+
+// Rule 11, of the tree a browser's XML parser builds of a file ($doc, offprint_html_xml's): no element carries a mark or
+// the block's id, and no XHTML form or button sends to the path (rule 3). Its lines added to $found.
+function read_xml( Dom\XMLDocument $doc, $rel, $want, $host, array &$found ) {
+	$dir  = dir_of( $rel );
+	$base = null;
+	$els  = array();
+	foreach ( offprint_html_nodes( $doc ) as $n ) {
+		if ( ! $n instanceof Dom\Element ) { continue; }
+		$els[] = $n;
+		// the first XHTML <base href> decides how a relative address resolves, as on a page (its name is matched exactly:
+		// one a browser's XML parser doesn't take for a base must not move an address away from the path)
+		if ( null === $base && offprint_html_is( $n, 'base' ) && $n->hasAttribute( 'href' ) ) { $base = base_of( $n, $dir, $host ); }
+	}
+	foreach ( $els as $el ) {
+		// A mark or the block: the contract and the comment form print none into such a file, and what a browser shows
+		// there the rules for a page don't read (an xmp's content, a prefixed name: text to the HTML parser).
+		if ( xml_marks( $el ) ) { $found[ "$rel: " . IN_XML ] = true; }
+		// Rule 3: an XHTML form whose address, or an XHTML element whose formaction, leads to the path would post what a
+		// visitor typed, readable (a browser's XML parser builds a working form of it). Read widely: any attribute of
+		// that local name, in any letter case.
+		if ( OFFPRINT_HTML_NS !== $el->namespaceURI ) { continue; }
+		foreach ( $el->attributes as $a ) {
+			$n = strtolower( $a->localName );
+			if ( ( 'formaction' === $n || ( 'action' === $n && offprint_html_is( $el, 'form' ) ) ) && site_path( $a->value, $dir, $base, $host ) === $want['path'] ) {
+				$found[ sends_line( $rel, $want['path'] ) ] = true;
+			}
+		}
+	}
+}
+
+// A feed's marks, on a site with no pigeonhole (rule 8): every element of its XML tree, wherever it stands (in an item
+// itself, say, outside any post's content), with rule 8's line for each mark it carries, as for a page.
+function feed_marks( Dom\XMLDocument $doc, $rel, array &$found ) {
+	foreach ( offprint_html_nodes( $doc ) as $el ) {
+		if ( ! $el instanceof Dom\Element ) { continue; }
+		foreach ( xml_marks( $el ) as $n => $v ) {
+			if ( 'id' === $n ) { $what = "carries a comment form's settings (the " . BLOCK_ID . ' block)'; $v = null; }
+			elseif ( FORM_MARK === $n ) { $what = "has a pigeonhole's comment form"; $v = null; }
+			elseif ( FORMS_MARK === $n ) { $what = 'form' === strtolower( $el->localName ) ? 'has a form made to send to a pigeonhole' : "carries a form's description"; }
+			elseif ( CONFIRMATION_MARK === $n ) { $what = 'carries the words a form shows once sent'; }
+			else { $what = 'carries the mark of a form not shown'; }
+			$found[ no_pigeonhole( $rel, $what, $v ) ] = true;
+		}
+	}
 }
 
 $found = array();
@@ -616,15 +722,35 @@ foreach ( $it as $file ) {
 	// page built to keep it busy would hold the check for hours. One that takes longer stops the check (bin/check-site
 	// says it could not run).
 	offprint_html_deadline( strlen( $html ) );
+	$feed = is_feed( $html, $ext );
 
-	if ( is_feed( $html, $ext ) ) {
+	// Rule 11, on a site with a pigeonhole: a file a browser reads as XML is read so too, from its bytes as they are on
+	// disk (the XML parser reads their encoding itself; it is never handed the UTF-8 above), and then as a page or a feed
+	// as well, below. One the XML parser can't read at all is left to that reading: a browser shows an error for it.
+	$xml = null;
+	if ( null !== $want && reads_as_xml( $bytes, $ext ) ) {
+		$xml = offprint_html_xml( $bytes );
+		// A DOCTYPE with declarations of its own is refused unread. An honest drawing program writes one (an entity for
+		// each namespace it uses), but a browser expands what it declares and this check does not: an entity could hold
+		// a form only the browser sees. So it is refused all the same, with what to do; on a site with no pigeonhole it
+		// is not read as XML at all (there is nothing for it to send to).
+		if ( 'subset' === $xml ) { $found[ "$rel: " . XML_SUBSET ] = true; }
+		elseif ( $xml instanceof Dom\XMLDocument ) { read_xml( $xml, $rel, $want, $host, $found ); }
+		if ( ! $feed ) { $xml = null; }   // (a feed reads the same tree below; a page frees it for its own)
+	}
+
+	if ( $feed ) {
 		// A feed (rule 5): read as a feed reader reads it, by the XML parser (from its bytes as they are: it reads their
 		// encoding itself); the HTML of each post in it (an RSS content:encoded or description, an Atom content or
 		// summary: its elements, as XML writes them, and its text) is read as a page is, both ways, and held to rules 1
 		// to 8 with a feed's lines. A feed the XML parser won't read (a DOCTYPE that declares its own, say) is refused by
 		// bin/check-site-addresses.php.
-		$xml = offprint_html_xml( $bytes );
+		$xml ??= offprint_html_xml( $bytes );
 		if ( is_string( $xml ) ) { continue; }
+		// On a site with no pigeonhole, a mark anywhere in the feed's tree, not only in a post's content (a form written
+		// as XML in an item, which a browser showing the feed renders as one): the contract does nothing there (rule 8).
+		// (On a site with one, rule 11 has refused it above.)
+		if ( null === $want ) { feed_marks( $xml, $rel, $found ); }
 		foreach ( offprint_html_nodes( $xml ) as $el ) {
 			if ( ! $el instanceof Dom\Element ) { continue; }
 			$name = strtolower( $el->localName );

@@ -998,6 +998,22 @@ ph_site ""; php -r 'echo str_repeat("<div>", 200000), "<form>";' > "$site/hello/
 out="$(cd "$site" && CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS="$PHQ $PHP2" php "$root/bin/check-site-pigeonhole.php" . "$root/plugin/offprint" export 2>&1)"; code=$?
 if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then ok "forms: a page nested 200,000 deep ends the check (exit $code), it is not passed"; else bad "forms: a page nested 200,000 deep (exit $code, out: $(printf '%s' "$out" | head -c 300))"; fi
 if [ $((SECONDS - start)) -le 30 ]; then ok "forms: ... within 30 seconds"; else bad "forms: ... took $((SECONDS - start)) seconds"; fi
+# A browser renders an .xhtml, .svg or .xml file with its XML parser: an element in the XHTML namespace there is HTML,
+# and what is text to the HTML parser (an xmp's content, a name with a prefix) is markup. So each is read as XML too.
+xmp_form='<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><xmp><form action="/_pigeonhole" method="post"><input name="c"/></form></xmp></body></html>'
+ph_site ""; printf '%s' "$xmp_form" > "$site/hello/c.xhtml"; fails "pigeonhole: an .xhtml file whose xmp holds a form posting to the path (text to an HTML parser)" "hello/c.xhtml: has a form or a button that sends to /_pigeonhole"
+ph_site ""; printf '<?xml version="1.0"?><h:html xmlns:h="http://www.w3.org/1999/xhtml"><h:body><h:form action="/_pigeonhole" method="post"><h:input name="c"/></h:form></h:body></h:html>' > "$site/hello/c.xml"; fails "pigeonhole: an .xml page whose form is written with a prefix" "hello/c.xml: has a form or a button that sends to /_pigeonhole"
+ph_site ""; mkdir "$site/p"; printf '%s' "$xmp_form" > "$site/p/noext"; fails "pigeonhole: ... a page with no extension that starts <?xml" "p/noext: has a form or a button that sends to /_pigeonhole"
+xml_mark="is a file a browser reads as XML, and carries a pigeonhole's mark or block there; this Offprint prints none in such a file."
+ph_site ""; printf '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><xmp><form data-offprint-form="my-forms:3" action="/x" method="post"/></xmp></body></html>' > "$site/hello/c.xhtml"; fails "forms: a mark only the XML parser sees" "hello/c.xhtml: $xml_mark"
+xml_subset="is a file a browser reads as XML, with a DOCTYPE that declares things of its own (an internal subset)"
+ph_site ""; printf '<?xml version="1.0"?><!DOCTYPE html [<!ENTITY f "<form xmlns=\x27http://www.w3.org/1999/xhtml\x27 action=\x27/_pigeonhole\x27 method=\x27post\x27/>">]><html xmlns="http://www.w3.org/1999/xhtml"><body>&f;</body></html>' > "$site/hello/c.xhtml"; fails "pigeonhole: an .xhtml whose DOCTYPE declares a form as an entity" "hello/c.xhtml: $xml_subset"
+drawn='<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n<!ENTITY ns_extend "http://ns.example.com/Extensibility/1.0/">\n]>\n<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:x="&ns_extend;"><path d="M0 0"/><text>a form of words &amp; more</text></svg>'
+ph_site ""; printf "$drawn" > "$site/hello/logo.svg"; fails "pigeonhole: a drawing program's svg whose DOCTYPE declares entities, on a site with a pigeonhole: refused, with what to do" "Save it without those declarations"
+ph_site ""; printf '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg version="1.1" xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/><text>a form of words &amp; more</text></svg>' > "$site/hello/logo.svg"; passes "pigeonhole: an svg with a plain DOCTYPE"
+ph_off
+ph_site ""; printf "$drawn" > "$site/hello/logo.svg"; passes "no pigeonhole in site.json: that svg is not read as XML (it has nothing to send to)"
+ph_on
 # A feed carries a post's content, but no feed reader runs the script: a form there would look usable and send nothing,
 # so this Offprint prints none in a feed (Forms::form_tag), and a feed may carry no form made to send to the pigeonhole,
 # no description and no words a form shows once sent.
@@ -1012,6 +1028,12 @@ fm_feed feed/index.xml rss "$(fm_desc)"; fails "forms: a feed that carries a for
 fm_feed feed/index.xml rss "$(fm_conf)"; fails "forms: a feed that carries the words a form shows once sent" "feed/index.xml: is a feed, and carries the words a form shows once sent (my-forms:3); $fm_in_feed"
 fm_feed feed/index.xml rss "<form action=\"/_pigeonhole\" method=\"post\"></form>"; fails "forms: ... and an unmarked form there posting to the path, as anywhere" "feed/index.xml: has a form or a button that sends to /_pigeonhole"
 ph_site "$(fm_page)"; fm_feed feed/atom.xml feed "$(fm_form)"; fails "forms: ... an Atom feed too" "feed/atom.xml: is a feed, and has a form made to send to a pigeonhole (my-forms:3); $fm_in_feed"
+# A mark written as XML in a feed itself, outside any post's content (a form in an item): a browser that shows the feed
+# renders it as a form, and no feed reader runs the script. On a site with a pigeonhole it is a mark in a file read as XML.
+raw_feed() {
+  printf '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><link>https://www.example.com/</link><item><link>https://www.example.com/hello/</link><form xmlns="http://www.w3.org/1999/xhtml" data-offprint-form="my-forms:3" action="/_pigeonhole" method="dialog"/></item></channel></rss>\n' > "$site/feed/index.xml"
+}
+ph_site "$(fm_page)"; raw_feed; fails "forms: a feed with a form written as XML in an item, outside a post's content" "feed/index.xml: $xml_mark"
 ph_site "$(fm_page)"; printf '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body>%s</body></html>' "$(fm_form)" > "$site/hello/c.xml"
 fails "forms: an .xml file that is a page (XHTML), not a feed, is held to what a page is" "hello/c.xml: has a form made to send to a pigeonhole (my-forms:3), but not the block"
 ph_site "$(fm_page)"; fm_feed hello/c.html rss "$(fm_form)"; fails "forms: ... and a page that only starts as a feed does" "hello/c.html: has a form made to send to a pigeonhole (my-forms:3), but not the block"
@@ -1024,6 +1046,7 @@ ph_site "$(fm_conf)"; fails "no pigeonhole in site.json: a page with the words a
 ph_site "$fm_unsupported"; fails "no pigeonhole in site.json: the mark of a form not shown" "hello/index.html: carries the mark of a form not shown (my-forms:4), $fm_none"
 ph_site '<form action="/contact/" method="post" id="my-forms-3"><input name="input_1"></form>'; passes "no pigeonhole in site.json: the plugin's own form, as it prints it"
 ph_site '<p>The attribute data-offprint-form, and a comment written <!--> like this.</p>'; passes "no pigeonhole in site.json: a post that names the mark, beside a <!-->, is not read for forms"
+ph_site ""; raw_feed; fails "no pigeonhole in site.json: a feed with a form written as XML in an item, outside a post's content" "feed/index.xml: has a form made to send to a pigeonhole (my-forms:3), $fm_none"
 # The descriptions are held to the tool's own Form_Description.php, never a copy WordPress could write.
 ph_on; ph_site "$(fm_page)"; mkdir "$tmp/no-description"; cp "$root/plugin/offprint/pigeonhole.js" "$root/plugin/offprint/pigeonhole-loader.js" "$tmp/no-description/"
 out="$(php "$root/bin/check-site-pigeonhole.php" "$site" "$tmp/no-description" export 2>&1)"; code=$?

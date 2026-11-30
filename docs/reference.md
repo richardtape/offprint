@@ -263,6 +263,22 @@ one it commits and pushes, then has the site's host adapter make the commit live
 serves this publish (for `cloudflare-workers`, 60 seconds at most); with no host set up it ends once it has pushed.
 `--no-push` stops after the commit, on any branch.
 
+### `check`: how a page is read
+
+`offprint check`, and every publish, reads each page as a browser builds it: with the HTML parser PHP 8.4 brought
+(`Dom\HTMLDocument`, the HTML standard's own), and twice, as a browser that runs no script builds it and as one that
+runs scripts does (a noscript's content is markup to the first and text to the second). What either reading holds is
+checked. So the checks need PHP 8.4 or newer. A PHP without that parser is told so, and one whose parser follows an
+older standard than browsers do (it moves a div out of a select) is told to update; neither reads a page. On any site
+a page is refused, as not read completely, when it has no reading by a browser that runs scripts (a noframes beside a
+noscript, or a noscript tag where the check can't confirm how a browser reads it: after a tag's unquoted value, say),
+when templates or frames' `srcdoc` nest more than 8 deep, or when the parser fails on it. Each file is given a time to
+be read in (10 seconds, and 2 more for each megabyte), and each check a memory limit. A file that takes longer or more
+stops the check, which then says it could not run: a page nested 200,000 elements deep is stopped after about 14
+seconds, and a page of many megabytes of dense markup runs out of memory (on the Mac, on a site with comments, a page
+of small elements of about 10 MB was read and one of 11 MB was not). What a site with comments refuses besides is
+[below](#pages-the-check-refuses-rather-than-guess-at).
+
 ### Changing `public_url` later
 
 If you change `public_url` after `setup-wp`, commit `site.json` and run `offprint compose up -d`: WordPress takes the
@@ -380,6 +396,8 @@ right first. Reply links stay on the page: WordPress's own reply script moves th
 are off. `bin/check-site` refuses the export when a page's block is not exactly `site.json`'s path and keys; when
 the comment form is not exactly as printed (once, with the block, unable to post); when anything else on a page
 would send to the path, however its address is written; or when either script is not byte for byte the tool's own.
+Each page is read as a browser builds it ([`check`](#check-how-a-page-is-read)), and one that can't be read so is
+refused ([below](#pages-the-check-refuses-rather-than-guess-at)).
 
 **The store** (`pigeonhole/server/store.js`: one small node program, no dependencies). It takes a `POST` to the one
 path and nothing else. It refuses anything that is not exactly the size a submission has, does not start as an age
@@ -399,12 +417,46 @@ store only once the Mac holds it: a run cut short leaves a comment in both place
 proxy in front of it) could swap the keys or the script, or add a script that reads a comment as it is typed, and
 read every comment from then on. A publish can't stop that. Once the live site serves the publish, it fetches one
 page that has a comment form, and the two scripts, as any visitor would; gives them the check an export gets; and
-compares the scripts the live page runs with those of the page it published. Anything wrong (an error or a far
+compares the scripts the live page runs with those of the page it published (each page read as a browser that runs
+scripts builds it, and the scripts a template holds counted in their place). Anything wrong (an error or a far
 larger answer for one of the three included) is an "Action needed:" warning, and the admin bar turns red; the
 publish stays live, since the files published are right. It is a tripwire, not a proof: it looks at one page, its
 request can be told from a visitor's, and it does not read the bytes of the page's other script files. A proxy
 that adds a script of its own to your pages (an analytics beacon, say) will set it off, rightly: that script can
 read what is typed there.
+
+### Pages the check refuses rather than guess at
+
+On a site with the `pigeonhole` block, the comment-form check refuses what it can't read as a browser does, each with
+one line that says what is wrong. On every page, comment form or not, it refuses:
+
+- a page with no reading by a browser that runs scripts ([`check`](#check-how-a-page-is-read) says when);
+- a form inside a select: today's parser keeps it there and the older one some browsers have does not, so the two
+  give the page different forms;
+- a template that holds a form tag, `formaction`, a pigeonhole mark (`data-offprint`, `offprint-pigeonhole`) or a
+  noscript tag, on a page whose bytes hold `<template` and on every page with the comment form. A browser may show
+  what a template holds (a declarative shadow root), and the check doesn't read into one. A template left open at the
+  page's end is looked at to the page's end. The likeliest honest case is a lazy-loading plugin's `<noscript>` fallback
+  inside a template: take the noscript out of the template;
+- a file a browser reads as XML (an `.svg`, `.xhtml` or `.xml` file, or one with no extension that starts `<?xml`),
+  which is read by PHP's XML parser too, with nothing loaded or substituted. It is refused when its DOCTYPE declares
+  things of its own (some drawing programs write such a DOCTYPE into an honest SVG: save it as plain SVG, which has
+  none); when its encoding, as its XML declaration names it, is not UTF-8 (save it in UTF-8); when the parser can't
+  read it at all (its encoding's name may be one the parser doesn't know: save it as well-formed XML in UTF-8); when
+  the parser stops before its end (it is not well-formed, or nests deeper than the parser goes: make it well-formed,
+  and no more than 250 elements deep); and when, read so, it carries a pigeonhole's mark, or a form or button that
+  sends to the path.
+
+On a page with the comment form or another form marked to send to the pigeonhole, or whose bytes name such a mark,
+it also refuses what the finished page can't show of where a browser sends a field: a form opened while another is
+still open; a form whose element ends before its `</form>` (opened inside an element that ends first, opened in a
+table, or never closed); a `</form>` inside a select, or inside svg or math; a select holding more than options
+(`option`, `optgroup`, `hr`, and a script or template); and a form or template tag that stands where the check can't
+confirm how a browser reads it (after a tag's unquoted value, or in a comment written `<?` or `<!`), which is refused
+on any page with a template too.
+
+On a site with no block, no file is read as XML and none of this is asked; a pigeonhole's mark on a page, or anywhere
+in a feed's XML, is refused, as before.
 
 ### Not built, and what has run for real
 
@@ -542,7 +594,7 @@ it. Its last line is the table's row. It needs Docker and the network (the plugi
 
 | Suite | Command | Needs Docker | In CI |
 | --- | --- | --- | --- |
-| PHP (exporter, plugin) | `composer install && vendor/bin/phpunit` | no | yes |
+| PHP (exporter, plugin, the checks' page reader `lib/html.php`) | `composer install && vendor/bin/phpunit` | no | yes |
 | JavaScript (admin bar) | `node --test tests/*.test.js` | no | yes |
 | `bin/check-site` | `bash tests/check-site.test.sh` | no | yes |
 | `offprint new` | `bash tests/new.test.sh` | no (stand-in `docker`, `ifconfig` and `lsof`) | yes |
@@ -570,7 +622,7 @@ it. Its last line is the table's row. It needs Docker and the network (the plugi
 | Comments, whole, with the real programs | `bash tests/rehearsal.sh` | yes, and `age`, `node` and the network | no |
 | A running site | `bash tests/site.test.sh SITE_DIR` | yes (a set-up site) | no |
 
-The first nineteen need only bash, git, PHP, Perl and Node. The suites that publish use a stand-in `age`
+The first nineteen need only bash, git, PHP (8.4 or newer), Perl and Node. The suites that publish use a stand-in `age`
 (`tests/fixtures/age-standin`); `tests/backup-real.sh` runs the real one the same ways, and is run on the Mac before a
 change to the backup is merged. `tests/restore-real.sh` makes a real, throwaway site folder (`offprint new`,
 `offprint setup-wp`, a publish with `--no-push`) in the compose project `offprint-restore-real`, restores into it

@@ -31,18 +31,24 @@ bin/publish-agent             what launchd runs when WordPress asks for a publis
                               on every start it also fetches comments (bin/collect --fetch-only), and it takes
                               var/inbox/collect-request (WordPress's "Check for comments") and runs bin/collect
 bin/check-live-page.php       for the publish's look at the live site: a live page runs the scripts the published page
-                              runs, and no others
+                              runs, and no others (each page read as a browser that runs scripts builds it, and the
+                              scripts a template holds counted)
 bin/check-site                the export checks; bin/check-site-addresses.php does the link, image, form and feed checks,
                               bin/check-site-pigeonhole.php the comment-form ones (a page's block is site.json's, the
                               two scripts are the tool's own) and a forms plugin's form's (held to the comment form's
-                              rules, its description to the tool's own Form_Description.php, and the page's forms read
-                              as a browser's parser reads them)
+                              rules, its description to the tool's own Form_Description.php); both read each page as
+                              lib/html.php does, and on a site with a pigeonhole the second reads a file a browser
+                              reads as XML with the XML parser too
 bin/setup-wp                  makes a site's local WordPress (certificate, containers, install, options); on a WordPress it
                               installs, deletes the untouched Sample Page; on any run, commits the tool's own plugin/
                               (never the copy WordPress can write) when HEAD doesn't have it
 bin/wp                        WP-CLI inside the site's container
 lib/config.php                validates site.json (its backup, pigeonhole and adapter blocks too), prints KEY<TAB>value
                               lines or errors (exit 2)
+lib/html.php                  a page read as a browser builds it, by PHP 8.4's own HTML parser (Dom\HTMLDocument), as
+                              one that runs scripts and as one that doesn't; what a finished tree can't show, found by
+                              parsing again with markers (they locate, the parser decides); a file read as XML; what
+                              the two check-site scripts and check-live-page.php read a page with
 lib/pigeonhole.php            one opened submission checked (exact size, keys, types, lengths, its time), and sorted
                               (hold or spam); no WordPress function, and a reason never repeats what was sent
 lib/pigeonhole.sh             a site's pigeonhole on the Mac: its folders and lock, and the fetch (ssh through the web
@@ -91,6 +97,7 @@ docs/reference.md             site.json, the backup and restore, every command (
 docs/security.md              the table of what could go wrong and what stops it
 docs/orientation.md           the picture for an agent new to the project: read it before a first change
 tests/                        every suite (tests/php, tests/fixtures, *.test.sh, *.test.js, e2e.sh, compat-seo.sh);
+                              tests/php/HtmlTest.php tests lib/html.php;
                               tests/collect-real.sh runs offprint collect with the real age (not in CI);
                               tests/pigeonhole-server.test.js tests the store, tests/pigeonhole-pull.test.js its pull
                               command; tests/fetch.test.sh the fetch and tests/pigeonhole.test.sh offprint pigeonhole,
@@ -193,9 +200,18 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   `Form_Description.php`, and refuses one in a feed), no button
   sends either another way, no control in either belongs to another form, no form is left open around one (a browser
   would drop it), and nothing else on a page may send to the pigeonhole's path. What the check can't read as a browser
-  does is refused rather than guessed at: a page with a NUL byte (on any site), and on a page with a marked form, markup
-  its second reading can't follow or that libxml and a browser read differently. A visitor whose browser didn't run
-  the script must send nothing.
+  does is refused rather than guessed at. A page is read as a browser builds it (`lib/html.php`, on PHP 8.4's own HTML
+  parser: so PHP 8.4 or newer, and a PHP whose parser is older than browsers' is told to update), by a browser that runs
+  scripts and by one that doesn't. Refused on any site: a page with a NUL byte, one the parser fails on, and one with no
+  reading by a browser that runs scripts. On a site with a pigeonhole, on any page, also: a form in a select; a template
+  holding a form's tag, `formaction`, a mark or a noscript tag; and a file a browser reads as XML whose DOCTYPE declares
+  things of its own, that isn't UTF-8, or that the XML parser can't read to its end (and on that tree, a mark or
+  anything that sends to the path). On a page with a marked form, also: a form opened while another is open, a form
+  whose element ends before its `</form>` (opened in an element that ends first or in a table, or never closed), a
+  `</form>` in a select or in svg or math, a select holding more than options, and a form or template tag where the
+  check can't confirm how the parser read it. No hand-written reading of markup is to be added: the markers locate, the
+  parser decides. The deadline each file is given (`offprint_html_deadline`) and the two readings are defences like the
+  rest. A visitor whose browser didn't run the script must send nothing.
   Each of these has a test and a comment saying why, as the publish's defences have.
 - The database dump is never committed, or left in `backup/`, readable: a publish refuses a site with no `backup` block
   or no `age`, and the readable dump in `var/` is removed on every exit.

@@ -9,7 +9,7 @@ behind every step is in [reference.md](reference.md).
 On your Mac (Offprint runs on macOS only):
 
 - [ ] git, with `user.name` and `user.email` set
-- [ ] php 8.1 or newer (`brew install php`; the tool's own PHP tests need 8.3)
+- [ ] php 8.4 or newer (`brew install php`): the checks read pages with the HTML parser that PHP 8.4 brought
 - [ ] Docker with Compose, running (Docker Desktop is what Offprint has been used with; other set-ups are untried)
 - [ ] mkcert (`brew install mkcert`), with `mkcert -install` run once
 - [ ] age (`brew install age`), which encrypts the database backup

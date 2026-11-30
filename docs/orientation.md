@@ -151,7 +151,7 @@ comment to keys only the owner holds and posts it to one path of the site's own 
 to a store on a private network; the Mac fetches it over ssh, opens it when the owner asks, and hands it to
 WordPress, where it waits in the moderation queue; an approved comment shows at the next publish. The parts:
 `site.json`'s `pigeonhole` block (`lib/config.php`); the page (`plugin/offprint/src/Pigeonhole.php`, the two scripts
-built from `pigeonhole/browser/`, `bin/check-site-pigeonhole.php`); the store and its pull command
+built from `pigeonhole/browser/`, `bin/check-site-pigeonhole.php` with `lib/html.php`); the store and its pull command
 (`pigeonhole/server/store.js`, `pull.js`) and the script that sets them up on a server (`setup.sh`, printed by
 `offprint pigeonhole print-server`, never run by the tool); the fetch (`lib/pigeonhole.sh`); `offprint collect`
 (`bin/collect`, `lib/pigeonhole.php`) and `wp offprint import-submission`; the keys and the doctor (`bin/pigeonhole`,
@@ -177,6 +177,15 @@ every start; and the set-up script called it "running", having looked once, two 
 systemd was starting again every five. Both are fixed, and `tests/pigeonhole.test.sh` holds the second with a
 stand-in `systemctl`; but no test starts the unit under a real systemd, so a new node or a new systemd can do the
 same again. After any change to the unit, or on a system it has not met, look at `systemctl status` a minute later.
+
+The checks' reading of pages was replaced on 29 November 2026. The comment-form check had read pages with libxml's
+HTML parser, which does not read HTML as a browser does, and a hand-written second reading chased the differences one
+trick at a time. Two review rounds did not converge: each fix closed the crafted pages found, the next review found
+more of the same kind, and the last round refused honest pages. So all three readers of a page
+(`bin/check-site-pigeonhole.php`, `bin/check-site-addresses.php`, `bin/check-live-page.php`) now use `lib/html.php`, on
+PHP 8.4's own HTML parser, and the hand-written reading is gone. Where the finished tree can't say what a browser did,
+markers are put in the page and it is parsed again: the markers locate, the parser decides, and a page where that
+can't be shown is refused. Don't grow a tokenizer back.
 
 The WordPress filter that lets a plugin add starting addresses of its own, deferred until something needed it, is
 built (`offprint_export_addresses`, 28 November 2026): a forms plugin's script loads files no page names.
@@ -243,8 +252,10 @@ Check each is still true before relying on it or fixing it.
   only, and written into the script.
 - Pigeonhole: the two scripts' addresses carry no version, so a host or a browser that keeps an old copy keeps it
   until its own cache lets go.
-- Pigeonhole: `bin/check-site-pigeonhole.php` reads every page with the HTML parser a second time (the address
-  check reads each first), which a site of many thousands of pages will feel.
+- Pigeonhole: `bin/check-site-pigeonhole.php` reads every page again after the address check. Each check parses a
+  page with a noscript several times over (for the reading by a browser that runs scripts), and on a site with
+  comments the comment-form check parses a page with a template or a mark once more for each reading. A site of many
+  thousands of pages will feel it.
 - Pigeonhole has run whole on one real site, once (27 November 2026; `docs/reference.md` lists what ran), and in
   Docker (`tests/rehearsal.sh`). The store's unit has started under one systemd only (255, Ubuntu 24.04, node 18.19):
   no test starts it under a real one. Never run for real: the per-address limit with a proxy in front of the web
@@ -262,6 +273,29 @@ Check each is still true before relying on it or fixing it.
   second site has been set up on one store's machine, though the server is laid out for it.
 - Pigeonhole: the publish's look at the live site after "Live" asks for one page; a host that serves different
   bytes to different visitors, or changes another page, is not seen.
+- The checks' reading of pages (29 November 2026): what a template holds is not read as a tree (PHP builds no shadow
+  root). On a site with comments a template that holds a form tag, `formaction`, a mark or a noscript tag is refused
+  instead; the address check reads a template's content again from the parser's serialization of it, which a crafted
+  page can make differ from its source, and applies a `<base>` inside a template to what it reads there, which a
+  browser ignores (so an address there can be read as another site's, and not reported).
+- The checks' reading (29 November 2026): the parser follows the standard of the day, and a browser that doesn't is
+  modelled only for a select. Some browsers stop nesting elements at about 512 deep, which the standard doesn't ask,
+  and the check doesn't model.
+- The checks' reading (29 November 2026): a page of dense markup takes about 115 bytes of the comment-form check's
+  memory (the process's) for each byte of page. Measured on the Mac, on a site with comments: a page of small
+  elements of about 10 MB was read in about 4 seconds, and one of 11 MB stopped the check for memory; the address
+  check read one of 13 MB, and not one of 20 MB. Either way `bin/check-site` says the check could not run, and the
+  publish fails.
+- The checks' reading (29 November 2026): each file is given a time to be read in (10 seconds, and 2 more for each
+  megabyte), since the parser's time grows with the square of how deep a page nests. A page nested 200,000 deep is
+  stopped after about 14 seconds, and the check could not run.
+- Older than the new reading, and not closed by it (29 November 2026): a document a page embeds (a frame's `srcdoc`,
+  a `data:` address) is not read by the comment-form check (the address check reads a `srcdoc`'s addresses); a page
+  that names another encoding than UTF-8 in a meta is read as UTF-8, where a browser honours the meta when the host
+  names no charset; a file a browser shows through an XSLT stylesheet is read as it is written; only the files the
+  checks name are read (`.shtml`, `.xht` and some files with no extension are not).
+- The new reading of pages has run in the hermetic suites on the Mac, under PHP 8.4.28, and nowhere else yet: not in
+  CI (PHP 8.5), not in `tests/e2e.sh`, and on no real site. No browser has been put beside the check on any page.
 - There is no release tag yet.
 
 ## Working with the owner

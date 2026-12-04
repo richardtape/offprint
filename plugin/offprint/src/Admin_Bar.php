@@ -18,10 +18,11 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  * src/, printed inline), the button's admin-post action, and the admin-ajax action the script polls.
  *
  * For a site that takes comments (its two pigeonhole constants are set), and a user who may moderate them, the node
- * also says how many comments the Mac has fetched and not yet opened, when, and how the last check went
- * (Comments_View, from var/pigeonhole-fetch.json and var/pigeonhole.json: counts and times, never a comment's
- * words), and has a second button, "Check for comments", which asks the Mac to open them (Request::collect). Nothing
- * is opened until someone asks (the owner's decision, 26 November 2026), and pressing it publishes nothing.
+ * also says how many comments and form submissions the Mac has fetched and not yet opened, when, and how the last
+ * check went (Comments_View, from var/pigeonhole-fetch.json and var/pigeonhole.json: counts and times, never a word of
+ * a submission), and has a second button, "Check for comments and forms", which asks the Mac to open them
+ * (Request::collect). Nothing is opened until someone asks (the owner's decision, 26 November 2026), and pressing it
+ * publishes nothing.
  *
  * Off entirely in export mode. Needs WordPress, so tests/e2e.sh covers it.
  */
@@ -35,7 +36,7 @@ final class Admin_Bar
     /** What the Mac wrote after its last fetch from the pigeonhole, and after its last collection. */
     public const FETCH_FILE = 'pigeonhole-fetch.json';
     public const COLLECTION_FILE = 'pigeonhole.json';
-    /** A "check for comments" request the Mac has taken but not yet run. */
+    /** A "check for comments and forms" request the Mac has taken but not yet run. */
     public const COLLECT_WAITING_FILE = 'collect-waiting';
 
     private const NODE = 'offprint';
@@ -50,7 +51,7 @@ final class Admin_Bar
     /** The admin-ajax action the script polls, and its nonce action. */
     private const STATUS = 'offprint_status';
     private const CAPABILITY = 'publish_posts';
-    /** The "Check for comments" button's admin-post action, and its nonce action; and who may press it. */
+    /** The "Check for comments and forms" button's admin-post action, and its nonce action; and who may press it. */
     private const COLLECT = 'offprint_collect';
     private const COMMENTS_CAPABILITY = 'moderate_comments';
     private const POLL_MS = 5000;
@@ -88,8 +89,8 @@ final class Admin_Bar
             'title' => '<span class="offprint-dot" aria-hidden="true"></span>'
                 . '<span class="screen-reader-text">Publish Site: </span>'
                 . '<span class="offprint-label" aria-live="polite">' . esc_html($view->title) . '</span>'
-                // how many comments wait to be checked, beside the title; empty when none do
-                . ($comments !== null ? '<span class="offprint-count" aria-live="polite">' . esc_html(self::count_text($comments->count)) . '</span>' : ''),
+                // how many comments and forms wait to be checked, beside the title; empty when none do
+                . ($comments !== null ? '<span class="offprint-count" aria-live="polite">' . esc_html($comments->label()) . '</span>' : ''),
             'href' => false,
             'meta' => ['class' => 'offprint-' . $view->tone, 'tabindex' => 0],
         ]);
@@ -125,14 +126,15 @@ final class Admin_Bar
                 'meta' => ['class' => 'offprint-comments-line'],
             ]);
         }
-        // Opening what was fetched changes something (comments arrive in the moderation queue): a POST, with a nonce.
+        // Opening what was fetched changes something (comments arrive in the moderation queue, form submissions among
+        // their forms' entries): a POST, with a nonce.
         $bar->add_node([
             'parent' => self::NODE,
             'id' => self::NODE . '-collect',
             'title' => '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">'
                 . '<input type="hidden" name="action" value="' . esc_attr(self::COLLECT) . '">'
                 . wp_nonce_field(self::COLLECT, self::NONCE_FIELD, true, false)
-                . '<button type="submit" class="offprint-button">Check for comments</button>'
+                . '<button type="submit" class="offprint-button">Check for comments and forms</button>'
                 . '</form>',
             'href' => false,
         ]);
@@ -180,14 +182,14 @@ final class Admin_Bar
     }
 
     /**
-     * admin-post.php?action=offprint_collect: the Check for comments button. It asks the Mac to open what it has
-     * fetched; it asks for no publish.
+     * admin-post.php?action=offprint_collect: the Check for comments and forms button. It asks the Mac to open what it
+     * has fetched; it asks for no publish.
      */
     public static function handle_collect(): void
     {
         check_admin_referer(self::COLLECT, self::NONCE_FIELD);
         if (!current_user_can(self::CAPABILITY) || !current_user_can(self::COMMENTS_CAPABILITY) || Pigeonhole::settings() === null) {
-            wp_die('Sorry, you are not allowed to check for comments.', '', ['response' => 403]);
+            wp_die('Sorry, you are not allowed to check for comments and forms.', '', ['response' => 403]);
         }
         $problem = Request::collect();
         if ($problem !== '') {
@@ -207,23 +209,17 @@ final class Admin_Bar
         $answer = self::view()->to_array();
         $comments = self::comments();
         if ($comments !== null) {
-            // The script goes on asking while either a publish or a check for comments is under way.
-            $answer['comments'] = $comments->to_array() + ['label' => self::count_text($comments->count)];
+            // The script goes on asking while either a publish or a check for comments and forms is under way.
+            $answer['comments'] = $comments->to_array() + ['label' => $comments->label()];
             $answer['poll'] = $answer['poll'] || $comments->pending;
             $answer['stuck'] = $answer['stuck'] || ($comments->stuck && !$answer['running'] && !$answer['pending']);
         }
         wp_send_json_success($answer, null, self::JSON_FLAGS);
     }
 
-    /** What stands beside the node's title: " · 3 comments to check", or nothing when none wait. */
-    private static function count_text(int $count): string
-    {
-        return $count === 0 ? '' : " \u{00b7} $count " . ($count === 1 ? 'comment' : 'comments') . ' to check';
-    }
-
     /**
-     * What the admin bar says about comments now; null for a site that takes none, and for a user who may not
-     * moderate them. Read once per request.
+     * What the admin bar says about comments and forms now; null for a site that takes none, and for a user who may
+     * not moderate comments. Read once per request.
      */
     private static function comments(): ?Comments_View
     {

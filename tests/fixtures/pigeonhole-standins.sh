@@ -21,7 +21,7 @@
 #              answers get NAME with that file's bytes.
 #   age-keygen  prints a key as the real one does (DIR/agekey.out when the case wrote one); -y reads a private key
 #              on standard input and prints its public half (DIR/agekey.pub, when it is DIR/keychain's daily key).
-#   osascript  notes its arguments (osascript.calls).
+#   osascript  notes its arguments (osascript.calls). osascript_fails: then fails, saying so on both outputs.
 ph_standins() {
   mkdir -p "$1/bin" "$1/keychain" "$1/remote"
   cat > "$1/security" <<'STUB'
@@ -128,6 +128,7 @@ STUB
 #!/bin/bash
 : "${STUB_DIR:?}"
 printf '%s\n' "$*" >> "$STUB_DIR/osascript.calls"
+[ ! -f "$STUB_DIR/osascript_fails" ] || { echo "osascript-said-this"; echo "execution error: osascript-said-this (-1743)" >&2; exit 1; }
 STUB
   chmod +x "$1/security" "$1/bin/ssh-agent" "$1/bin/ssh-add" "$1/bin/ssh" "$1/bin/age-keygen" "$1/bin/osascript"
 }

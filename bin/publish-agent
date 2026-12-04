@@ -9,9 +9,10 @@
 # nothing (the owner's decision, 26 November 2026). For a site that takes no comments that run does nothing and says
 # nothing. A fetch that fails is logged in one line, and not again while it goes on failing the same way (a Mac
 # that is offline for a day wakes this 288 times). Opening is asked for: WordPress writes var/inbox/collect-request
-# ("Check for comments" in the admin bar), which is taken exactly as a publish request is, and bin/collect runs. What
-# bin/collect prints is its own words and counts, never anything a visitor or a server sent, and its first line is
-# logged. WordPress is untrusted, so anything in it can ask for a collection; it can't read a key or anything unopened.
+# ("Check for comments and forms" in the admin bar), which is taken exactly as a publish request is, and bin/collect
+# runs. What bin/collect prints is its own words and counts, never anything a visitor or a server sent, and its first
+# line is logged. WordPress is untrusted, so anything in it can ask for a collection; it can't read a key or anything
+# unopened.
 # It works in the site folder (OFFPRINT_SITE, which the agent's plist sets; or else the one holding site.json at or
 # above where it starts), and runs bin/publish with OFFPRINT_SITE set to it. It needs only that folder, not
 # site.json's values, so not php.

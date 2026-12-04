@@ -9,7 +9,7 @@
  *   request INBOX REASON   Request::request( REASON ), with OFFPRINT_INBOX set to INBOX
  *   auth LOGIN             a Cookie header that logs LOGIN in to wp-admin, then that session's nonces
  *                          for the request button, for the status, for the REST API, and for the
- *                          Check for comments button
+ *                          Check for comments and forms button
  * Any PHP notice, warning or deprecation is printed as a "php:" line, so the test can fail on it.
  */
 set_error_handler(

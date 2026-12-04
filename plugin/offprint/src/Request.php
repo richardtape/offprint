@@ -27,7 +27,7 @@ final class Request
     /** The inbox. A OFFPRINT_INBOX constant (in wp-config.php) overrides it. */
     public const INBOX = '/var/www/publish-inbox';
     public const FILE = 'publish-request';
-    /** Asking the Mac to check for comments: the same folder, another name (bin/publish-agent takes both). */
+    /** Asking the Mac to check for comments and forms: the same folder, another name (bin/publish-agent takes both). */
     public const COLLECT_FILE = 'collect-request';
     /** When a request couldn't be written, and why, until one can. Not autoloaded. */
     private const FAILURE_OPTION = 'offprint_request_failure';
@@ -77,8 +77,8 @@ final class Request
     }
 
     /**
-     * Asks the Mac to check for comments (to open what it has fetched from the site's pigeonhole, and hand it to
-     * WordPress, held): writes the collect request, one line, as request() writes its own. Returns '' when it is
+     * Asks the Mac to check for comments and forms (to open what it has fetched from the site's pigeonhole, and hand
+     * it to WordPress, held): writes the collect request, one line, as request() writes its own. Returns '' when it is
      * written, or why it could not be. It asks for no publish, and nothing is remembered of a failure: the admin bar's
      * button is the only thing that asks, and whoever pressed it is told at once.
      */

@@ -366,21 +366,38 @@ EOT
   return 0
 }
 
-# pigeonhole_waiting: how many things are in the spool (what is fetched and not opened), on standard output.
-pigeonhole_waiting() {
-  local f n=0
-  for f in "$SPOOL"/*; do [ ! -e "$f" ] && [ ! -L "$f" ] || n=$((n + 1)); done
-  printf '%s' "$n"
+# pigeonhole_count: what is in the spool (fetched and not opened), counted: PH_WAITING, everything in it; of those,
+# PH_COMMENTS and PH_FORMS, told apart by size alone (nothing is opened, and the daily key is not needed): a comment's
+# file is 8392 bytes (to one key) or 8490 (to two), a form's 32968 or 33066, the only sizes the store takes
+# (pigeonhole/server/store.js). Anything else is neither (the collect will call it damaged). Only a plain file's size is
+# asked: a link is never followed, and nothing that isn't a file is opened.
+PIGEONHOLE_COMMENT_SIZES="8392 8490"; PIGEONHOLE_FORM_SIZES="32968 33066"
+PH_WAITING=0; PH_COMMENTS=0; PH_FORMS=0
+pigeonhole_count() {
+  local f size
+  PH_WAITING=0; PH_COMMENTS=0; PH_FORMS=0
+  for f in "$SPOOL"/*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    PH_WAITING=$((PH_WAITING + 1))
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    size="$(wc -c < "$f" 2> /dev/null)" || continue
+    size="${size//[!0-9]/}"
+    [ -n "$size" ] || continue
+    case " $PIGEONHOLE_COMMENT_SIZES " in *" $size "*) PH_COMMENTS=$((PH_COMMENTS + 1)); continue ;; esac
+    case " $PIGEONHOLE_FORM_SIZES " in *" $size "*) PH_FORMS=$((PH_FORMS + 1)) ;; esac
+  done
 }
 
 # pigeonhole_fetch_status OK: writes var/pigeonhole-fetch.json for the admin bar: when, whether it worked (OK: true or
-# false), the counts, and the one fixed word of why not. Numbers and that word only: nothing a server or a stranger sent.
+# false), the counts (what waits, and of that how many are comments and how many form submissions, by size), and the
+# one fixed word of why not. Numbers and that word only: nothing a server or a stranger sent.
 pigeonhole_fetch_status() {
   local reason="$PIGEONHOLE_REASON"
   [[ "$reason" =~ ^[a-z-]{0,30}$ ]] || reason=unknown
   mkdir -p "$SITE/var" 2> /dev/null
-  printf '{"fetched_at":%s,"ok":%s,"fetched":%s,"damaged":%s,"left":%s,"waiting":%s,"reason":"%s"}\n' \
-    "$(date +%s)" "$1" "$FETCHED" "$FETCH_DAMAGED" "$FETCH_LEFT" "$(pigeonhole_waiting)" "$reason" \
+  pigeonhole_count
+  printf '{"fetched_at":%s,"ok":%s,"fetched":%s,"damaged":%s,"left":%s,"waiting":%s,"waiting_comments":%s,"waiting_forms":%s,"reason":"%s"}\n' \
+    "$(date +%s)" "$1" "$FETCHED" "$FETCH_DAMAGED" "$FETCH_LEFT" "$PH_WAITING" "$PH_COMMENTS" "$PH_FORMS" "$reason" \
     > "$SITE/var/pigeonhole-fetch.json.$$" 2> /dev/null && mv -f "$SITE/var/pigeonhole-fetch.json.$$" "$SITE/var/pigeonhole-fetch.json" 2> /dev/null
   rm -f "$SITE/var/pigeonhole-fetch.json.$$" 2> /dev/null
 }

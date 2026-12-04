@@ -61,7 +61,8 @@ STUB
   # The stand-in bin/collect: notes each call's arguments (collect.calls), and whether a publish had started by then.
   #   --fetch-only --notify (what every start runs first): does nothing and says nothing, as for a site with no
   #     pigeonhole. fetch_fails: fails as a fetch does, the file's one word being why (it writes
-  #     var/pigeonhole-fetch.json as bin/collect does). fetch_code N: exits N instead.
+  #     var/pigeonhole-fetch.json as bin/collect does, with comments and a form waiting), saying what fetch_says holds
+  #     when there is one. fetch_code N: exits N instead.
   #   no arguments (a collection): says what collect_says holds (or that two comments wait), and exits collect_code
   #     (0). collect_busy_for N: the first N say a lock is held and exit 75.
   cat > "$S/collect" <<'STUB'
@@ -70,7 +71,8 @@ echo "$*" >> "$STUB_DIR/collect.calls"
 if [ "$*" = "--fetch-only --notify" ]; then
   if [ -f "$STUB_DIR/starts" ]; then echo after >> "$STUB_DIR/fetch.when"; else echo before >> "$STUB_DIR/fetch.when"; fi
   if [ -f "$STUB_DIR/fetch_fails" ]; then
-    printf '{"fetched_at":1,"ok":false,"fetched":0,"damaged":0,"left":0,"waiting":0,"reason":"%s"}\n' "$(cat "$STUB_DIR/fetch_fails")" > "$PWD/var/pigeonhole-fetch.json"
+    printf '{"fetched_at":1,"ok":false,"fetched":0,"damaged":0,"left":0,"waiting":3,"waiting_comments":2,"waiting_forms":1,"reason":"%s"}\n' "$(cat "$STUB_DIR/fetch_fails")" > "$PWD/var/pigeonhole-fetch.json"
+    if [ -f "$STUB_DIR/fetch_says" ]; then cat "$STUB_DIR/fetch_says"; exit 1; fi
     echo "problem: The fetch: the pigeonhole's server couldn't be reached ($(cat "$STUB_DIR/fetch_fails"))."
     echo "a second line that is not logged"
     exit 1
@@ -557,6 +559,17 @@ check "$t: nothing left over in var/" "" "$(leftovers)"
 newcase; ask_collect; echo "problem: 1 submission couldn't be taken this time and is still in the spool; nothing is lost: collect again." > "$S/collect_says"; echo 1 > "$S/collect_code"; agent; t="the collection ends with a problem"
 check "$t: logged, and the request is done with" "1 " "$(grep -c " agent: comments: problem: 1 submission couldn't be taken" "$c/var/publish.log") $(leftovers)"
 check "$t: one try" 1 "$(grep -c '^$' "$S/collect.calls")"
+# What collect says of forms is logged as it says comments: its own first line, counts and its fixed words only.
+# (A word of a submission never reaches that line: tests/collect.test.sh and tests/fetch.test.sh hold collect to it.)
+FIXED_LINE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z agent: [A-Za-z0-9 ,.:;()/'"'"'-]+$'
+newcase; ask_collect; echo unreachable > "$S/fetch_fails"
+echo "problem: Fetched 2 submissions from the pigeonhole. The fetch: 1 submission couldn't be fetched or removed this time; the next fetch tries again." > "$S/fetch_says"
+echo "problem: 1 comment is waiting for you in WordPress's moderation queue. 1 form submission is waiting for you in WordPress, among its form's entries. 1 form submission is for a form no active plugin answers for, and is still in the spool: activate the plugin that makes the form, then collect again." > "$S/collect_says"
+echo 1 > "$S/collect_code"; agent; t="a fetch that brought comments and a form, then failed; then a collection of both"
+check "$t: the fetch's line is collect's own, counts and words" 1 "$(grep -c " agent: fetching comments: problem: Fetched 2 submissions from the pigeonhole. The fetch: 1 submission couldn't be fetched or removed this time; the next fetch tries again.\$" "$c/var/publish.log")"
+check "$t: the collection's line is collect's own, counts and words" 1 "$(grep -c " agent: comments: problem: 1 comment is waiting for you in WordPress's moderation queue. 1 form submission is waiting for you in WordPress, among its form's entries. 1 form submission is for a form" "$c/var/publish.log")"
+check "$t: every line of the log is a time and the agent's and collect's words" "" "$(grep -vE "$FIXED_LINE" "$c/var/publish.log")"
+check "$t: nothing of the fetch's status file but its one word was read: the same failure is not logged twice" 1 "$(later; agent; grep -c ' agent: fetching comments: ' "$c/var/publish.log")"
 newcase; ask_collect; : > "$S/collect_says"; echo 3 > "$S/collect_code"; agent; t="collect says nothing"
 check "$t: that is logged, with its status" 1 "$(grep -c ' agent: comments: offprint collect said nothing (it ended with status 3)$' "$c/var/publish.log")"
 newcase; ask_collect; printf 'ok: \033[31mred\001 %s\nsecond line\n' "$(printf 'x%.0s' $(seq 1 400))" > "$S/collect_says"; agent; t="collect's line has control characters and is long"

@@ -8,9 +8,9 @@
  * saved or failed, whatever its state is called), when it is refused (logged out, or the nonce has expired), or
  * after three failed tries in a row. In the block editor, where the page stays put while posts are saved,
  * it also looks again after each save. Everything from the server goes into the page as text, never as HTML.
- * For a site that takes comments the answer has a `comments` part too ({ label, lines }): how many wait to be
- * checked, beside the title, and the lines above the "Check for comments" button. The view's `poll` is true while
- * a check for comments is waiting as well, so the node follows it to its end the same way.
+ * For a site that takes comments the answer has a `comments` part too ({ label, lines }): how many comments and form
+ * submissions wait to be checked, beside the title, and the lines above the "Check for comments and forms" button. The
+ * view's `poll` is true while such a check is waiting as well, so the node follows it to its end the same way.
  *
  * Tested by tests/admin-bar.test.js (node --test).
  */

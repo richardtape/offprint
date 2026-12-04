@@ -166,6 +166,164 @@ final class CommentsViewTest extends TestCase
         $this->assertStringNotContainsString('<', implode('', $v->lines));
     }
 
+    // ---- forms: what waits is told apart by size alone (the fetch opens nothing), and what a collection did with them
+
+    public function test_comments_and_a_form_wait(): void
+    {
+        $v = self::view(self::fetch(['waiting' => 3, 'waiting_comments' => 2, 'waiting_forms' => 1]), null);
+        $this->assertSame(3, $v->count);
+        $this->assertSame(1, $v->forms);
+        $this->assertSame('Comments and forms: 2 comments and 1 form submission have arrived on the Mac and wait to be checked.', $v->lines[0]);
+        $this->assertSame(" \u{00b7} 3 to check", $v->label());
+    }
+
+    public function test_one_form_waits(): void
+    {
+        $v = self::view(self::fetch(['waiting' => 1, 'waiting_comments' => 0, 'waiting_forms' => 1]), null);
+        $this->assertSame('Comments and forms: 1 form submission has arrived on the Mac and waits to be checked.', $v->lines[0]);
+        $this->assertSame(" \u{00b7} 1 to check", $v->label());
+        $v = self::view(self::fetch(['waiting' => 2, 'waiting_comments' => 0, 'waiting_forms' => 2]), null);
+        $this->assertSame('Comments and forms: 2 form submissions have arrived on the Mac and wait to be checked.', $v->lines[0]);
+    }
+
+    public function test_what_is_of_neither_size_is_counted_as_neither(): void
+    {
+        $v = self::view(self::fetch(['waiting' => 5, 'waiting_comments' => 2, 'waiting_forms' => 2]), null);
+        $this->assertSame('Comments and forms: 2 comments, 2 form submissions and 1 of neither kind have arrived on the Mac and wait to be checked.', $v->lines[0]);
+        // with no form among them, as for a site that has only comments
+        $v = self::view(self::fetch(['waiting' => 3, 'waiting_comments' => 2, 'waiting_forms' => 0]), null);
+        $this->assertSame('Comments: 3 have arrived on the Mac and wait to be checked.', $v->lines[0]);
+    }
+
+    public function test_only_comments_wait_as_before(): void
+    {
+        $v = self::view(self::fetch(['waiting' => 3, 'waiting_comments' => 3, 'waiting_forms' => 0]), null);
+        $this->assertSame('Comments: 3 have arrived on the Mac and wait to be checked.', $v->lines[0]);
+        $this->assertSame(" \u{00b7} 3 comments to check", $v->label());
+        $this->assertSame(" \u{00b7} 1 comment to check", self::view(self::fetch(['waiting' => 1]), null)->label());
+        $this->assertSame('', self::view(self::fetch(['waiting' => 0]), null)->label());
+        $this->assertSame('', self::view(null, null)->label());
+    }
+
+    public function test_a_file_an_older_offprint_wrote_has_no_counts_of_kinds_and_is_read_as_before(): void
+    {
+        // self::fetch() and self::collection() are of that shape: none of the new counts
+        $v = self::view(self::fetch(), self::collection());
+        $this->assertSame(0, $v->forms);
+        $this->assertSame('Comments: 3 have arrived on the Mac and wait to be checked.', $v->lines[0]);
+        $this->assertSame('Last checked at T-3600: 2 are in the moderation queue; 1 went to spam.', $v->lines[2]);
+        $this->assertCount(3, $v->lines);
+    }
+
+    public function test_the_kinds_are_the_newer_files(): void
+    {
+        // a collection after the fetch, which left two forms no plugin answers for
+        $v = self::view(
+            self::fetch(['fetched_at' => self::NOW - 600, 'waiting' => 3, 'waiting_comments' => 1, 'waiting_forms' => 2]),
+            self::collection(['collected_at' => self::NOW - 60, 'imported' => 1, 'spam' => 0, 'waiting' => 2, 'waiting_comments' => 0, 'waiting_forms' => 2, 'unhandled' => 2]),
+        );
+        $this->assertSame(2, $v->forms);
+        $this->assertSame('Comments and forms: 2 form submissions have arrived on the Mac and wait to be checked.', $v->lines[0]);
+    }
+
+    public function test_what_a_collection_did_with_forms_is_said(): void
+    {
+        $v = self::view(null, self::collection(['imported' => 1, 'spam' => 2, 'already' => 1, 'forms' => 2, 'forms_spam' => 1]));
+        $this->assertSame('Last checked at T-3600: 1 comment is in the moderation queue; 2 comments went to spam; 2 form submissions are among their forms\' entries; 1 form submission went to spam; 1 was here already.', $v->lines[2]);
+        $this->assertCount(3, $v->lines);
+        $v = self::view(null, self::collection(['imported' => 0, 'spam' => 0, 'forms' => 1]));
+        $this->assertSame('Last checked at T-3600: 1 form submission is among its form\'s entries.', $v->lines[2]);
+    }
+
+    public function test_a_form_that_did_not_pass_its_own_checks_is_shown_with_where_to_find_it(): void
+    {
+        $v = self::view(null, self::collection(['imported' => 0, 'spam' => 0, 'forms_problem' => 2]));
+        $this->assertSame('Last checked at T-3600: 2 form submissions didn\'t pass their forms\' own checks.', $v->lines[2]);
+        $this->assertSame('Forms: what didn\'t pass a form\'s own checks was kept all the same, among the form\'s entries in the forms plugin: look at it there.', $v->lines[3]);
+        $v = self::view(null, self::collection(['imported' => 0, 'spam' => 0, 'forms_problem' => 1]));
+        $this->assertSame('Last checked at T-3600: 1 form submission didn\'t pass its form\'s own checks.', $v->lines[2]);
+    }
+
+    public function test_a_form_no_plugin_answers_for_is_shown_with_what_to_do(): void
+    {
+        $v = self::view(null, self::collection(['imported' => 0, 'spam' => 0, 'waiting' => 1, 'waiting_forms' => 1, 'unhandled' => 1]));
+        $this->assertSame('Last checked at T-3600: 1 form submission is for a form no active plugin answers for.', $v->lines[2]);
+        $this->assertSame('Forms: a submission for a form no active plugin answers for waits on the Mac: activate the plugin that makes the form, then check again.', $v->lines[3]);
+        $v = self::view(null, self::collection(['imported' => 0, 'spam' => 0, 'forms_problem' => 1, 'waiting' => 3, 'waiting_forms' => 3, 'unhandled' => 3]));
+        $this->assertSame('Last checked at T-3600: 1 form submission didn\'t pass its form\'s own checks; 3 form submissions are for forms no active plugin answers for.', $v->lines[2]);
+        $this->assertCount(5, $v->lines, 'both, each with what to do');
+        $this->assertStringStartsWith('Forms: what didn\'t pass', $v->lines[3]);
+        $this->assertStringStartsWith('Forms: a submission for a form no active plugin', $v->lines[4]);
+    }
+
+    public function test_none_of_it_is_said_at_nought(): void
+    {
+        $v = self::view(null, self::collection(['forms' => 0, 'forms_spam' => 0, 'forms_problem' => 0, 'unhandled' => 0, 'waiting_comments' => 0, 'waiting_forms' => 0]));
+        $this->assertSame('Last checked at T-3600: 2 are in the moderation queue; 1 went to spam.', $v->lines[2]);
+        $this->assertCount(3, $v->lines);
+    }
+
+    public static function not_a_count_of_kinds(): array
+    {
+        $cases = [];
+        foreach (['waiting_comments', 'waiting_forms'] as $name) {
+            $cases += [
+                "$name a string" => [$name, '1'],
+                "$name text" => [$name, '<b>1</b>'],
+                "$name negative" => [$name, -1],
+                "$name past a million" => [$name, 1000001],
+                "$name a fraction" => [$name, 0.5],
+                "$name null" => [$name, null],
+                "$name more than wait" => [$name, 4],
+            ];
+        }
+        return $cases;
+    }
+
+    #[DataProvider('not_a_count_of_kinds')]
+    public function test_a_fetch_file_whose_count_of_a_kind_is_not_one_is_not_believed(string $name, mixed $value): void
+    {
+        $v = self::view(self::fetch(['waiting' => 3, $name => $value]), null);
+        $this->assertSame(0, $v->count);
+        $this->assertSame('The Mac\'s note of its last fetch (var/pigeonhole-fetch.json) couldn\'t be read; the next fetch writes it again.', $v->lines[1]);
+    }
+
+    public function test_a_fetch_file_whose_kinds_add_up_to_more_than_waits_is_not_believed(): void
+    {
+        $v = self::view(self::fetch(['waiting' => 3, 'waiting_comments' => 2, 'waiting_forms' => 2]), null);
+        $this->assertSame(0, $v->count);
+        $this->assertCount(2, $v->lines);
+        // and a collection file of that kind is left out
+        $v = self::view(self::fetch(), self::collection(['waiting' => 1, 'waiting_comments' => 1, 'waiting_forms' => 1]));
+        $this->assertSame(3, $v->count);
+        $this->assertCount(2, $v->lines);
+    }
+
+    public static function not_a_collection_count(): array
+    {
+        $cases = [];
+        foreach (['forms', 'forms_spam', 'forms_problem', 'unhandled', 'waiting_comments', 'waiting_forms'] as $name) {
+            $cases += [
+                "$name a string" => [$name, '1'],
+                "$name text" => [$name, '<img src=x>'],
+                "$name negative" => [$name, -1],
+                "$name past a million" => [$name, 1000001],
+                "$name a fraction" => [$name, 1.5],
+                "$name true" => [$name, true],
+            ];
+        }
+        return $cases;
+    }
+
+    #[DataProvider('not_a_collection_count')]
+    public function test_a_collection_file_whose_count_of_forms_is_not_one_is_left_out(string $name, mixed $value): void
+    {
+        $v = self::view(self::fetch(), self::collection([$name => $value]));
+        $this->assertSame(3, $v->count);
+        $this->assertCount(2, $v->lines);
+        $this->assertStringNotContainsString('<', implode('', $v->lines));
+    }
+
     public function test_ok_must_be_true_itself(): void
     {
         foreach ([1, 'true', null, 'yes'] as $ok) {

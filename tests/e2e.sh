@@ -1181,7 +1181,7 @@ wp post delete "$FM_CONTACT" "$FM_BOTH" --force >/dev/null; rm -rf "$FM_PLUGIN"
 
 # --- the admin bar, for a site that takes comments ---------------------------------------------------------------
 # How many comments the Mac has fetched and not opened, when, and how the last check went (from two small files the
-# Mac writes in var/: here the test writes them), and the "Check for comments" button, which writes a collect request
+# Mac writes in var/: here the test writes them), and the "Check for comments and forms" button, which writes a collect request
 # into the inbox and asks for no publish.
 CREQ="$E2E_INBOX/collect-request"; FETCHED="$E2E_PUBLISH/pigeonhole-fetch.json"; COLLECTED="$E2E_PUBLISH/pigeonhole.json"
 rm -f "$REQ" "$CREQ" "$FETCHED" "$COLLECTED"; fresh
@@ -1191,7 +1191,7 @@ check "comments in the admin bar: no PHP notices"             lacks "$BAR" "php:
 check "comments in the admin bar: nothing fetched yet: none wait" equals "$(field comments "$BAR" | head -1)" "Comments: none waiting to be checked."
 check "comments in the admin bar: ... and it says the agent fetches" contains "$(field comments "$BAR")" "Nothing has been fetched yet. The Mac's agent fetches every five minutes (offprint install-agent)."
 check "comments in the admin bar: ... nothing beside the title" equals "$(field count "$BAR")" ""
-check "comments in the admin bar: the Check for comments button" equals "$(field collect "$BAR")" "Check for comments"
+check "comments in the admin bar: the Check for comments and forms button" equals "$(field collect "$BAR")" "Check for comments and forms"
 check "comments in the admin bar: ... posts to admin-post.php, for its own action" contains "$BAR" 'name="action" value="offprint_collect"'
 check "comments in the admin bar: ... the Publish Site button is still there" equals "$(field button "$BAR")" "Publish Site"
 check "comments in the admin bar: a user who can publish but not moderate sees the node, and nothing about comments" \
@@ -1207,6 +1207,15 @@ printf '{"collected_at":%s,"imported":2,"spam":1,"already":0,"canaries":0,"rejec
 BAR=$(bar)
 check "comments in the admin bar: after a collection: none wait" equals "$(field comments "$BAR" | head -1)" "Comments: none waiting to be checked."
 check "comments in the admin bar: ... and how it went"         contains "$(field comments "$BAR" | sed -n 3p)" ": 2 are in the moderation queue; 1 went to spam."
+# Forms: what waits told apart by size (the Mac writes the counts of each kind), and what a collection did with them.
+printf '{"fetched_at":%s,"ok":true,"fetched":3,"damaged":0,"left":0,"waiting":3,"waiting_comments":2,"waiting_forms":1,"reason":""}\n' "$((NOW - 5))" > "$FETCHED"
+BAR=$(bar)
+check "forms in the admin bar: two comments and a form fetched: said under the node" equals "$(field comments "$BAR" | head -1)" "Comments and forms: 2 comments and 1 form submission have arrived on the Mac and wait to be checked."
+check "forms in the admin bar: ... and beside the title, as one count" contains "$(field count "$BAR")" "3 to check"
+printf '{"collected_at":%s,"imported":1,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":1,"waiting_comments":0,"waiting_forms":1,"forms":1,"forms_spam":0,"forms_problem":1,"unhandled":1}\n' "$((NOW - 1))" > "$COLLECTED"
+BAR=$(bar)
+check "forms in the admin bar: after a collection, what it did with forms, and what to do" contains "$(field comments "$BAR")" "Forms: a submission for a form no active plugin answers for waits on the Mac: activate the plugin that makes the form, then check again."
+printf '{"collected_at":%s,"imported":2,"spam":1,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0}\n' "$((NOW - 10))" > "$COLLECTED"
 printf '{"fetched_at":%s,"ok":false,"fetched":0,"damaged":0,"left":0,"waiting":"<img src=x onerror=alert(1)>","reason":"<script>alert(1)</script>"}\n' "$NOW" > "$FETCHED"
 BAR=$(bar)
 check "comments in the admin bar: a fetch file with markup in it is not believed" contains "$(field comments "$BAR")" "couldn't be read; the next fetch writes it again."

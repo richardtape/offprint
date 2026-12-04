@@ -6,8 +6,9 @@
 #   offprint collect --fetch-only [--notify] only fetch: nothing is opened, and the daily key is not read. This is what
 #                                            the site's agent runs on its wake (the owner's decision, 26 November
 #                                            2026: fetched on a schedule, opened only when the owner asks). --notify:
-#                                            when the fetch brought anything, one macOS notification says how many are
-#                                            waiting, and nothing else.
+#                                            when the fetch brought anything, the owner is told how many comments and
+#                                            how many form submissions are waiting (told apart by size alone), and
+#                                            nothing else (lib/notify.sh: its channels, of which macOS's is the one).
 #
 # A comment a visitor sends, or a form (a forms plugin's, made with Offprint's forms contract), is encrypted in their
 # browser, to the public keys in site.json. The site's web server passes it to the pigeonhole's store, a machine
@@ -59,14 +60,15 @@
 # Opening holds the publish's lock (var/publish.lock), so it never runs beside a publish or a restore; a fetch alone
 # does not (it touches nothing a publish reads, and must not make the owner's own publish wait every few minutes).
 # Both hold the spool's own lock (lib/pigeonhole.sh), so no two runs fetch or open at once. It writes counts, a time
-# and one fixed word, and nothing else, to var/pigeonhole.json (a collection) and var/pigeonhole-fetch.json (a fetch).
+# and one fixed word, and nothing else, to var/pigeonhole.json (a collection) and var/pigeonhole-fetch.json (a fetch);
+# each counts what waits in the spool, and of that the comments and the form submissions, by size alone.
 #
 # Prints "ok: ..." (exit 0) or "problem: ..." with what to do (exit 1). Exit 75: a publish, or another fetch or
 # collection, holds a lock; nothing was done (the agent tries again). Exit 2: a usage mistake, or no site.
 # --fetch-only for a site with no pigeonhole, or one that names no server, does nothing and says nothing (exit 0):
 # the agent runs it for every site.
-#   OFFPRINT_OSASCRIPT   the program that shows the notification, instead of /usr/bin/osascript (the tests' seam;
-#                        never one in the site folder)
+#   OFFPRINT_OSASCRIPT   the program that shows the macOS notification, instead of /usr/bin/osascript (the tests'
+#                        seam; never one in the site folder; lib/notify.sh)
 # Needs bash 3.2 (macOS) or newer.
 set -u
 # lib/site.sh first, found by the shell's own builtins: it makes the PATH safe to use before anything is looked up on
@@ -77,6 +79,7 @@ set +x
 set +a   # (after set +x, so the one line a trace shows is still "+ set +x"): nothing set below is exported
 . "$TOOL/lib/adapter.sh" || exit 2   # for offprint_secret_get; no adapter is loaded here
 . "$TOOL/lib/pigeonhole.sh" || exit 2
+. "$TOOL/lib/notify.sh" || exit 2
 
 usage() { echo "usage: offprint collect [--no-fetch | --fetch-only [--notify]]" >&2; exit 2; }
 fetch_only=0; no_fetch=0; notify=0
@@ -135,16 +138,6 @@ fi
 pigeonhole_lock || problem "$PIGEONHOLE_PROBLEM" "$BUSY"
 
 # ---- the fetch ---------------------------------------------------------------------------------------------------
-# notify_waiting N: one notification, a count and the site's name and nothing else (the owner's decision, 26 November
-# 2026: never a word of a comment). Shown by the system's own osascript, when there is one; N is digits and the name
-# is site.json's, matched by lib/config.php, so neither can be more than it looks in the one line handed to it.
-notify_waiting() {
-  local osa="${OFFPRINT_OSASCRIPT:-/usr/bin/osascript}" words
-  [[ "$1" =~ ^[0-9]{1,6}$ ]] && [[ "$SITE_NAME" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || return 0
-  [ -f "$osa" ] && [ -x "$osa" ] && ! offprint_inside_site "$osa" || return 0
-  words="$(plural "$1" "comment is" "comments are") waiting to be checked"
-  "$osa" -e "display notification \"$words\" with title \"Offprint: $SITE_NAME\"" > /dev/null 2>&1 < /dev/null || true
-}
 fetch_said=""; fetch_problem=""
 if [ -n "$SITE_PIGEONHOLE_SERVER" ] && [ "$no_fetch" = 0 ]; then
   if ! offprint_private_dir offprint-collect TMP; then
@@ -165,8 +158,11 @@ if [ -n "$SITE_PIGEONHOLE_SERVER" ] && [ "$no_fetch" = 0 ]; then
   [ -z "$fetch_problem" ] || fetch_problem="The fetch: $fetch_problem"
 fi
 if [ "$fetch_only" = 1 ]; then
-  waiting="$(pigeonhole_waiting)"
-  [ "$notify" = 0 ] || [ "$FETCHED" = 0 ] || notify_waiting "$waiting"
+  pigeonhole_count; waiting="$PH_WAITING"
+  # The owner is told when this fetch brought something: how many comments and form submissions wait, by size alone,
+  # and the site's name, and nothing else (the owner's decision, 26 November 2026: never a word of a submission).
+  # Files of neither size are no count to say. A notification that fails changes nothing here.
+  [ "$notify" = 0 ] || [ "$FETCHED" = 0 ] || offprint_notify_waiting "$SITE_NAME" "$PH_COMMENTS" "$PH_FORMS"
   [ -z "$fetch_problem" ] || problem "${fetch_said:+$fetch_said }$fetch_problem"
   echo "ok: ${fetch_said:-Nothing new on the pigeonhole.} $(plural "$waiting" "is" "are") waiting to be opened (offprint collect)."
   exit 0
@@ -176,12 +172,12 @@ imported=0; spam=0; already=0; canaries=0; rejected=0; damaged=0; failed=0; wait
 # imported and spam are comments; a form's are forms, forms_spam and forms_problem (kept, though it did not pass the
 # form's own checks). unhandled: forms no active plugin answers for, left in the spool. already and rejected: either.
 forms=0; forms_spam=0; forms_problem=0; unhandled=0
-# status: the counts of this run and its time, for the admin bar. Numbers only: nothing a stranger sent.
+# status: the counts of this run and its time, for the admin bar; and what is left in the spool, with how many of that
+# are comments and form submissions by size (lib/pigeonhole.sh). Numbers only: nothing a stranger sent.
 status() {
-  waiting=0
-  for f in "$SPOOL"/*; do [ ! -e "$f" ] && [ ! -L "$f" ] || waiting=$((waiting + 1)); done
-  printf '{"collected_at":%s,"imported":%s,"spam":%s,"already":%s,"canaries":%s,"rejected":%s,"damaged":%s,"failed":%s,"waiting":%s,"forms":%s,"forms_spam":%s,"forms_problem":%s,"unhandled":%s}\n' \
-    "$(date +%s)" "$imported" "$spam" "$already" "$canaries" "$rejected" "$damaged" "$failed" "$waiting" \
+  pigeonhole_count; waiting="$PH_WAITING"
+  printf '{"collected_at":%s,"imported":%s,"spam":%s,"already":%s,"canaries":%s,"rejected":%s,"damaged":%s,"failed":%s,"waiting":%s,"waiting_comments":%s,"waiting_forms":%s,"forms":%s,"forms_spam":%s,"forms_problem":%s,"unhandled":%s}\n' \
+    "$(date +%s)" "$imported" "$spam" "$already" "$canaries" "$rejected" "$damaged" "$failed" "$waiting" "$PH_COMMENTS" "$PH_FORMS" \
     "$forms" "$forms_spam" "$forms_problem" "$unhandled" \
     > "$SITE/var/pigeonhole.json.$$" 2> /dev/null && mv -f "$SITE/var/pigeonhole.json.$$" "$SITE/var/pigeonhole.json" 2> /dev/null
   rm -f "$SITE/var/pigeonhole.json.$$" 2> /dev/null

@@ -307,3 +307,17 @@ test( 'comments: a page without the comments part (a user who may not moderate) 
 	await p.answer( view( { lines: [ 'one' ], comments: { count: 2, label: ' · 2 comments to check', pending: false, stuck: false, lines: [ 'x' ] } } ) );
 	assert.deepStrictEqual( p.list.children.map( ( c ) => c.className ), [ 'offprint-line', '' ] );
 } );
+
+test( 'comments and forms: the count, and each line of what waits and what to do, are put in as text, in order', async () => {
+	const p = page( CONFIG, { comments: true } );
+	const lines = [
+		'Comments and forms: 2 comments and 1 form submission have arrived on the Mac and wait to be checked.',
+		'Last checked at 10:00: 1 form submission is for a form no active plugin answers for.',
+		'Forms: a submission for a form no active plugin answers for waits on the Mac: activate the plugin that makes the form, then check again.',
+		'<img src=x onerror=alert(1)>',
+	];
+	await p.answer( view( { comments: { count: 3, label: ' · 3 to check', pending: false, stuck: false, lines } } ) );
+	assert.strictEqual( p.count.textContent, ' · 3 to check' );
+	assert.deepStrictEqual( p.list.children.filter( ( c ) => c.className === 'offprint-comments-line' ).map( ( c ) => c.children[ 0 ].textContent ), lines );
+	assert.strictEqual( p.list.children[ p.list.children.length - 1 ].className, '', 'all of them above the button' );
+} );

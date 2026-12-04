@@ -63,14 +63,34 @@ STUB
   printf '%s\n' "$PEM" > "$S/pullkey.pem"
 }
 BN=0
-# held [TEXT]: a comment as the store keeps one, in $R; sets blob (its name). (Not at the end of a pipe.)
+# held [TEXT]: a comment as the store keeps one, in $R; sets blob (its name). (Not at the end of a pipe.) Sealed as the
+# stand-in age opens it, its third line padded so that the file is the size the real age makes of one to one key
+# (8392 bytes): the fetch tells a comment from a form by its size alone.
 held() {
   BN=$((BN + 1))
-  { echo "age-encryption.org/v1"; echo "-> stand-in"; echo "--- run 1"
+  { echo "age-encryption.org/v1"; echo "-> stand-in"; printf -- '--- run 1%156s\n' ''
     BN="$BN" php -r 'require $argv[1];
       $d = ["v" => 1, "kind" => "comment", "id" => sprintf("%032x", (int) getenv("BN")), "ts" => time() - 60, "page" => "/hello/",
         "fields" => ["post_id" => 4, "parent" => 0, "author" => "Ada", "email" => "ada@example.com", "url" => "", "content" => $argv[2], "hp" => "", "elapsed" => 42]];
       echo str_pad(offprint_pigeonhole_line($d), 8192, " ");' "$SRC/lib/pigeonhole.php" "${1:-$MARK a comment $BN}"; } > "$M"
+  blob="$(php -r 'echo hash_file("sha256", $argv[1]);' "$M").age"
+  mv "$M" "$R/$blob"
+}
+# heldform [TEXT]: a form's submission as the store keeps one (32968 bytes: a form's, to one key), in $R; sets blob.
+heldform() {
+  BN=$((BN + 1))
+  { echo "age-encryption.org/v1"; echo "-> stand-in"; printf -- '--- run 1%156s\n' ''
+    BN="$BN" php -r 'require $argv[1];
+      $d = ["v" => 1, "kind" => "form", "id" => sprintf("%032x", (int) getenv("BN")), "ts" => time() - 60, "page" => "/contact/",
+        "fields" => ["handler" => "my-forms", "form" => "3", "hp" => "", "elapsed" => 42, "values" => ["input_1" => "Ada", "input_3" => $argv[2]]]];
+      echo str_pad(offprint_pigeonhole_line($d), 32768, " ");' "$SRC/lib/pigeonhole.php" "${1:-$MARK a form $BN}"; } > "$M"
+  blob="$(php -r 'echo hash_file("sha256", $argv[1]);' "$M").age"
+  mv "$M" "$R/$blob"
+}
+# heldsized BYTES: a file of that many bytes as the store keeps one, in $R; sets blob. (Never opened here.)
+heldsized() {
+  BN=$((BN + 1))
+  { echo "age-encryption.org/v1"; echo "-> stand-in"; echo "--- run $BN"; head -c "$1" /dev/zero | tr '\0' ' '; } | head -c "$1" > "$M"
   blob="$(php -r 'echo hash_file("sha256", $argv[1]);' "$M").age"
   mv "$M" "$R/$blob"
 }
@@ -108,7 +128,7 @@ check "$t: nothing was opened: age never ran" 0 "$(calls "$S/age.calls" .)"
 check "$t: ... WordPress was handed nothing" 0 "$(calls "$S/docker.calls" import-submission)"
 check "$t: ... and the daily key was never asked for" 0 "$(calls "$S/security.calls" pigeonhole-daily)"
 check "$t: the Keychain was asked for the pull key, once" 1 "$(calls "$S/security.calls" 'example/pigeonhole-pull -w')"
-check "$t: var/pigeonhole-fetch.json has the counts, and nothing else" '{"ok":true,"fetched":2,"damaged":0,"left":0,"waiting":2,"reason":""}' "$(fstatus)"
+check "$t: var/pigeonhole-fetch.json has the counts, and nothing else" '{"ok":true,"fetched":2,"damaged":0,"left":0,"waiting":2,"waiting_comments":2,"waiting_forms":0,"reason":""}' "$(fstatus)"
 check "$t: no notification without --notify" 0 "$(calls "$S/osascript.calls" .)"
 check "$t: the publish's lock was not taken" "" "$(ls -d "$c/var/publish.lock" 2>/dev/null)"
 clean "$t"
@@ -132,7 +152,7 @@ has "$t: ... (askpass never)" "askpass never" "$(cat "$S/sshadd.calls")"
 newcase; collect --fetch-only; t="--fetch-only, nothing on the store"
 check "$t: exits 0" 0 "$code"
 check "$t: says so" "ok: Nothing new on the pigeonhole. 0 are waiting to be opened (offprint collect)." "$out"
-check "$t: the status" '{"ok":true,"fetched":0,"damaged":0,"left":0,"waiting":0,"reason":""}' "$(fstatus)"
+check "$t: the status" '{"ok":true,"fetched":0,"damaged":0,"left":0,"waiting":0,"waiting_comments":0,"waiting_forms":0,"reason":""}' "$(fstatus)"
 clean "$t"
 
 newcase; held; mkdir "$c/var/publish.lock"; echo 1 > "$c/var/publish.lock/pid"; collect --fetch-only; t="--fetch-only while a publish holds its lock"
@@ -164,7 +184,7 @@ check "$t: says both steps" "ok: Fetched 2 submissions from the pigeonhole. 2 co
 check "$t: WordPress was handed both" 2 "$(calls "$S/docker.calls" import-submission)"
 check "$t: the spool is empty, and both are in done/" "0 2" "$(count "$SP") $(count "$B/done")"
 check "$t: the store is empty" 0 "$(count "$R")"
-check "$t: the fetch status counts none waiting now... as of the fetch, two" '{"ok":true,"fetched":2,"damaged":0,"left":0,"waiting":2,"reason":""}' "$(fstatus)"
+check "$t: the fetch status counts none waiting now... as of the fetch, two" '{"ok":true,"fetched":2,"damaged":0,"left":0,"waiting":2,"waiting_comments":2,"waiting_forms":0,"reason":""}' "$(fstatus)"
 has "$t: and the collection's own status none" '"waiting":0' "$(cat "$c/var/pigeonhole.json")"
 check "$t: the publish's lock is gone" "" "$(ls -d "$c/var/publish.lock" 2>/dev/null)"
 clean "$t"
@@ -185,7 +205,7 @@ unreachable="the pigeonhole's server couldn't be reached over ssh, through the w
 newcase; held; echo "ssh: connect to host 192.0.2.10 port 22: Operation timed out" > "$S/ssh_says"; collect --fetch-only; t="the web server can't be reached"
 check "$t: exits 1" 1 "$code"
 check "$t: says so, and what to try" "problem: The fetch: $unreachable" "$out"
-check "$t: the status says it failed, in one fixed word" '{"ok":false,"fetched":0,"damaged":0,"left":0,"waiting":0,"reason":"unreachable"}' "$(fstatus)"
+check "$t: the status says it failed, in one fixed word" '{"ok":false,"fetched":0,"damaged":0,"left":0,"waiting":0,"waiting_comments":0,"waiting_forms":0,"reason":"unreachable"}' "$(fstatus)"
 clean "$t"
 
 newcase; held; mkdir -p "$SP"; chmod 700 "$H/pigeonhole" "$B" "$SP"; held; mv "$R/$blob" "$SP/$blob"
@@ -272,7 +292,7 @@ check "$t: says so" "problem: Fetched 1 submission from the pigeonhole. The fetc
 check "$t: only the good one is in the spool" "$good" "$(ls "$SP")"
 check "$t: the wrong one is left on the store, and the good one removed" "$wrong" "$(ls "$R")"
 check "$t: no delete was asked for it" 0 "$(calls "$S/ssh.calls" "delete $wrong")"
-check "$t: the status counts it" '{"ok":false,"fetched":1,"damaged":1,"left":0,"waiting":1,"reason":""}' "$(fstatus)"
+check "$t: the status counts it" '{"ok":false,"fetched":1,"damaged":1,"left":0,"waiting":1,"waiting_comments":1,"waiting_forms":0,"reason":""}' "$(fstatus)"
 clean "$t"
 newcase; held; head -c 70000 /dev/zero > "$S/get_as.$blob"; collect --fetch-only; t="a file larger than a submission can be"
 check "$t: not kept, and left on the store" "1 0 1" "$code $(count "$SP") $(count "$R")"
@@ -285,6 +305,7 @@ newcase; { echo "age-encryption.org/v1"; echo "-> stand-in"; echo "--- run 1"; h
 formblob="$(php -r 'echo hash_file("sha256", $argv[1]);' "$M").age"; mv "$M" "$R/$formblob"; collect --fetch-only; t="a file of 33066 bytes (a form's)"
 check "$t: kept in the spool, and removed from the store" "0 $formblob 0" "$code $(ls "$SP") $(count "$R")"
 check "$t: kept whole" 33066 "$(wc -c < "$SP/$formblob" | tr -d ' ')"
+check "$t: counted as a form waiting, by its size alone" '"waiting":1,"waiting_comments":0,"waiting_forms":1,' "$(fstatus | grep -o '"waiting":[0-9]*,"waiting_comments":[0-9]*,"waiting_forms":[0-9]*,')"
 newcase; held; : > "$S/get_as.$blob"; collect --fetch-only; t="a file that comes back empty"
 check "$t: not kept, and left on the store" "1 0 1" "$code $(count "$SP") $(count "$R")"
 
@@ -413,6 +434,65 @@ newcase; held; cp "$S/bin/osascript" "$c/wp-content/osascript"; t="an osascript 
 out="$(cd "$tmp/case$n" && PATH="$S/bin:$PATH" STUB_DIR="$S" OFFPRINT_SITE="$c" OFFPRINT_HOME="$H" OFFPRINT_SECURITY="$S/security" OFFPRINT_OSASCRIPT="$c/wp-content/osascript" HOME="$tmp/case$n/home" /bin/bash "$SRC/bin/collect" --fetch-only --notify 2>&1 < /dev/null)"; code=$?
 check "$t: the fetch works" "0 1" "$code $(count "$SP")"
 check "$t: it is never run" 0 "$(calls "$S/osascript.calls" .)"
+
+# Comments and forms, told apart by size alone: nothing is opened, and the daily key is never read.
+NOTE_RE='^-e display notification "[0-9]+ [0-9a-z ]+" with title "Offprint: example"$'
+newcase; held; held; heldform; collect --fetch-only --notify; t="--notify, two comments and a form fetched"
+check "$t: exits 0" 0 "$code"
+check "$t: one notification, saying both" '-e display notification "2 comments and 1 form submission are waiting to be checked" with title "Offprint: example"' "$(cat "$S/osascript.calls")"
+check "$t: its arguments are digits and the tool's fixed words, and the site's name" 1 "$(grep -cE "$NOTE_RE" "$S/osascript.calls")"
+lacks "$t: not a word of a submission" "$MARK" "$(cat "$S/osascript.calls")"
+check "$t: nothing was opened: age never ran" 0 "$(calls "$S/age.calls" .)"
+check "$t: ... and the daily key was never asked for" 0 "$(calls "$S/security.calls" pigeonhole-daily)"
+check "$t: the fetch's status counts each kind" '{"ok":true,"fetched":3,"damaged":0,"left":0,"waiting":3,"waiting_comments":2,"waiting_forms":1,"reason":""}' "$(fstatus)"
+newcase; heldform; collect --fetch-only --notify; t="--notify, only a form fetched"
+check "$t: one form submission is" '-e display notification "1 form submission is waiting to be checked" with title "Offprint: example"' "$(cat "$S/osascript.calls")"
+newcase; heldform; heldform; collect --fetch-only --notify; t="--notify, two forms fetched"
+check "$t: two form submissions are" '-e display notification "2 form submissions are waiting to be checked" with title "Offprint: example"' "$(cat "$S/osascript.calls")"
+newcase; held; heldform; collect --fetch-only --notify; t="--notify, a comment and a form fetched"
+check "$t: one of each" '-e display notification "1 comment and 1 form submission are waiting to be checked" with title "Offprint: example"' "$(cat "$S/osascript.calls")"
+newcase; held; heldsized 8490; heldsized 33066; collect --fetch-only --notify; t="--notify, the sizes of two keys (8490 and 33066)"
+check "$t: one form and two comments" '-e display notification "2 comments and 1 form submission are waiting to be checked" with title "Offprint: example"' "$(cat "$S/osascript.calls")"
+newcase; heldsized 8300; heldsized 33000; collect --fetch-only --notify; t="--notify, only files of neither size fetched"
+check "$t: exits 0" 0 "$code"
+check "$t: no notification: there is no count to say" 0 "$(calls "$S/osascript.calls" .)"
+check "$t: the fetch's status counts them as neither" '"waiting":2,"waiting_comments":0,"waiting_forms":0,' "$(fstatus | grep -o '"waiting":[0-9]*,"waiting_comments":[0-9]*,"waiting_forms":[0-9]*,')"
+newcase; held; heldsized 8300; collect --fetch-only --notify; t="--notify, a comment and a file of neither size fetched"
+check "$t: only the comment is said" '-e display notification "1 comment is waiting to be checked" with title "Offprint: example"' "$(cat "$S/osascript.calls")"
+newcase; heldform; t="--notify, a form fetched, with OFFPRINT_NOTIFY_CHANNELS in the environment"
+printf '#!/bin/bash\necho ran >> "$STUB_DIR/evil.calls"\n' > "$S/bin/_offprint_notify_evil"; chmod +x "$S/bin/_offprint_notify_evil"
+out="$(cd "$tmp/case$n" && PATH="$S/bin:$PATH" STUB_DIR="$S" OFFPRINT_SITE="$c" OFFPRINT_HOME="$H" OFFPRINT_SECURITY="$S/security" OFFPRINT_OSASCRIPT="$S/bin/osascript" OFFPRINT_NOTIFY_CHANNELS="evil macos macos" HOME="$tmp/case$n/home" /bin/bash "$SRC/bin/collect" --fetch-only --notify 2>&1 < /dev/null)"; code=$?
+check "$t: the channels are the tool's own list, not the environment's: one notification" 1 "$(calls "$S/osascript.calls" .)"
+check "$t: ... and nothing the environment named was run" 0 "$(calls "$S/evil.calls" .)"
+newcase; held; touch "$S/osascript_fails"; collect --fetch-only --notify; t="--notify, and the notification fails"
+check "$t: the fetch's own status and words, as if it hadn't" "0 ok: Fetched 1 submission from the pigeonhole. 1 is waiting to be opened (offprint collect)." "$code $out"
+check "$t: it was tried" 1 "$(calls "$S/osascript.calls" .)"
+
+# lib/notify.sh on its own: what a channel is handed is matched before any runs, and a channel can't change its caller.
+notify() {  # notify ARGS...: offprint_notify_waiting ARGS in a shell of its own, after something that failed; prints its status
+  ( offprint_inside_site() { return 1; }
+    . "$SRC/lib/notify.sh"
+    [ -z "${1:-}" ] || eval "$1"
+    shift; false; offprint_notify_waiting "$@"; echo "status $?" ) 2>&1
+}
+newcase
+for args in 'Example 1 0' 'ex"ample 1 0' 'example 1x 0' 'example 1 -1' 'example 1234567 0' 'example "" 1' 'example 0 0' 'example 1'; do
+  rm -f "$S/osascript.calls"
+  # shellcheck disable=SC2086 # the words of the case
+  said="$(STUB_DIR="$S" OFFPRINT_OSASCRIPT="$S/bin/osascript" notify "" $args)"
+  check "offprint_notify_waiting $args: no channel runs, and it returns 0" "status 0|0" "$said|$(calls "$S/osascript.calls" .)"
+done
+rm -f "$S/osascript.calls"
+said="$(STUB_DIR="$S" OFFPRINT_OSASCRIPT="$S/bin/osascript" notify "" example 3 2)"
+check "offprint_notify_waiting example 3 2: one notification, and it returns 0" "status 0|1" "$said|$(calls "$S/osascript.calls" .)"
+said="$(STUB_DIR="$S" OFFPRINT_OSASCRIPT="$S/bin/osascript" notify '_offprint_notify_macos() { echo channel-said; exit 7; }' example 1 0)"
+check "a channel that exits, and prints: its caller goes on, and returns 0, and nothing is printed" "status 0" "$said"
+rm -f "$S/osascript.calls"
+printf '#!/bin/bash\necho ran >> "$STUB_DIR/evil.calls"\n' > "$S/bin/_offprint_notify_evil"; chmod +x "$S/bin/_offprint_notify_evil"
+said="$(PATH="$S/bin:$PATH" STUB_DIR="$S" OFFPRINT_OSASCRIPT="$S/bin/osascript" OFFPRINT_NOTIFY_CHANNELS="evil" notify "" example 1 0)"
+check "OFFPRINT_NOTIFY_CHANNELS inherited is not read: the list is set when lib/notify.sh is sourced" "status 0|0|1" "$said|$(calls "$S/evil.calls" .)|$(calls "$S/osascript.calls" .)"
+said="$(PATH="$S/bin:$PATH" STUB_DIR="$S" OFFPRINT_OSASCRIPT="$S/bin/osascript" notify 'OFFPRINT_NOTIFY_CHANNELS="evil"' example 1 0)"
+check "a channel that is no function of lib/notify.sh's is never looked up on the PATH" "status 0|0" "$said|$(calls "$S/evil.calls" .)"
 
 # ---- usage -------------------------------------------------------------------------------------------------------------
 for args in "--notify" "--fetch-only --no-fetch" "--no-fetch --notify" "--fetch" "--fetch-only extra"; do

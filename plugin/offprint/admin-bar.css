@@ -1,7 +1,7 @@
 /*
  * The "Publish Site" node in the admin bar: a dot (green live, amber publishing or asked, red failed or
  * stuck, grey otherwise), long lines wrapped, and the buttons (Publish Site and, for a site that takes comments,
- * Check for comments, under the lines that say how many wait). Printed inline by Offprint\Admin_Bar.
+ * Check for comments and forms, under the lines that say how many wait). Printed inline by Offprint\Admin_Bar.
  */
 #wpadminbar .offprint-dot {
 	display: inline-block;

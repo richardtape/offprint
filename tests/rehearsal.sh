@@ -276,7 +276,7 @@ has "... WordPress's admin bar says three wait (it reads the site's var/)" "Comm
 check "... nothing of a comment is in var/, the folder WordPress can read" "" "$(grep -rl 'MARKER-\|zoe@example' "$c/var" 2> /dev/null)"
 
 # WordPress asks, as its admin bar's button does; the agent collects.
-check "WordPress asks for a collection (what the Check for comments button runs)" "" "$(wp eval 'echo Offprint\Request::collect();' 2>&1)"
+check "WordPress asks for a collection (what the Check for comments and forms button runs)" "" "$(wp eval 'echo Offprint\Request::collect();' 2>&1)"
 check "... the request is in the site's inbox" "collect-request" "$(ls "$c/var/inbox")"
 rm -f "$S/osascript.calls"
 offprint agent

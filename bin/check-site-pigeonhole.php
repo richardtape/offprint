@@ -95,31 +95,40 @@
 //      would otherwise be asked of the other reading alone, and a form only a browser running scripts sees go unread.
 //      On every page there too, no select may hold a form: today's parser keeps it there and drops the next form's
 //      tag, the older one ignores it and builds the next form, so the two give the page different forms.
+//      On every page there too, no frame's srcdoc may hold what a template may not (below), nor another srcdoc, in any
+//      letter case, as the parser decoded its value. A browser shows a srcdoc as a page of this site's own (its base is
+//      the page's, so a form there whose address is the path posts to it), and this check doesn't read into one.
 //      And on a site with a pigeonhole, on a page whose bytes hold <template or that rule 9 is asked of: no template
-//      may hold a form's tag, formaction, or a mark (data-offprint, offprint-pigeonhole), in any letter case. A
-//      browser may show what a template holds (a declarative shadow root renders), and this check doesn't read into
-//      one. Nor may one hold a noscript tag: a browser that runs scripts reads a noscript's content there as text, and
-//      may end the template elsewhere than either reading here does (lib/html.php renames only the main tree's
-//      noscripts). Its source is looked at, from the first > after its <template (the contract's own mark of a form
-//      not shown sits on a template's start tag) to the probe before its own </template>, or, on a page that may end
-//      with a template left open (inside a comment or a tag's value), to the page's end; a page where a template's
-//      start or end can't be told is refused as above.
+//      may hold a form's tag, formaction, a mark (data-offprint, offprint-pigeonhole) or a srcdoc (whose value could
+//      hold a form written with character references), in any letter case. A browser may show what a template holds (a
+//      declarative shadow root renders), and this check doesn't read into one. Nor may one hold a noscript tag: a
+//      browser that runs scripts reads a noscript's content there as text, and may end the template elsewhere than
+//      either reading here does (lib/html.php renames only the main tree's noscripts). Its source is looked at, from
+//      the first > after its <template (the contract's own mark of a form not shown sits on a template's start tag) to
+//      the probe before its own </template>, or, on a page that may end with a template left open (inside a comment or
+//      a tag's value), to the page's end; a page where a template's start or end can't be told is refused as above.
 //  10. On any site, a page with a NUL byte: no page needs one, and a browser drops it in one place (between tags) and
 //      reads it as U+FFFD in another (an attribute's value, a script's text), so no page that has one is read. An .xml
 //      file in UTF-16 or UTF-32 (a feed may be; an XHTML page a browser renders may be), every character of which holds
-//      NUL bytes as written, is read in UTF-8 first, as a browser decodes it. And on any site, a page the parser fails
-//      on is refused, with nothing in it checked.
+//      NUL bytes as written, is read in UTF-8 first, as a browser decodes it. On any site too, a page with an ESC byte:
+//      no page needs one, and in a page that names ISO-2022-JP as its encoding (in a meta, which a browser honours
+//      where the host names no charset) ESC $ and ESC ( are escapes that change how the bytes after them are read, so
+//      one between two letters of a word decodes to nothing and the word shows in no byte. This check reads every page
+//      as UTF-8, so no page that has one is read. (A character reference to it changes no decoding.) And on any site, a
+//      page the parser fails on is refused, with nothing in it checked.
 //  11. On a site with a pigeonhole, a file a browser reads with its XML parser (an .xhtml, .svg or .xml file, or one
 //      with no extension whose first bytes, after a UTF-8 mark and white space, are <?xml) is read twice: by PHP's XML
 //      parser first (lib/html.php's offprint_html_xml: nothing loaded from the network, nothing substituted; from the
 //      file's bytes as they are on disk), before anything looks at its bytes, and then as a page or a feed, above.
 //      (A file that is empty or only white space has nothing to read as XML.) A browser renders such a file as XML,
-//      where an element in the XHTML namespace is HTML: a form there works, and what the HTML parser reads as text
-//      (an xmp's content, a name with a prefix) is markup. So on that tree no element may carry a mark or the block's id (the contract and
-//      the comment form print none into such a file), and no XHTML form's address, nor any XHTML element's formaction,
-//      may lead to the path (rule 3). A file whose DOCTYPE declares things of its own (an internal subset) is refused
-//      unread: a browser expands what it declares, and this check does not, so an entity could hold a form only the
-//      browser sees. A drawing program writes such a DOCTYPE into an honest svg; the line says how to save one without.
+//      where an element in the XHTML namespace is HTML: a form there works, and what the HTML parser reads as text (an
+//      xmp's content, a name with a prefix) is markup. So on that tree no element may carry a mark or the block's id
+//      (the contract and the comment form print none into such a file), no XHTML form's address, nor any XHTML
+//      element's formaction, may lead to the path (rule 3), and no element's srcdoc may hold what a frame's srcdoc on a
+//      page may not (rule 9: a browser shows an XHTML iframe's as a page, parsed as HTML). A file whose DOCTYPE
+//      declares things of its own (an internal subset) is refused unread: a browser expands what it declares, and this
+//      check does not, so an entity could hold a form only the browser sees. A drawing program writes such a DOCTYPE
+//      into an honest svg; the line says how to save one without.
 //      And a file whose parse stops before its end is refused (libxml stops at a depth, 256 here, and at an error it
 //      can't mend, keeping only what came before, where a browser's XML parser may read on): lib/html.php tells it by a
 //      marker after the file's last byte that the parser never reached, and no file is read short. A file the XML
@@ -137,21 +146,28 @@
 // show it to another. That is the trust already placed in the owner's WordPress, and no check of the block changes it;
 // rules 9 and 10 refuse the ways of hiding one known here, not every way. What a post's author can write (WordPress
 // filters it) is read here as a browser reads it. A page is read as UTF-8: one that starts with a UTF-16 or UTF-32
-// byte order mark is refused by bin/check-site-addresses.php, but one that names another encoding in a meta is not
-// refused, and is read as UTF-8 all the same (a browser honours that meta where the host names no charset). A
-// document a page embeds (a frame's srcdoc, a data: address) is not read. A file a browser shows through an XSLT
+// byte order mark is refused by bin/check-site-addresses.php, and one with an ESC byte here (rule 10), but one that
+// names another encoding in a meta is not refused, and is read as UTF-8 all the same (a browser honours that meta where
+// the host names no charset). In the other encodings a meta can name (the Encoding Standard's: a meta that names
+// UTF-16 means UTF-8, and ISO-2022-KR and its kind decode to one U+FFFD), the bytes of markup (<, >, quotes, =, /, !,
+// -, ?, &, #, ;, white space) are ASCII's, as in UTF-8; a byte above 0x7F may take the letter or digit after it into
+// one character, where this check reads U+FFFD and the letter. What a srcdoc holds is not read into: one that holds a
+// form, a mark or another srcdoc is refused instead (rule 9), on a site with a pigeonhole only. A document a page
+// embeds by a data: address is not read: it is another origin's, as a frame from another site is, and its form posts
+// to the path only by a whole address, as one on another site can. A file a browser shows through an XSLT
 // stylesheet is read as it is written, not as the stylesheet rewrites it. Only the files is_page() and rule 11 name
 // are read: one a host serves as HTML or XML under another name (.shtml, .xht, or a file with no extension that starts
 // otherwise than is_page() knows) is not. The markers decide no tag themselves: where the parser's answer can't be read
 // from them (above), the page is refused, never guessed at. A browser whose parser is not the standard's of today is
-// modelled only for a select. What a template holds is not read into: one that holds a form, a mark or a noscript tag
-// is refused instead, on a site with a pigeonhole only; in a file read as XML (rule 11), nothing an XHTML
+// modelled only for a select. What a template holds is not read into: one that holds a form, a mark, a srcdoc or a
+// noscript tag is refused instead, on a site with a pigeonhole only; in a file read as XML (rule 11), nothing an XHTML
 // template holds is read (a browser's XML parser makes no shadow root of one, so it shows none of it). PHP's XML parser
 // goes no deeper than 256 elements here, where a browser's may: a file read as XML whose parse stops before its end is
 // refused (rule 11), never read short. Each file is given a time to be read in (offprint_html_deadline: the parser's
 // time grows with the square of how deep a page nests); one that takes longer stops the check, which bin/check-site
 // then reports as unable to run. Rule 9 is asked on a site with a pigeonhole only: of every page there, whether it has a
-// reading by a browser that runs scripts and a form in a select; what it asks of templates, of a page whose bytes hold
+// reading by a browser that runs scripts, a form in a select and what a srcdoc holds; what it asks of templates, of a
+// page whose bytes hold
 // <template too; the rest of it, of a page that has a marked form or names a mark. None of this is a post's author's
 // to write: WordPress lets them write no form tag at all.
 
@@ -176,8 +192,10 @@ const XML_UNREAD = "is a file a browser reads as XML, and this check's XML parse
 const XML_ENCODING = 'is a file a browser reads as XML, in an encoding other than UTF-8: a browser and this check may not decode it alike, so it was not checked. Save it in UTF-8.';
 const XML_SUBSET = 'is a file a browser reads as XML, with a DOCTYPE that declares things of its own (an internal subset): a browser expands what it declares, and this check does not, so the file was not read. Save it without those declarations (an SVG exported as plain SVG has none).';
 const XML_STOPPED = "is a file a browser reads as XML, and this check's XML parser stopped before the file's end (it nests deeper than the parser goes, or is broken past mending): a browser may read on, so what follows was not read. Make it well-formed, and no more than 250 elements deep.";
-// what a template's source may not hold (rule 9), in any letter case: a form's tag, a button's address, a mark
-const TEMPLATE_HOLDS = array( '<form', '</form', 'formaction', 'data-offprint', 'offprint-pigeonhole' );
+// what a template's source may not hold (rule 9), in any letter case: a form's tag, a button's address, a mark, and a
+// srcdoc (its value is markup, and a character reference there spells a form's tag no byte of the template shows);
+// and so what a frame's srcdoc may not hold either, as the parser decoded it (one inside it would be read no more)
+const TEMPLATE_HOLDS = array( '<form', '</form', 'formaction', 'data-offprint', 'offprint-pigeonhole', 'srcdoc' );
 // Rule 9's lines (and rule 10's for a page the parser fails on), by what lib/html.php says of the page.
 const SAYS = array(
 	'dropped'   => 'has a form opened while another is still open (one inside another, or after one with no </form>): a browser ignores the second, and gives what is typed in it to the first, which could post it readable. Close each form before the next.',
@@ -188,7 +206,8 @@ const SAYS = array(
 	'noframes'  => "has a noframes element beside a noscript one, and this check can't read such a page as a browser that runs scripts does. Remove the noframes: no browser has shown frames in years.",
 	'unsettled' => 'has noscript elements this check could not settle the reading of (each changes how the next is read, more than 20 times over); a page with a form made to send to the pigeonhole may have none.',
 	'holds'     => 'has a select holding more than options (option, optgroup and hr belong in one): browsers read anything else there two ways, one keeping it in the select and one not, so a field or a button could be a form\'s to one and not to the other.',
-	'template'  => "has a template that holds a form or a pigeonhole mark: a browser may show what a template holds, and this check doesn't read into one.",
+	'template'  => "has a template that holds a form, a frame's srcdoc or a pigeonhole mark: a browser may show what a template holds, and this check doesn't read into one.",
+	'srcdoc'    => "has a frame whose srcdoc holds a form, a srcdoc or a pigeonhole mark: a browser shows a srcdoc as a page of this site's own (a form there posts to this site's paths), and this check doesn't read into one.",
 	'tnoscript' => "has a template that holds a noscript tag: a browser that runs scripts reads a noscript's content as text, so it may end such a template at another place than this check does, and this check doesn't read into one. Take the noscript out of the template.",
 	'thrown'    => 'could not be read as a browser reads it (the parser failed on it), so nothing in it was checked.',
 );
@@ -667,6 +686,22 @@ function form_in_select( Dom\HTMLDocument $doc ) {
 	return false;
 }
 
+// Whether an element carries a srcdoc that holds what a template's source may not (rule 9: a form's tag, formaction, a
+// mark, another srcdoc), in any letter case, in its value as the parser decoded it: a browser parses that value as the
+// frame's page, so a form's tag there is written in it as these words, whatever references spelled it in the bytes.
+// Any element's, read widely (a browser honours it on an HTML iframe only), and any attribute of that local name in
+// any letter case (a file read as XML keeps an attribute's case). A reading whose noscripts were renamed (lib/html.php)
+// changed no word looked for here.
+function srcdoc_holds( Dom\Element $el ) {
+	foreach ( $el->attributes as $a ) {
+		if ( 'srcdoc' !== strtolower( $a->localName ) ) { continue; }
+		foreach ( TEMPLATE_HOLDS as $needle ) {
+			if ( false !== stripos( $a->value, $needle ) ) { return true; }
+		}
+	}
+	return false;
+}
+
 // Whether a browser reads a file with its XML parser (rule 11): an .xhtml, .svg or .xml file, or one with no extension
 // whose first bytes, after a UTF-8 mark and white space, are <?xml (a browser sniffs such a file as XML).
 function reads_as_xml( $bytes, $ext ) {
@@ -704,6 +739,8 @@ function read_xml( Dom\XMLDocument $doc, $rel, $want, $host, array &$found ) {
 		// A mark or the block: the contract and the comment form print none into such a file, and what a browser shows
 		// there the rules for a page don't read (an xmp's content, a prefixed name: text to the HTML parser).
 		if ( xml_marks( $el ) ) { $found[ "$rel: " . IN_XML ] = true; }
+		// A srcdoc (rule 9): a browser shows an XHTML iframe's as a page, parsed as HTML, which this check doesn't read.
+		if ( srcdoc_holds( $el ) ) { $found[ "$rel: " . SAYS['srcdoc'] ] = true; }
 		// Rule 3: an XHTML form whose address, or an XHTML element whose formaction, leads to the path would post what a
 		// visitor typed, readable (a browser's XML parser builds a working form of it). Read widely: any attribute of
 		// that local name, in any letter case.
@@ -758,6 +795,14 @@ foreach ( $it as $file ) {
 	// an attribute's value or a script's text, so one page would be two to the rules here. No page that has one is read.
 	if ( false !== strpos( $html, "\0" ) ) {
 		$found[ "$rel: holds a NUL byte, which no page needs: a browser drops it in one place and reads it as U+FFFD in another, and this check reads no page that has one." ] = true;
+		continue;
+	}
+	// An ESC byte, on any site (rule 10): no page needs one, and in a page that names ISO-2022-JP as its encoding (a meta
+	// a browser honours where the host names no charset) ESC $ and ESC ( are escapes that change how the bytes after
+	// them are read: one between two letters of a word decodes to nothing, so the word shows in no byte. This check reads
+	// every page as UTF-8, so no page that has one is read.
+	if ( false !== strpos( $html, "\x1b" ) ) {
+		$found[ "$rel: holds an ESC byte, which no page needs: in a page that names ISO-2022-JP as its encoding a browser reads one as an escape that changes how the bytes after it are read, and this check reads every page as UTF-8, so it reads no page that has one. Remove it (a terminal's colour codes pasted into a post are the likeliest)." ] = true;
 		continue;
 	}
 	// Each file is given a time to be read in: the parser's time grows with the square of how deep a page nests, and a
@@ -859,6 +904,17 @@ foreach ( $it as $file ) {
 	// And a form in a select (rule 9), on every page too: the two select parsers give such a page different forms.
 	foreach ( $readings as $reading ) {
 		if ( form_in_select( $reading['doc'] ) ) { $found[ "$rel: " . SAYS['holds'] ] = true; break; }
+	}
+	// And a frame's srcdoc (rule 9), on every page too: a browser shows it as a page of this site's own, whose base is
+	// this page's, so a form there whose address is the path posts to it; and this check doesn't read into one. Asked
+	// of both readings: a frame only a browser that runs scripts builds (behind a noscript's </noscript>) is there in
+	// the one alone. (A page whose bytes don't hold the name can carry none: an attribute's name is written as it is.)
+	if ( false !== stripos( $html, 'srcdoc' ) ) {
+		foreach ( $readings as $reading ) {
+			foreach ( offprint_html_nodes( $reading['doc'] ) as $node ) {
+				if ( $node instanceof Dom\Element && srcdoc_holds( $node ) ) { $found[ "$rel: " . SAYS['srcdoc'] ] = true; break 2; }
+			}
+		}
 	}
 	// Rule 9, where a page has a marked form in either reading, or names a mark at all (a browser may see a form a
 	// reading here doesn't): what a tree can't show of a browser's forms, and what can't be read as a browser reads it.

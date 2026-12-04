@@ -269,14 +269,16 @@ serves this publish (for `cloudflare-workers`, 60 seconds at most); with no host
 (`Dom\HTMLDocument`, the HTML standard's own), and twice, as a browser that runs no script builds it and as one that
 runs scripts does (a noscript's content is markup to the first and text to the second). What either reading holds is
 checked. So the checks need PHP 8.4 or newer. A PHP without that parser is told so, and one whose parser follows an
-older standard than browsers do (it moves a div out of a select) is told to update; neither reads a page. On any site
-a page is refused, as not read completely, when it has no reading by a browser that runs scripts (a noframes beside a
+older standard than browsers do (it moves a div out of a select) is told to update; neither reads a page. On any site a
+page is refused, as not read completely, when it has no reading by a browser that runs scripts (a noframes beside a
 noscript, or a noscript tag where the check can't confirm how a browser reads it: after a tag's unquoted value, say),
-when templates or frames' `srcdoc` nest more than 8 deep, or when the parser fails on it. Each file is given a time to
-be read in (10 seconds, and 2 more for each megabyte), and each check a memory limit. A file that takes longer or more
-stops the check, which then says it could not run: a page nested 200,000 elements deep is stopped after about 14
-seconds, and a page of many megabytes of dense markup runs out of memory (on the Mac, on a site with comments, a page
-of small elements of about 10 MB was read and one of 11 MB was not). What a site with comments refuses besides is
+when templates or frames' `srcdoc` nest more than 8 deep, or when the parser fails on it. A page with a NUL byte or an
+ESC byte is refused on any site, unread: a browser reads a NUL two ways, and in a page that names ISO-2022-JP as its
+encoding ESC starts an escape that can hide a word from every byte (the checks read every page as UTF-8). Each file is
+given a time to be read in (10 seconds, and 2 more for each megabyte), and each check a memory limit. A file that takes
+longer or more stops the check, which then says it could not run: a page nested 200,000 elements deep is stopped after
+about 14 seconds, and a page of many megabytes of dense markup runs out of memory (on the Mac, on a site with comments,
+a page of small elements of about 10 MB was read and one of 11 MB was not). What a site with comments refuses besides is
 [below](#pages-the-check-refuses-rather-than-guess-at).
 
 ### Changing `public_url` later
@@ -437,7 +439,10 @@ one line that says what is wrong. On every page, comment form or not, it refuses
   noscript tag, on a page whose bytes hold `<template` and on every page with the comment form. A browser may show
   what a template holds (a declarative shadow root), and the check doesn't read into one. A template left open at the
   page's end is looked at to the page's end. The likeliest honest case is a lazy-loading plugin's `<noscript>` fallback
-  inside a template: take the noscript out of the template;
+  inside a template: take the noscript out of the template. A template that holds a frame's `srcdoc` is refused too;
+- a frame's `srcdoc` that holds a form tag, `formaction`, a pigeonhole mark or another `srcdoc`, as the parser decoded
+  it. A browser shows a `srcdoc` as a page of the site's own (a form there posts to the site's paths), and the check
+  doesn't read into one;
 - a file a browser reads as XML (an `.svg`, `.xhtml` or `.xml` file, or one with no extension that starts `<?xml`),
   which is read by PHP's XML parser too, with nothing loaded or substituted. It is refused when its DOCTYPE declares
   things of its own (some drawing programs write such a DOCTYPE into an honest SVG: save it as plain SVG, which has

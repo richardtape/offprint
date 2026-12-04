@@ -274,9 +274,9 @@ Check each is still true before relying on it or fixing it.
 - Pigeonhole: the publish's look at the live site after "Live" asks for one page; a host that serves different
   bytes to different visitors, or changes another page, is not seen.
 - The checks' reading of pages (29 November 2026): what a template holds is not read as a tree (PHP builds no shadow
-  root). On a site with comments a template that holds a form tag, `formaction`, a mark or a noscript tag is refused
-  instead; the address check reads a template's content again from the parser's serialization of it, which a crafted
-  page can make differ from its source, and applies a `<base>` inside a template to what it reads there, which a
+  root). On a site with comments a template that holds a form tag, `formaction`, a mark, a `srcdoc` or a noscript tag is
+  refused instead; the address check reads a template's content again from the parser's serialization of it, which a
+  crafted page can make differ from its source, and applies a `<base>` inside a template to what it reads there, which a
   browser ignores (so an address there can be read as another site's, and not reported).
 - The checks' reading (29 November 2026): the parser follows the standard of the day, and a browser that doesn't is
   modelled only for a select. Some browsers stop nesting elements at about 512 deep, which the standard doesn't ask,
@@ -289,13 +289,16 @@ Check each is still true before relying on it or fixing it.
 - The checks' reading (29 November 2026): each file is given a time to be read in (10 seconds, and 2 more for each
   megabyte), since the parser's time grows with the square of how deep a page nests. A page nested 200,000 deep is
   stopped after about 14 seconds, and the check could not run.
-- Older than the new reading, and not closed by it (29 November 2026): a document a page embeds (a frame's `srcdoc`,
-  a `data:` address) is not read by the comment-form check (the address check reads a `srcdoc`'s addresses); a page
-  that names another encoding than UTF-8 in a meta is read as UTF-8, where a browser honours the meta when the host
-  names no charset; a file a browser shows through an XSLT stylesheet is read as it is written; only the files the
-  checks name are read (`.shtml`, `.xht` and some files with no extension are not).
-- The new reading of pages has run in the hermetic suites on the Mac, under PHP 8.4.28, and nowhere else yet: not in
-  CI (PHP 8.5), not in `tests/e2e.sh`, and on no real site. No browser has been put beside the check on any page.
+- Older than the new reading (29 November 2026), two closed since (4 December): a frame's `srcdoc` holding a form, a
+  mark or another `srcdoc` is refused on a site with comments, and a page with an ESC byte (ISO-2022-JP's escapes) on
+  any site. Still open: a document a page embeds by a `data:` address is not read by the comment-form check (it is
+  another origin's, as a frame from another site is); a page that names another encoding than UTF-8 in a meta is read
+  as UTF-8, where a browser honours the meta when the host names no charset; a file a browser shows through an XSLT
+  stylesheet is read as it is written; only the files the checks name are read (`.shtml`, `.xht` and some files with
+  no extension are not).
+- The new reading of pages has run in the hermetic suites and `tests/e2e.sh` on the Mac, under PHP 8.4.28, and on no
+  real site. CI runs it from 4 December on PHP 8.5 from `ppa:ondrej/php` (Ubuntu's own reads HTML by an older
+  standard, and the checks refuse it). No browser has been put beside the check on any page.
 - There is no release tag yet.
 
 ## Working with the owner

@@ -814,7 +814,7 @@ fm_foreign="hello/index.html: has a </form> inside svg or math, where a browser 
 fm_unread="hello/index.html: has markup this check can't follow as a browser does: a form, template or noscript tag stands where the check could not confirm how a browser reads it (after a tag's unquoted value, say, or in a comment written <? or <!). Write it plainly."
 fm_holds="hello/index.html: has a select holding more than options (option, optgroup and hr belong in one): browsers read anything else there two ways, one keeping it in the select and one not, so a field or a button could be a form's to one and not to the other."
 fm_noframes="hello/index.html: has a noframes element beside a noscript one, and this check can't read such a page as a browser that runs scripts does. Remove the noframes: no browser has shown frames in years."
-fm_template="hello/index.html: has a template that holds a form or a pigeonhole mark: a browser may show what a template holds, and this check doesn't read into one."
+fm_template="hello/index.html: has a template that holds a form, a frame's srcdoc or a pigeonhole mark: a browser may show what a template holds, and this check doesn't read into one."
 fm_button="$fm_not a button elsewhere on the page names it by its id, and sends it another way."
 ph_site "$fm_open$(fm_page)"; fails "forms: a form left open before a marked one (a browser drops the marked one)" "$fm_nested"
 ph_site "<form action=\"https://other.example.com/\" method=\"post\"><div>$(fm_form)</div></form>$(fm_conf)$(ph_block)$(fm_desc)"; fails "forms: a marked form inside another" "$fm_nested"
@@ -1027,8 +1027,27 @@ fm_tnoscript="hello/index.html: has a template that holds a noscript tag: a brow
 ph_site '<template><noscript><template></noscript></template><base href="/"></template><form action="_pigeonhole" method="post"><input name="x"><button>Send</button></form>'; fails "pigeonhole: a template holding a noscript (a browser that runs scripts ends the template earlier)" "$fm_tnoscript"
 ph_site "<form action=\"https://other.example.com/\" method=\"post\"><template><noscript><template></noscript></template><select></template></form>$(fm_page)"; fails "forms: ... beside a marked form" "$fm_tnoscript"
 ph_site "<template><p>A noscript note</p></template>$(fm_page)"; passes "forms: a template holding the word noscript"
+# A frame's srcdoc is a page a browser shows as this site's own (its base is the page's, so a form there whose address
+# is /_pigeonhole posts to the path), and the check doesn't read into one: on every page of a site with a pigeonhole,
+# no srcdoc may hold what a template may not, nor another srcdoc. The words are looked for in the value as the parser
+# decoded it, so no character reference hides one. (Review C6.)
+srcdoc_says="has a frame whose srcdoc holds a form, a srcdoc or a pigeonhole mark: a browser shows a srcdoc as a page of this site's own (a form there posts to this site's paths), and this check doesn't read into one."
+fm_srcdoc="hello/index.html: $srcdoc_says"
+ph_site '<iframe srcdoc="&lt;form action=&quot;/_pigeonhole&quot; method=&quot;post&quot;&gt;&lt;input name=&quot;x&quot;&gt;&lt;button&gt;Send&lt;/button&gt;&lt;/form&gt;"></iframe>'; fails "pigeonhole: a frame's srcdoc holding a form that posts to the path, on a page with no mark" "$fm_srcdoc"
+ph_site "<iframe srcdoc='<form action=/_pigeonhole method=post><input name=x><button>Send</button></form>'></iframe>"; fails "pigeonhole: ... its form's tag written plainly in the value" "$fm_srcdoc"
+ph_site '<iframe srcdoc="&lt;&#70;ORM action=/_pigeonhole method=post&gt;&lt;input name=x&gt;&lt;/FORM&gt;"></iframe>'; fails "pigeonhole: ... its tag's name begun with a character reference, in capitals" "$fm_srcdoc"
+ph_site '<iframe srcdoc="&lt;button formaction=/_pigeonhole form=f&gt;Send&lt;/button&gt;"></iframe>'; fails "pigeonhole: ... holding a button's formaction" "$fm_srcdoc"
+ph_site "<iframe srcdoc=\"&lt;div data-offprint-form-confirmation=&quot;my-forms:3&quot;&gt;x&lt;/div&gt;\"></iframe>$(fm_page)"; fails "forms: ... holding a mark, beside a marked form" "$fm_srcdoc"
+ph_site '<iframe srcdoc="&lt;iframe srcdoc=&quot;&amp;lt;p&amp;gt;A platform&amp;lt;/p&amp;gt;&quot;&gt;&lt;/iframe&gt;"></iframe>'; fails "pigeonhole: ... holding another srcdoc (one inside it is read no more than it is)" "$fm_srcdoc"
+ph_site "<noscript><p title=\"</noscript><iframe srcdoc='&lt;form action=/_pigeonhole method=post&gt;'></iframe>\">x</p></noscript>"; fails "pigeonhole: ... on a frame only a browser that runs scripts builds (behind a noscript's </noscript>)" "$fm_srcdoc"
+ph_site '<div><template shadowrootmode="open"><iframe srcdoc="&lt;form action=/_pigeonhole method=post&gt;&lt;input name=c&gt;&lt;button&gt;Send&lt;/button&gt;&lt;/form&gt;"></iframe></template></div>'; fails "pigeonhole: a shadow root's template holding a frame whose srcdoc holds a form" "$fm_template"
+ph_site ""; printf '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><xmp><iframe srcdoc="&lt;form action=&quot;/_pigeonhole&quot; method=&quot;post&quot;&gt;&lt;/form&gt;"/></xmp></body></html>' > "$site/hello/c.xhtml"
+fails "pigeonhole: an .xhtml file whose frame's srcdoc holds a form (in an xmp: text to the HTML parser)" "hello/c.xhtml: $srcdoc_says"
+ph_site '<iframe title="A demo" srcdoc="&lt;p&gt;A demo of the platform&lt;/p&gt;"></iframe>'; passes "pigeonhole: a frame whose srcdoc holds no form (and words with 'form' in them)"
+ph_site '<p>A srcdoc is a frame of its own, and a form of words.</p>'; passes "pigeonhole: a page whose words name srcdoc"
 ph_off
 ph_site '<div><template shadowrootmode="open"><form action="/x" method="post"><input name="c"></form></template></div>'; passes "no pigeonhole in site.json: a template holding a form is a theme's own business"
+ph_site '<iframe srcdoc="&lt;form action=&quot;/x&quot; method=&quot;post&quot;&gt;&lt;input name=&quot;c&quot;&gt;&lt;/form&gt;"></iframe>'; passes "no pigeonhole in site.json: ... and so is a frame's srcdoc holding one"
 ph_on
 # A file built to keep the parser busy: its time grows with the square of how deep a page nests.
 ph_site ""; php -r 'echo str_repeat("<div>", 200000), "<form>";' > "$site/hello/index.html"; start=$SECONDS
@@ -1077,7 +1096,7 @@ xmp_body='<html xmlns="http://www.w3.org/1999/xhtml"><body><xmp><form action="/_
 ph_site ""; printf '<?xml version="1.0" encoding="x-user-defined"?>%s' "$xmp_body" > "$site/hello/page.xhtml"; fails_either "pigeonhole: an .xhtml file whose encoding's name the XML parser doesn't know (x-user-defined)" "hello/page.xhtml: $xml_unread" "hello/page.xhtml: $xml_encoding"
 ph_site ""; printf '<?xml version="1.0" encoding="x-bogus"?>%s' "$xmp_body" > "$site/hello/page.xhtml"; fails_either "pigeonhole: ... (x-bogus)" "hello/page.xhtml: $xml_unread" "hello/page.xhtml: $xml_encoding"
 ph_site ""; printf '<?xml version="1.0" encoding="ISO-2022-JP"?><html xmlns="http://www.w3.org/1999/xhtml"><body><fo\033(Brm action="/_pig\033(Beonhole" method="post"><input name="x"/><button>Send</button></fo\033(Brm></body></html>' > "$site/hello/page.xhtml"
-fails "pigeonhole: an .xhtml file in ISO-2022-JP, whose escapes hide every word from its bytes" "hello/page.xhtml: $xml_encoding"
+fails "pigeonhole: an .xhtml file in ISO-2022-JP, whose escapes hide every word from its bytes (refused for its ESC bytes, on any site, before it is read as XML)" "hello/page.xhtml: holds an ESC byte"
 ph_site ""; printf '<?xml version="1.0" encoding="ISO-8859-1"?><html xmlns="http://www.w3.org/1999/xhtml"><body><form action="/_pigeonhole" method="post"><input name="x"/></form></body></html>' > "$site/hello/page.xhtml"
 fails "pigeonhole: an .xhtml file declared in ISO-8859-1, with a form posting to the path" "hello/page.xhtml: $xml_encoding"
 ph_site ""; : > "$site/hello/empty.svg"; passes "pigeonhole: an empty .svg file"
@@ -1138,6 +1157,14 @@ newsite; printf '<html><body><p>a\000b</p></body></html>\n' > "$site/index.html"
 newsite; printf '<svg xmlns="http://www.w3.org/2000/svg"><g>\000</g></svg>\n' > "$site/a.svg"; fails "... in an .svg file" "a.svg: $nul"
 newsite; printf '<?xml version="1.0"?><rss><channel><link>https://www.example.com/</link>\000</channel></rss>\n' > "$site/feed/index.xml"; fails "... in a feed written in UTF-8" "feed/index.xml: $nul"
 newsite; mkdir "$site/p"; printf '<!DOCTYPE html><p>\000</p>\n' > "$site/p/noext"; fails "... in a page with no extension" "p/noext: $nul"
+# An ESC byte, on any site: in a page that names ISO-2022-JP as its encoding (in a meta, which a browser honours when
+# the host names no charset), ESC $ and ESC ( are escapes that change how the bytes after them are read, so an escape
+# between two letters of a word decodes to nothing and the word shows in no byte. The checks read every page as UTF-8,
+# so no page that has one is read. A character reference to it changes no decoding, and passes. (Review I2.)
+esc="holds an ESC byte, which no page needs: in a page that names ISO-2022-JP as its encoding a browser reads one as an escape that changes how the bytes after it are read, and this check reads every page as UTF-8, so it reads no page that has one. Remove it (a terminal's colour codes pasted into a post are the likeliest)."
+newsite; printf '<html><body><p>a\033[31mred\033[0m</p></body></html>\n' > "$site/index.html"; fails "an ESC byte in a page, on a site with no pigeonhole (a terminal's colour code)" "index.html: $esc"
+newsite; printf '<svg xmlns="http://www.w3.org/2000/svg"><g>\033(B</g></svg>\n' > "$site/a.svg"; fails "... in an .svg file" "a.svg: $esc"
+newsite; printf '<html><body><p>a&#27;b &#x1B;</p></body></html>\n' > "$site/index.html"; passes "an ESC written as a character reference (only the byte changes how a browser decodes what follows)"
 ph_on
 ph_site ""; printf '<html><body><form method="dialog\000" action="/_pigeonhole" novalidate data-offprint-form="my-forms:3"><input name="offprint_hp"></form>%s%s%s</body></html>\n' "$(fm_conf)" "$(ph_block)" "$(fm_desc)" > "$site/hello/index.html"
 fails "a form whose method is dialog and a NUL (a browser knows no such method, so gets the path)" "hello/index.html: $nul"
@@ -1145,6 +1172,8 @@ ph_site ""; printf '<html><body><p>\000</p><form action="/_pigeonhole" method="p
 fails "a form posting to the path, after a NUL byte" "hello/index.html: $nul"
 ph_site ""; printf '<html><body><FORM ACTION="/_pigeonhole" METHOD="post" DATA-OFFPRINT-FORM="my-forms:3"\000>' > "$site/hello/index.html"
 fails "... a NUL byte in the form's tag" "hello/index.html: $nul"
+ph_site ""; printf '<!DOCTYPE html><html><head><meta charset="iso-2022-jp"></head><body><p>A post</p><fo\033(Brm action="/_pig\033(Beonhole" method="post"><input name="x"><button>Send</button></fo\033(Brm></body></html>' > "$site/hello/index.html"
+fails "a page in ISO-2022-JP whose escapes hide a form posting to the path from every byte" "hello/index.html: $esc"
 # An .xml file in UTF-16 or UTF-32 (every character of which holds NUL bytes as written) is read in UTF-8, as a browser
 # decodes it, and held to every rule: a feed, or an XHTML page a browser renders.
 xhtml_post='<?xml version="1.0" encoding="UTF-16"?><html xmlns="http://www.w3.org/1999/xhtml"><body><form action="/_pigeonhole" method="post"><input name="m"/></form></body></html>'

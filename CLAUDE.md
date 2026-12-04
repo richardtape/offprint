@@ -204,11 +204,13 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   would drop it), and nothing else on a page may send to the pigeonhole's path. What the check can't read as a browser
   does is refused rather than guessed at. A page is read as a browser builds it (`lib/html.php`, on PHP 8.4's own HTML
   parser: so PHP 8.4 or newer, and a PHP whose parser is older than browsers' is told to update), by a browser that runs
-  scripts and by one that doesn't. Refused on any site: a page with a NUL byte, one the parser fails on, and one with no
-  reading by a browser that runs scripts. On a site with a pigeonhole, on any page, also: a form in a select; a template
-  holding a form's tag, `formaction`, a mark or a noscript tag; and a file a browser reads as XML whose DOCTYPE declares
-  things of its own, that isn't UTF-8, or that the XML parser can't read to its end (and on that tree, a mark or
-  anything that sends to the path). On a page with a marked form, also: a form opened while another is open, a form
+  scripts and by one that doesn't. Refused on any site: a page with a NUL byte or an ESC byte (ISO-2022-JP's escapes,
+  which can hide a word from every byte), one the parser fails on, and one with no reading by a browser that runs
+  scripts. On a site with a pigeonhole, on any page, also: a form in a select; a template holding a form's tag,
+  `formaction`, a mark, a `srcdoc` or a noscript tag; a frame's `srcdoc` holding a form's tag, `formaction`, a mark or
+  another `srcdoc` (a browser shows it as a page of the site's own); and a file a browser reads as XML whose DOCTYPE
+  declares things of its own, that isn't UTF-8, or that the XML parser can't read to its end (and on that tree, a mark
+  or anything that sends to the path). On a page with a marked form, also: a form opened while another is open, a form
   whose element ends before its `</form>` (opened in an element that ends first or in a table, or never closed), a
   `</form>` in a select or in svg or math, a select holding more than options, and a form or template tag where the
   check can't confirm how the parser read it. No hand-written reading of markup is to be added: the markers locate, the
@@ -241,7 +243,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ```sh
 composer install && vendor/bin/phpunit      # 849 tests
 node --test tests/*.test.js                 # 80 tests
-bash tests/check-site.test.sh               # 796
+bash tests/check-site.test.sh               # 812
 bash tests/new.test.sh                      # 381
 bash tests/publish.test.sh                  # 1439 (slow: several minutes)
 bash tests/adapter.test.sh                  # 2281 (slow: several minutes)

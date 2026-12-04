@@ -114,7 +114,8 @@ function controls(form) {
 }
 
 // Whether an element is shown: the forms plugin hides a field its conditional logic leaves out, and such a field is not
-// checked or sent. A browser older than checkVisibility gives a shown element at least one box.
+// checked or sent (checkFields: by its container when it has one). A browser older than checkVisibility gives a shown
+// element at least one box.
 const shown = (element) =>
   typeof Element.prototype.checkVisibility === "function" ? call("checkVisibility", element) : call("getClientRects", element).length > 0;
 
@@ -173,12 +174,14 @@ let messages = 0;
 function sayProblems(form, page, description, problems, named, undo) {
   let first = null;
   for (const { field, says } of problems) {
-    const elements = inputsOf(field).flatMap((name) => named.get(name) || []).filter(shown);
+    const container = field.container ? byId(form, field.container) : null;
+    // the field's inputs: every one in a container (which was shown, or there would be no problem), else those shown
+    const inputs = inputsOf(field).flatMap((name) => named.get(name) || []);
+    const elements = container ? inputs : inputs.filter(shown);
     const message = onPage("createElement", page, "div");
     call("setAttribute", message, "id", `offprint-form-message-${++messages}`);
     if (description.marks) call("setAttribute", message, "class", description.marks.message);
     message.textContent = description.says[says];
-    const container = field.container ? byId(form, field.container) : null;
     if (container) {
       const label = field.message_at === "after-label" ? call("querySelector", container, "label, legend") : null;
       if (label) call("after", label, message);
@@ -210,12 +213,14 @@ const pigeonhole = (config) =>
 
 // Sends what FORM holds, as DESCRIPTION (the page's JSON for it, as it came) says. CONFIG is the page's pigeonhole
 // block; STARTED is when the visitor first touched the form (milliseconds). One form at a time: a second press, of this
-// form or another, while one is being sent does nothing, so no form's values can go under another's description. What
-// the last press put on the form (its messages and marks) is taken away first.
+// form or another, while one is being sent does nothing, so no form's values can go under another's description. And a
+// form once taken is never sent again: a redirect leaves it on the page until the browser has gone. What the last press
+// put on the form (its messages and marks) is taken away first.
 const pressed = new WeakMap();
+const sentForms = new WeakSet();
 let sendingForm = false;
 export async function submitForm(form, description, config, started) {
-  if (sendingForm) return;
+  if (sendingForm || sentForms.has(form)) return;
   const page = typeof document === "object" ? document : form.ownerDocument;
   for (const undo of (pressed.get(form) || []).reverse()) undo();
   const undo = [];
@@ -237,7 +242,11 @@ export async function submitForm(form, description, config, started) {
   if (!to && !confirmation) return failed();
 
   const named = controls(form);
-  const { values, problems } = checkFields(description, (name) => reading(named.get(name)));
+  const container = (id) => {
+    const element = byId(form, id);
+    return element ? shown(element) : null;
+  };
+  const { values, problems } = checkFields(description, (name) => reading(named.get(name)), container);
   if (problems.length > 0) return sayProblems(form, page, description, problems, named, undo);
   const hp = named.get("offprint_hp");
   const fields = formFields(description, values, hp ? hp[0].value : "", (Date.now() - started) / 1000);
@@ -260,6 +269,7 @@ export async function submitForm(form, description, config, started) {
   sendingForm = false;
   // Not taken: the form stays as it was typed, and says so.
   if (!taken) { line.textContent = says.failed; return; }
+  sentForms.add(form);
   line.textContent = "";
   if (to) { page.location.assign(to); return; }
   call("setAttribute", form, "hidden", "");

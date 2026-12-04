@@ -57,8 +57,12 @@ function all( node, selector ) {
 	return [ ...descendants( node ) ].filter( ( e ) => parts.some( ( p ) => p( e ) ) );
 }
 
-// Whether an element is shown: neither it nor anything around it has shown = false.
+// Whether an element is shown: neither it nor anything around it has shown = false. An element whose own seen is set
+// reads as that, whatever is around it: a test of what is judged by the element alone.
 function visible( element ) {
+	if ( element.seen !== undefined ) {
+		return element.seen;
+	}
 	for ( let n = element; n && n instanceof FakeElement; n = n.parentNode ) {
 		if ( n.shown === false ) {
 			return false;

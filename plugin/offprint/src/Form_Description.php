@@ -214,6 +214,13 @@ final class Form_Description
         if (!in_array($type, self::TYPES, true)) {
             return "a field's type is not one this Offprint knows";
         }
+        // A choice of several is sent as its inputs, each under its own name, as a string (a set of checkboxes, each
+        // printed under a name of its own). One name for several choices (a list that takes more than one, or checkboxes
+        // that share a name) would send one string for all of them, and the visitor would be told it was sent: such a
+        // form waits for a contract that sends a list.
+        if ($type === 'any-of' && $one) {
+            return 'a choice of several has one name, not its inputs';
+        }
         if (array_key_exists('required', $f) && !is_bool($f['required'])) {
             return "a field's required is not true or false";
         }
@@ -235,8 +242,9 @@ final class Form_Description
             return 'a field has a min or max its type does not take';
         }
         if (array_key_exists('options', $f)) {
-            // A choice of one input (a drop-down, a list) names its options; a choice of several inputs is its inputs.
-            if (!$one || ($type !== 'one-of' && $type !== 'any-of')) {
+            // A choice of one, of one input (a drop-down, radio buttons that share a name), names its options; a choice
+            // of several is its inputs, and has none.
+            if (!$one || $type !== 'one-of') {
                 return 'a field has options it does not take';
             }
             $options = $f['options'];

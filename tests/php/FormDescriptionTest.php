@@ -98,7 +98,7 @@ final class FormDescriptionTest extends TestCase
             ['name' => 'input_6', 'label' => 'How many', 'type' => 'number', 'min' => -2.5, 'max' => 10],
             ['name' => 'input_7', 'label' => 'Topic', 'type' => 'one-of', 'required' => false],
             ['inputs' => ['input_8.1', 'input_8.2'], 'label' => 'Topics', 'type' => 'any-of', 'required' => true],
-            ['name' => 'input_9', 'label' => 'Topics again', 'type' => 'any-of', 'options' => array_map('strval', range(1, 500))],
+            ['name' => 'input_9', 'label' => 'Topic again', 'type' => 'one-of', 'options' => array_map('strval', range(1, 500))],
             ['name' => 'input_10', 'label' => '', 'type' => 'check', 'required' => true],
             ['inputs' => ['input_11', 'input_11_2'], 'label' => 'Email, again', 'type' => 'same-as', 'container' => 'a:b.c-d_e'],
         ]);
@@ -238,6 +238,9 @@ final class FormDescriptionTest extends TestCase
             'an option that is a number' => [self::with(['fields', 3, 'options'], ['a', 2]), "a field's options are not 1 to 500 strings"],
             'an option that is not UTF-8' => [self::with(['fields', 3, 'options'], ["\xFF"]), "a field's options are not 1 to 500 strings"],
             'options as an object' => [self::with(['fields', 3, 'options'], ['x' => 'a']), "a field's options are not 1 to 500 strings"],
+            // a choice of several is sent one string a name: one name for several choices would send only one of them
+            'a choice of several with one name' => [self::with(['fields', 3], ['name' => 'colours', 'label' => 'Colours', 'type' => 'any-of', 'options' => ['red', 'blue']]), 'a choice of several has one name, not its inputs'],
+            'a choice of several with one name and no options' => [self::with(['fields', 3], ['name' => 'colours', 'label' => 'Colours', 'type' => 'any-of']), 'a choice of several has one name, not its inputs'],
             'options on a choice of several inputs' => [self::with(['fields', 3], ['inputs' => ['input_5.1', 'input_5.2'], 'label' => 'T', 'type' => 'any-of', 'options' => ['a']]), 'a field has options it does not take'],
             'a container too long' => [self::with(['fields', 0, 'container'], 'f' . str_repeat('a', 81)), "a field's container is not an id"],
             'a container with a space' => [self::with(['fields', 0, 'container'], 'field 1'), "a field's container is not an id"],

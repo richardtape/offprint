@@ -34,7 +34,8 @@ export function inputsOf(field) {
 
 // Whether DESCRIPTION is one the script can use: an object of contract 1, its form named, each field of a type it
 // knows with names that are names, its container an id and its marks class names, the words for every problem, and a
-// confirmation it can show. Form_Description.php holds it to all of this and more, and bin/check-site holds the page to
+// confirmation it can show. A choice of several is made of its inputs: the script sends one string a name, so one name
+// for several choices would send only one of them (options are a choice of one's). Form_Description.php holds it to all of this and more, and bin/check-site holds the page to
 // that; a description that is anything else here is not used at all, and the form is not sent.
 export function usable(description) {
   const d = description;
@@ -45,9 +46,10 @@ export function usable(description) {
     if (!isObject(field) || !TYPES.includes(field.type)) return false;
     const inputs = inputsOf(field);
     if (!inputs || !inputs.every((name) => matches(NAME, name))) return false;
+    if (field.type === "any-of" && own(field, "name")) return false;
     names += inputs.length;
     if (own(field, "container") && !matches(ID, field.container)) return false;
-    if (own(field, "options") && !(Array.isArray(field.options) && field.options.every((o) => typeof o === "string"))) return false;
+    if (own(field, "options") && !(field.type === "one-of" && Array.isArray(field.options) && field.options.every((o) => typeof o === "string"))) return false;
     if (["min", "max"].some((key) => own(field, key) && !Number.isFinite(field[key]))) return false;
   }
   if (names > MOST_NAMES) return false;
@@ -111,18 +113,27 @@ function wrong(field, value) {
 // What the visitor typed, checked against DESCRIPTION (usable). READ(name) gives what the form holds under a name:
 // { value, checked (true or false for a checkbox, else null), shown }, or null when the form has no element of that
 // name; it is asked of the described names only, so nothing else the form holds (a forms plugin's own hidden inputs)
-// is ever read, let alone sent. VALUES is name to text, cleaned as the transport cleans (a text field's many lines,
-// every other one line), for each described input that is shown and has something (a checkbox only when checked).
-// PROBLEMS is each field that fails, with the key of its words, in the description's order. A field none of whose
-// inputs is shown (the forms plugin's conditional logic hid it) is neither checked nor sent.
-export function checkFields(description, read) {
-  const values = {};
+// is ever read, let alone sent. CONTAINER(id) says whether the form's element of that id is shown (true or false), or
+// null when the form has none. VALUES is name to text, cleaned as the transport cleans (a text field's many lines,
+// every other one line), for each described input of a shown field that has something (a checkbox only when checked).
+// PROBLEMS is each field that fails, with the key of its words, in the description's order.
+//
+// A field that is not shown (the forms plugin's conditional logic hid it) is neither checked nor sent. What that logic
+// hides is a field's container, so a field with one is shown when its container is, whatever its inputs' own boxes
+// say: a checkbox styled away behind its label is ticked by the visitor all the same. A field with no container (or
+// one the form doesn't have) is shown when any of its inputs is.
+//
+// VALUES has no prototype: a name is a name, and one such as __proto__ is kept and sent like any other.
+export function checkFields(description, read, container = () => null) {
+  const values = Object.create(null);
   const problems = [];
   for (const field of description.fields) {
+    const shown = own(field, "container") ? container(field.container) : null;
+    if (shown === false) continue;
     const got = [];
     for (const name of inputsOf(field)) {
       const r = read(name);
-      if (!r || !r.shown) continue;
+      if (!r || (shown === null && !r.shown)) continue;
       const value = r.checked === false ? "" : field.type === "text" ? lines(r.value) : oneLine(r.value);
       got.push(value);
       if (value !== "") values[name] = value;
@@ -139,7 +150,9 @@ export function checkFields(description, read) {
 }
 
 // The fields of a form's submission (the envelope's, lib/pigeonhole.php's order): which form, the field no person
-// sees, the seconds since the form was first touched, and the values.
+// sees, the seconds since the form was first touched, and the values (copied to an object with no prototype, as
+// checkFields makes them, so no name is lost on the way).
 export function formFields(description, values, hp, elapsedSeconds) {
-  return { handler: description.handler, form: description.form, hp: hidden(hp), elapsed: count(Math.floor(elapsedSeconds)), values };
+  const sent = Object.assign(Object.create(null), values);
+  return { handler: description.handler, form: description.form, hp: hidden(hp), elapsed: count(Math.floor(elapsedSeconds)), values: sent };
 }

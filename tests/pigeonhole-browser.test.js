@@ -25,8 +25,8 @@ const RECOVERY = 'age1lcn5lw0px559ch6rctd5wj8t27d7vqasc0xd4wl85f48zlth75nsru089h
 // The built files, as committed. A change to either that nobody looked at fails here: build again
 // (pigeonhole/browser/build.sh), read what changed, run tests/pigeonhole-real.sh, then put the new hashes here.
 const HASHES = {
-	'pigeonhole.js': '43b0dbf21660d7a81477fcfb88672407d4b3e6deb28c25ed68f8fe8dbb339e16',
-	'pigeonhole-loader.js': 'c3538be73cc1f690406f36ae09b1b4325473ca8b2c269e19ae7b2e53abc2ac28',
+	'pigeonhole.js': 'fd32dcc52bf7849555f0c04df970309a9024766bce104c8d7509a2bdd91c641c',
+	'pigeonhole-loader.js': 'cb44c62ae8dc53412693e15d0e14ada272babe46a98a66e63f50cb8bdad6d2e1',
 };
 
 const transport = () => import( path.join( SRC, 'transport.js' ) );
@@ -393,6 +393,10 @@ const DESCRIPTION = {
 };
 const FORM_CONFIG = { path: '/_pigeonhole', recipients: [ DAILY ], bits: 8 };
 
+// An object as JSON writes it: values are made with no prototype (so a name such as __proto__ is a name like any
+// other), and are compared as what is sent.
+const asSent = ( o ) => JSON.parse( JSON.stringify( o ) );
+
 // What read(name) answers for a table of name to value ('text', or { value, checked, shown }); it notes each name asked.
 function reads( table ) {
 	const asked = [];
@@ -461,18 +465,59 @@ test( 'form: a field that is not shown is neither checked nor sent; shown again,
 	const { checkFields } = await forms();
 	const hidden = checkFields( DESCRIPTION, reads( { input_1: { value: '', shown: false }, input_2: { value: 'x@example.com', shown: false }, input_3: 'hi' } ) );
 	assert.deepStrictEqual( hidden.problems, [] );
-	assert.deepStrictEqual( hidden.values, { input_3: 'hi' } );
+	assert.deepStrictEqual( asSent( hidden.values ), { input_3: 'hi' } );
 	const shown = checkFields( DESCRIPTION, reads( { input_1: '', input_2: 'x@example.com', input_3: 'hi' } ) );
 	assert.deepStrictEqual( shown.problems.map( ( p ) => p.says ), [ 'required' ] );
-	assert.deepStrictEqual( shown.values, { input_2: 'x@example.com', input_3: 'hi' } );
+	assert.deepStrictEqual( asSent( shown.values ), { input_2: 'x@example.com', input_3: 'hi' } );
 	// a field of several inputs: only the inputs shown are read; with none shown, the field is not checked
 	const topics = { ...DESCRIPTION, fields: [ { inputs: [ 'b.1', 'b.2' ], label: 'B', type: 'any-of', required: true } ] };
 	const none = { 'b.1': { value: 'x', checked: true, shown: false }, 'b.2': { value: 'y', checked: false, shown: false } };
-	assert.deepStrictEqual( checkFields( topics, reads( none ) ), { values: {}, problems: [] } );
+	assert.deepStrictEqual( asSent( checkFields( topics, reads( none ) ) ), { values: {}, problems: [] } );
 	const half = { 'b.1': { value: 'x', checked: true, shown: false }, 'b.2': { value: 'y', checked: false } };
 	assert.deepStrictEqual( checkFields( topics, reads( half ) ).problems.map( ( p ) => p.says ), [ 'required' ] );
 	// and a field the page has no element for is as one not shown: the forms plugin checks it again when it is collected
-	assert.deepStrictEqual( checkFields( topics, reads( {} ) ), { values: {}, problems: [] } );
+	assert.deepStrictEqual( asSent( checkFields( topics, reads( {} ) ) ), { values: {}, problems: [] } );
+} );
+
+test( 'form: a field with a container is shown when its container is, whatever its inputs\' own boxes say', async () => {
+	const { checkFields } = await forms();
+	const agree = { ...DESCRIPTION, fields: [ { name: 'agree', label: 'I agree', type: 'check', required: true, container: 'field_3_5' } ] };
+	const asked = [];
+	const container = ( shown ) => ( id ) => { asked.push( id ); return shown; };
+	// a checkbox styled away behind its label: its own box is not shown, its container is
+	const styled = ( checked ) => reads( { agree: { value: 'yes', checked, shown: false } } );
+	assert.deepStrictEqual( checkFields( agree, styled( false ), container( true ) ).problems.map( ( p ) => p.says ), [ 'required' ] );
+	assert.deepStrictEqual( asSent( checkFields( agree, styled( true ), container( true ) ).values ), { agree: 'yes' } );
+	assert.deepStrictEqual( asked, [ 'field_3_5', 'field_3_5' ] );
+	// the container hidden (the forms plugin's conditional logic): not checked, not sent, though the input reads as shown
+	assert.deepStrictEqual( asSent( checkFields( agree, reads( { agree: { value: 'yes', checked: false } } ), container( false ) ) ), { values: {}, problems: [] } );
+	assert.deepStrictEqual( asSent( checkFields( agree, reads( { agree: { value: 'yes', checked: true } } ), container( false ) ) ), { values: {}, problems: [] } );
+	// a container the form doesn't have (null), or no way to ask: judged by the inputs, as a field with no container is
+	assert.deepStrictEqual( asSent( checkFields( agree, styled( true ), container( null ) ) ), { values: {}, problems: [] } );
+	assert.deepStrictEqual( asSent( checkFields( agree, styled( true ) ) ), { values: {}, problems: [] } );
+	assert.deepStrictEqual( asSent( checkFields( agree, reads( { agree: { value: 'yes', checked: true } } ), container( null ) ).values ), { agree: 'yes' } );
+} );
+
+test( 'form: a field named __proto__ is a name like any other, sent and taken', async () => {
+	const { checkFields, formFields } = await forms();
+	const { envelope, padded, FORM_BYTES } = await transport();
+	const d = { ...DESCRIPTION, fields: [ { name: '__proto__', label: 'P', type: 'line', required: true }, { name: 'b', label: 'B', type: 'line' } ] };
+	const table = new Map( [ [ '__proto__', 'typed' ], [ 'b', 'x' ] ] );
+	const read = ( name ) => ( table.has( name ) ? { value: table.get( name ), checked: null, shown: true } : null );
+	const { values, problems } = checkFields( d, read );
+	assert.deepStrictEqual( problems, [] );
+	assert.strictEqual( Object.hasOwn( values, '__proto__' ), true );
+	assert.strictEqual( values.__proto__, 'typed' );
+	const fields = formFields( d, values, '', 5 );
+	assert.strictEqual( Object.hasOwn( fields.values, '__proto__' ), true );
+	const plain = padded( envelope( 'form', fields, { page: '/contact/' } ), FORM_BYTES );
+	assert.ok( new TextDecoder().decode( plain ).includes( '"values":{"__proto__":"typed","b":"x"}' ) );
+	const r = macCheck( plain );
+	assert.strictEqual( r.status, 0, r.err );
+	assert.ok( r.out.includes( '"values":{"__proto__":"typed","b":"x"}' ), r.out );
+	// and empty, it is asked for
+	table.set( '__proto__', '' );
+	assert.deepStrictEqual( checkFields( d, read ).problems.map( ( p ) => p.says ), [ 'required' ] );
 } );
 
 test( 'form: values are cleaned as the transport cleans them, and nothing undescribed is read', async () => {
@@ -484,7 +529,7 @@ test( 'form: values are cleaned as the transport cleans them, and nothing undesc
 	} );
 	const { values, problems } = checkFields( DESCRIPTION, read );
 	assert.deepStrictEqual( problems, [] );
-	assert.deepStrictEqual( values, { input_1: 'Ada Lovelace', input_2: 'ada@example.com', input_3: 'one\r\ntwo\n\tthree', 'input_4.1': 'news' } );
+	assert.deepStrictEqual( asSent( values ), { input_1: 'Ada Lovelace', input_2: 'ada@example.com', input_3: 'one\r\ntwo\n\tthree', 'input_4.1': 'news' } );
 	assert.deepStrictEqual( read.asked, [ 'input_1', 'input_2', 'input_3', 'input_4.1', 'input_4.2' ], 'only the described names are read' );
 	// a text of many lines keeps its line ends; what lib/pigeonhole.php refuses in a form's value goes: a line or
 	// paragraph separator becomes a line end, a character that turns the direction of the text a space
@@ -512,7 +557,7 @@ test( 'form: a submission\'s fields, padded to a form\'s size, are what the Mac\
 	assert.strictEqual( plain.length, 32768 );
 	const r = macCheck( plain );
 	assert.strictEqual( r.status, 0, r.err );
-	assert.deepStrictEqual( JSON.parse( r.out ).fields, fields );
+	assert.deepStrictEqual( JSON.parse( r.out ).fields, asSent( fields ) );
 	// a comment is padded to its own size still, and a form's fields too long for a form's are null
 	assert.strictEqual( padded( envelope( 'comment', {} ) ).length, PLAIN_BYTES );
 	assert.strictEqual( padded( envelope( 'form', { ...fields, values: { a: 'x'.repeat( 32768 ) } } ), FORM_BYTES ), null );
@@ -532,7 +577,11 @@ test( 'form: a description the script can use, and a redirect it can follow', as
 		[ 'a name that is not one', field( { name: 'input"] , *' } ) ], [ 'a name too long', field( { name: 'a'.repeat( 81 ) } ) ],
 		[ 'a name and inputs', field( { inputs: [ 'a', 'b' ] } ) ], [ 'inputs that are not names', { ...DESCRIPTION, fields: [ { inputs: [ 'a', 'b c' ], type: 'any-of' } ] } ],
 		[ 'a type it does not know', field( { type: 'file' } ) ], [ 'a container that is not an id', field( { container: '#x, body' } ) ],
-		[ 'options that are not text', field( { type: 'one-of', options: [ 1 ] } ) ], [ 'a max that is not a number', field( { max: '5' } ) ],
+		// a choice of several is made of its inputs, each sent under its own name: one name for several would send one
+		[ 'a choice of several with one name', { ...DESCRIPTION, fields: [ { name: 'colours', type: 'any-of', options: [ 'red', 'blue' ] } ] } ],
+		[ 'a choice of several with one name and no options', { ...DESCRIPTION, fields: [ { name: 'colours', type: 'any-of' } ] } ],
+		[ 'options that are not text', field( { type: 'one-of', options: [ 1 ] } ) ],
+		[ 'options on a line', field( { options: [ 'a' ] } ) ], [ 'a max that is not a number', field( { max: '5' } ) ],
 		[ 'more than 200 names', { ...DESCRIPTION, fields: Array.from( { length: 101 }, ( _, i ) => ( { inputs: [ `a${ i }`, `b${ i }` ], type: 'any-of' } ) ) } ],
 		[ 'no says', without( DESCRIPTION, 'says' ) ], [ 'a say missing', { ...DESCRIPTION, says: without( SAYS, 'failed' ) } ],
 		[ 'a say that is not text', { ...DESCRIPTION, says: { ...SAYS, long: 5 } } ],
@@ -755,6 +804,7 @@ test( 'built: a description the script can\'t use sends nothing, and says it fai
 	for ( const [ why, d, words ] of [
 		[ 'another contract', { ...DESCRIPTION, contract: 2 }, SAYS.failed ],
 		[ 'a name that is not one', { ...DESCRIPTION, fields: [ { ...DESCRIPTION.fields[ 0 ], name: 'input_1"], *' } ] }, SAYS.failed ],
+		[ 'a choice of several with one name', { ...DESCRIPTION, fields: [ { name: 'input_1', type: 'any-of', options: [ 'Ada' ] } ] }, SAYS.failed ],
 		[ 'no words at all', { contract: 1 }, null ],
 		[ 'not an object', null, null ],
 	] ) {
@@ -814,6 +864,60 @@ test( 'built: a form printed twice on a page finds its own containers and its ow
 	assert.strictEqual( two.confirmation.hasAttribute( 'hidden' ), false, 'its own confirmation is shown' );
 	assert.strictEqual( one.confirmation.hasAttribute( 'hidden' ), true, 'not the first copy\'s' );
 	assert.strictEqual( one.form.hasAttribute( 'hidden' ), false );
+} );
+
+// The smallest form of a field styled away: a checkbox not shown itself, behind its label, in a container that is.
+function agreePage( checked ) {
+	const { h } = dom;
+	const box = h( 'input', { type: 'checkbox', name: 'agree', value: 'yes', style: 'display:none', ...( checked ? { checked: '' } : {} ) } );
+	box.shown = false;
+	const container = h( 'p', { id: 'field_3_5' }, box, h( 'label', {}, 'I agree' ) );
+	const form = h( 'form', { 'data-offprint-form': 'my-forms:3' }, container, h( 'button', { type: 'submit' }, 'Send' ) );
+	const doc = dom.page( form, h( 'div', { hidden: '', 'data-offprint-form-confirmation': 'my-forms:3' } ) );
+	return { doc, form, box, container };
+}
+const AGREE = { ...DESCRIPTION, fields: [ { name: 'agree', label: 'I agree', type: 'check', required: true, container: 'field_3_5' } ] };
+
+test( 'built: a field whose input is styled away but whose container is shown is checked, and sent', async () => {
+	const { submitForm } = await built();
+	const unticked = agreePage( false );
+	await onPage( unticked.doc, 204, async ( calls ) => {
+		await submitForm( unticked.form, AGREE, FORM_CONFIG, Date.now() - 5000 );
+		assert.strictEqual( calls.length, 0, 'required, and not given' );
+	} );
+	assert.strictEqual( messages( unticked.container ).length, 1 );
+	assert.strictEqual( messages( unticked.container )[ 0 ].textContent, SAYS.required );
+	assert.strictEqual( unticked.box.getAttribute( 'aria-invalid' ), 'true' );
+	const ticked = agreePage( true );
+	await onPage( ticked.doc, 204, async ( calls ) => {
+		await submitForm( ticked.form, AGREE, FORM_CONFIG, Date.now() - 5000 );
+		assert.strictEqual( calls.length, 1, 'sent' );
+	} );
+	assert.strictEqual( ticked.form.hasAttribute( 'hidden' ), true );
+} );
+
+test( 'built: a field whose container is not shown is not checked, though its input alone reads as shown', async () => {
+	const { submitForm } = await built();
+	const p = agreePage( false );
+	p.container.shown = false;
+	p.box.seen = true;   // its own box, as the page gives it
+	await onPage( p.doc, 204, async ( calls ) => {
+		await submitForm( p.form, AGREE, FORM_CONFIG, Date.now() - 5000 );
+		assert.strictEqual( calls.length, 1 );
+	} );
+	assert.strictEqual( messages( p.doc ).length, 0 );
+} );
+
+test( 'built: a form taken, whose confirmation is a redirect, is not sent again while the browser goes', async () => {
+	const { submitForm } = await built();
+	const p = contactPage();
+	const d = { ...DESCRIPTION, confirmation: { type: 'redirect', to: '/thanks/' } };
+	await onPage( p.doc, 204, async ( calls ) => {
+		await submitForm( p.form, d, FORM_CONFIG, Date.now() - 42000 );
+		await submitForm( p.form, d, FORM_CONFIG, Date.now() - 42000 );
+		assert.strictEqual( calls.length, 1 );
+	} );
+	assert.deepStrictEqual( p.doc.assigned, [ 'https://www.example.com/thanks/' ] );
 } );
 
 // ---- the loader, as a page runs it -------------------------------------------------------------------------------------
@@ -921,6 +1025,38 @@ test( 'loader: the comment form and each described form are wired, each to its o
 		assert.strictEqual( call( p.comment )[ 0 ], 'submit' );
 		assert.strictEqual( globalThis.offprintLoads, 1 );
 		assert.strictEqual( calls.filter( ( c ) => c[ 1 ] === p.nine ).length, 0 );
+	} finally {
+		undo();
+	}
+} );
+
+test( 'loader: one form printed twice shares its description, and each copy sends itself', async () => {
+	const { h } = dom;
+	const first = h( 'form', { method: 'dialog', 'data-offprint-form': 'my-forms:3' }, h( 'input', { name: 'input_1' } ) );
+	const second = h( 'form', { method: 'dialog', 'data-offprint-form': 'my-forms:3' }, h( 'input', { name: 'input_1' } ) );
+	const doc = dom.page( first, second, h( 'script', { type: 'application/json', id: 'offprint-pigeonhole' }, JSON.stringify( CONFIG ) ),
+		h( 'script', { type: 'application/json', class: 'offprint-form', 'data-offprint-form': 'my-forms:3' }, JSON.stringify( DESCRIPTION ) ) );
+	const { calls, undo } = await runLoader( doc );
+	try {
+		dom.fire( second, 'submit' );
+		dom.fire( first, 'submit' );
+		assert.ok( await until( () => calls.length === 2 ) );
+		assert.deepStrictEqual( calls.map( ( c ) => c[ 0 ] ), [ 'submitForm', 'submitForm' ] );
+		assert.deepStrictEqual( new Set( calls.map( ( c ) => c[ 1 ] ) ), new Set( [ first, second ] ), 'each its own form' );
+		assert.deepStrictEqual( calls[ 0 ][ 2 ], DESCRIPTION );
+		assert.deepStrictEqual( calls[ 1 ][ 2 ], DESCRIPTION );
+	} finally {
+		undo();
+	}
+} );
+
+test( 'loader: when sending a form fails in the script itself, the form says so in its own words', async () => {
+	const p = loaderPage();
+	const { undo } = await runLoader( p.doc, 'export const submit = () => {}; export const submitForm = async () => { throw new Error( "broken" ); };' );
+	try {
+		dom.fire( p.seven, 'submit' );
+		assert.ok( await until( () => status( p.seven ) ) );
+		assert.strictEqual( status( p.seven ).textContent, 'Form 7 failed.' );
 	} finally {
 		undo();
 	}

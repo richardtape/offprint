@@ -83,7 +83,8 @@ for (const each of ready ? findAll(`form[${MARK}]`) : []) {
 // Every marked form's submit is stopped here, on the document, in the capture phase: before any listener on the form
 // sees it. A forms plugin's own script listens on its form, and would cancel the event and submit the form itself;
 // nothing would leave the browser (its method is "dialog"), but nothing would be sent either. Stopped first, whether the
-// form is wired or not; only then is a wired one sent, as its own description says.
+// form is wired or not; only then is a wired one sent, as its own description says. If the script can't be loaded, or
+// sending fails in it, the form says so in its own words.
 on(document, "submit", (event) => {
   const target = event.target;
   if (!(target instanceof Element) || !Element.prototype.matches.call(target, `form[${MARK}]`)) return;
@@ -91,12 +92,11 @@ on(document, "submit", (event) => {
   event.stopPropagation();
   const each = wired.get(target);
   if (!each) return;
-  each.touch().then(
-    (module) => module.submitForm(target, each.state.description, config, each.state.started),
-    () => {
+  each.touch()
+    .then((module) => module.submitForm(target, each.state.description, config, each.state.started))
+    .catch(() => {
       script = null;
       const words = each.state.description.says && each.state.description.says.failed;
       if (typeof words === "string") say(target, words);
-    },
-  );
+    });
 }, true);

@@ -386,7 +386,11 @@ The spool is `~/Library/Application Support/Offprint/pigeonhole/NAME/spool/` (`O
 `~/Library/Application Support/Offprint`), never in the site folder. Beside it, `done/` holds what WordPress took
 (emptied of files over 30 days old) and `rejected/` what was refused, each with a `.why` file saying why in one line.
 Nothing is ever dropped. A submission WordPress doesn't answer for stays in the spool and the run goes on to the next;
-after two such in a row the run stops, and the next run tries again.
+after two such in a row the run stops, and the next run tries again. But every run opens and checks what waits again,
+and a submission sent more than 30 days before (by its sender's clock) is refused then: one left in the spool that
+long, a comment never opened or a form waiting as `unhandled` or for an answer, goes to `rejected/` ("it was sent more
+than 30 days ago") on the first collection after, kept, encrypted, and no longer taken. Nothing the tool says while it
+waits names that deadline.
 
 ### What the Mac tells WordPress, and you
 
@@ -400,9 +404,9 @@ two), and a file of neither size is in neither count.
   what waits `waiting_comments` and `waiting_forms`; and `reason`, one word for why it failed.
 - `var/pigeonhole.json`, after each collection: `collected_at`; for comments `imported` and `spam`; for forms `forms`
   (taken, held), `forms_spam`, `forms_problem` (kept, though they did not pass the form's own checks) and `unhandled`
-  (left in the spool: no active plugin answers for the form); for either `already`, `canaries`, `rejected`,
-  `damaged` and `failed`; and `waiting`, `waiting_comments` and `waiting_forms`. A file an older Offprint wrote,
-  without the newer counts, is read with each of them 0.
+  (left in the spool, for 30 days from its sending: no active plugin answers for the form); for either `already`,
+  `canaries`, `rejected`, `damaged` and `failed`; and `waiting`, `waiting_comments` and `waiting_forms`. A file an older
+  Offprint wrote, without the newer counts, is read with each of them 0.
 - The admin bar: "Comments: 3 have arrived on the Mac and wait to be checked." when only comments wait, and
   "Comments and forms: 2 comments and 1 form submission have arrived on the Mac and wait to be checked." when forms
   are among them; beside its title, "3 comments to check", or "3 to check" with forms among them. After a collection
@@ -559,7 +563,10 @@ form that posts, as of any).
   scripts. The integration prints its fields and the `</form>` after it. It comes back `''` for anything but one whole
   opening form tag with nothing before or after it; for a handler or a form that is not a name; for a form this page
   has said it does not show (or whose description was dropped); and in a feed. Given `''`, an integration prints
-  nothing of the form.
+  nothing of the form. A description it gave before stays on the page all the same (`Forms::form_tag()` forgets
+  nothing, and the footer prints every form described), and `bin/check-site` then refuses the publish: the page
+  "carries a description of a form (HANDLER:FORM) that is not on the page". So hand in one whole opening form tag,
+  and put a form you can't show through `offprint_form_unsupported` instead, which the export only warns of.
 - `apply_filters('offprint_form_confirmation', $html, $handler, $form)`: what a form whose confirmation is a message
   shows once it is sent. It comes back inside `<div hidden data-offprint-form-confirmation="HANDLER:FORM">`, to be
   printed on the page; the script shows the first such element after the form (else the first on the page) in the
@@ -574,7 +581,8 @@ And two more:
 - `apply_filters('offprint_export_addresses', array())`, on every export, with a pigeonhole or not (`Seeds.php`):
   addresses of files of the plugin's own that no page names, such as those its script loads as it runs. Each is kept
   only when it is a whole address on the site's own origin (given as WordPress gives it there, on the local address;
-  it is written on the public one), with no space or control character; each once, at most 2000. Each is then fetched
+  it is written on the public one), with no byte from 0 to 32 (the ASCII controls and space) and no DEL; each once, at
+  most 2000. Each is then fetched
   as any starting address is, and one the export may not fetch is an error.
 - `apply_filters('offprint_import_form', null, $submission, $sorted)`, at a collection:
   [below](#the-import-the-filter-and-its-answers).
@@ -596,8 +604,11 @@ by `plugin/offprint/src/Form_Description.php`. Nothing in it is trusted, and one
     `any-of` (a choice of several), `check` (one checkbox) or `same-as` (two inputs that must match);
   - `required`: `true` or `false`;
   - `max`, for `line`, `text`, `email`, `url` and `tel`: a whole number of characters, 1 to 30000, and no `min`;
-    `min` and `max`, for `number`: any finite numbers. No other type has either;
-  - `options`, only for a `one-of` with a `name` (a drop-down, radio buttons that share a name): 1 to 500 strings;
+    `min` and `max`, for `number`: any finite numbers (a `min` above the `max` is taken, and then no number filled in
+    passes the script's check). No other type has either;
+  - `options`, only for a `one-of` with a `name` (a drop-down, radio buttons that share a name): 1 to 500 strings. A
+    `one-of` may be given as `inputs` too, and is then taken: the script sends every input of it that holds something,
+    and nothing checks that only one does;
   - an `any-of` is made of its `inputs`, each sent under its own name, and never of one `name`: one name for several
     choices (a list that takes more than one, checkboxes that share a name) would send one string for all of them, and
     such a description is dropped. A `same-as` has exactly two `inputs`;
@@ -661,10 +672,14 @@ the form itself). Then:
   settled first: a redirect whose path, as the browser reads it, is not on the page's own origin, or a message whose
   element is not on the page. So a visitor is never told "sent" by a page that then takes them elsewhere, or shows
   nothing.
-- It reads only the names the description gives, from the form's own inputs, selects and textareas: a forms plugin's
-  own hidden inputs are never read, let alone sent. A field is shown when its container is (a forms plugin's
-  conditional logic hides a field's container), whatever its inputs' own boxes say; one with no container, when any of
-  its inputs is. A field not shown is neither checked nor sent, nor is a name the form has no input of.
+- It reads only the names the description gives, from the form's own inputs, selects and textareas: an input the
+  description does not name is never read, let alone sent. A described name that several elements share is read as
+  `main.js`'s `reading()` reads it: the one chosen of a set of radio buttons, the one ticked of a set of checkboxes, and
+  otherwise the first element's value. So a hidden input before a checkbox of the same name (one way a form says "not
+  ticked") is what is sent, whatever the visitor did (read, not run). A field is shown when its container is (a
+  forms plugin's conditional logic hides a field's container), whatever its inputs' own boxes say; one with no
+  container, when any of its inputs is. A field not shown is neither checked nor sent, nor is a name the form has no
+  input of.
 - Each shown field is checked: `required` (nothing filled in), then by its type, `email` (no space, one `@`, a domain
   with a dot), `url` (a whole `http` or `https` address), `number` (digits, perhaps a sign and a decimal point, within
   `min` and `max`), `long` (more characters than `max`), `choice` (not one of `options`), `mismatch` (a `same-as`'s
@@ -680,7 +695,8 @@ the form itself). Then:
   chosen); the field no person sees; and the seconds since the form was first touched. It is padded to 32768 bytes (a
   form whose values come to more says `long`, and sends nothing), encrypted to the keys, given its proof of work, and
   posted to the path on the page's own origin.
-- One form is sent at a time on a page: a press of any form while one is being sent does nothing. Only the
+- One form made with the contract is sent at a time on a page: a press of any such form while one is being sent does
+  nothing (the comment form has its own turn, and can be sent at the same time). Only the
   pigeonhole's 204 is "sent": on anything else the form stays as it was typed, with its `failed` words. Once sent, a
   redirect takes the browser to its path, or the message is shown in the form's place and the form hidden. A form
   sent is not sent again from that page.
@@ -695,7 +711,8 @@ check writes with its keys in this order, whatever order they came in (so a line
 ```
 
 - `id`: 32 hex digits, made at random in the browser. The same id twice is one submission.
-- `ts`: when it was sent, in whole seconds. One sent more than 30 days before it is opened is refused; one more than
+- `ts`: when it was sent, in whole seconds. One sent more than 30 days before it is opened is refused (at every
+  collection, so this holds for one waiting in the spool too); one more than
   5 minutes ahead of the Mac's clock is dated when it was checked.
 - `page`: the path of the page it was sent from: a slash and not two, no control character, at most 500 bytes (else
   the browser sends `/`).
@@ -734,8 +751,9 @@ and no others, each of its type (a `ref` is an integer of 0 or more, never a num
 | the same, `'state' => 'problem'` | `imported REF problem` | to `done/`: kept, though it did not pass the form's own checks. Said on that run, with what to do, and the run ends `problem:` |
 | `['result' => 'already', 'ref' => REF]` | `already REF` | to `done/` (the plugin has this `id` already) |
 | `['result' => 'refused', 'why' => WHY]` | `refused WHY` | to `rejected/`, with `wordpress refused it: WHY` beside it |
-| `null`: nobody answered (the filter's own default) | `unhandled` | stays in the spool, counted on its own; the run goes on, and ends `problem:`, saying to activate the plugin that makes the form and collect again. It never stops a run |
-| anything else; or the integration throws, or exits | `no answer`, last, and why on standard error (exit 1) | stays in the spool, as a failure, and the run goes on to the next file; after two such in a row, WordPress is taken to be the trouble and the run stops |
+| `null`: nobody answered (the filter's own default) | `unhandled` | stays in the spool (for 30 days from its sending: then it is refused for its age, and goes to `rejected/`), counted on its own; the run goes on, and ends `problem:`, saying to activate the plugin that makes the form and collect again. It never stops a run |
+| anything else; or the integration throws, or ends the import's output buffer | `no answer`, last, and why on standard error (exit 1) | stays in the spool (for 30 days from its sending), as a failure, and the run goes on to the next file; after two such in a row, WordPress is taken to be the trouble and the run stops |
+| the integration exits while it is asked | `no answer`, last (printed as the process ends); nothing on standard error, and the process ends with the integration's own status | the same |
 
 `WHY` is 1 to 120 of `a` to `z`, `0` to `9`, space and `, : _ -`; anything else is no answer (it is not cleaned, as a
 comment's refusal is). What an integration prints while it is asked is dropped, and one that ends the import's output
@@ -772,6 +790,12 @@ names or containers with the form's own controls.
   know a form's fields, and the check does not compare the two: a described name the form doesn't have is never sent,
   and an input not described is never read.
 - Name to the export, through `offprint_export_addresses`, each file its script loads that no page names.
+- Make sure the forms plugin's own script sends nothing by itself. The loader stops only a marked form's `submit`; a
+  script that posts values on another event (a send bound to a button's click, "partial entries" or abandonment
+  tracking on a change, save and continue) would post what a visitor types, readable, to the site or anywhere else,
+  and the checks read what WordPress printed, not what a script does once loaded. The integration removes or switches
+  off whatever in its plugin posts or calls a server, and it is the integration's to know which of its plugin's
+  features do. Nothing in the tool guards against it.
 - At a collection, answer `offprint_import_form` for its own handler only, and check every value against its own form
   as the forms plugin checks a submission: sanitise each, and validate it. The tool holds the envelope's shape and
   nothing of what a value means: a value may be any text, under any name its pattern allows, names the form doesn't

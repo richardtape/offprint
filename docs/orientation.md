@@ -257,7 +257,14 @@ Check each is still true before relying on it or fixing it.
   to an imported comment when moderating is not linked on the static site: write it as a link. An email address or
   an `ftp` one in a comment's words stays as words. Comments made any other way are linked as WordPress always has.
 - Pigeonhole: a submission that WordPress, the check or the sorter fails on (not refuses) stays in the spool and is
-  tried again on every run, with a `problem:` line each time, until the owner moves it out by hand.
+  tried again on every run, with a `problem:` line each time, until the owner moves it out by hand, or until it is 30
+  days old (below).
+- Pigeonhole: every collection opens and checks again what waits in the spool, and `lib/pigeonhole.php` refuses a
+  submission sent more than 30 days before ("it was sent more than 30 days ago"). So anything left in the spool that
+  long, a comment fetched and never opened, a form waiting as `unhandled` or for an answer, goes to `rejected/` on the
+  first collection after its thirtieth day: kept, encrypted, and no longer taken by the tool. The tool's own words
+  while it waits (`bin/collect`'s line, the admin bar) name no deadline: they say to activate the plugin and collect
+  again. Whether a waiting submission should be spared the limit is undecided.
 - Pigeonhole: the import loads the site's plugins and theme (the owner's decision: a post type a plugin registers
   must take comments). So a plugin that sends new comments to a service of its own is handed imported ones too, and
   nothing warns the owner of it yet. `offprint setup-wp` names the plugins WordPress's image adds (one such service's
@@ -312,6 +319,26 @@ Check each is still true before relying on it or fixing it.
   `a@b`, a number written `1e5` or with a decimal comma, a web address without `https://`. Such a value can't be sent
   at all. They also pass what the forms plugin may refuse, which only the integration's own checks meet, at a
   collection.
+- Forms: the loader stops only a marked form's `submit`. A forms plugin's own script that sends values by itself on
+  another event (a send bound to a button's click, "partial entries" or abandonment tracking on a change, save and
+  continue) would post what a visitor types, readable, to the site's origin or anywhere else; the checks read what
+  WordPress printed, not what a script does once loaded. Meanwhile the contract helps that script load
+  (`offprint_export_addresses`). Switching such features off is the integration's, and nothing guards against it.
+- Forms: where a hidden input shares a name with a described control (`<input type="hidden" name="consent" value="0">`
+  before `<input type="checkbox" name="consent" value="1">`), `reading()` in `main.js` takes the first element's
+  value, so the visitor's tick is not what is sent (read, not run). To be settled before the first integration.
+- Forms: `Form_Description::checked()` takes a `one-of` given as `inputs` (the script then sends every input of it that
+  holds something) and a `number` whose `min` is above its `max` (no number filled in then passes).
+- Forms: a tag handed to `offprint_form_tag` that is not one whole opening form tag comes back `''`, but a description
+  given before it stays on the page, and `bin/check-site` refuses the publish with a line that blames the page ("carries
+  a description of a form ... that is not on the page"), where `offprint_form_unsupported` would have given a warning.
+- Forms: the import writes its answer's line straight to standard output (`WP_CLI::line`), while what a plugin printed
+  into an output buffer it opened before the import asked is flushed after it, as the process ends. The last line can
+  then be that output, and the answer is read as no answer: the file stays, and the next run is answered `already`
+  (by an integration that keeps the ids it took, as it must; read, not run; true of a comment's import before forms
+  too).
+- Forms: a site rolled back to a plugin copy older than forms answers a form `refused` (its import reads no more than a
+  comment's length, "it is longer than a submission"), so the form goes to `rejected/` rather than waiting.
 - Forms: a press that does nothing says nothing. A marked form with no description, or two, or on a page with no
   pigeonhole block, is not wired, and its submit is stopped without a word; so is a press while another form on the
   page is being sent, and a press of a form already sent.

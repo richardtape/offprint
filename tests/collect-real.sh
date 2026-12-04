@@ -38,7 +38,7 @@ cat > "$S/bin/docker" <<'STUB'
 [ "${1:-}" = compose ] || exit 0
 case "$*" in
   *" ps "*) printf 'wordpress\ndb\n'; exit 0 ;;
-  *" wp offprint import-submission "*) cat >> "$STUB_DIR/imported"; echo "imported 1 hold"; exit 0 ;;
+  *" wp offprint import-submission "*) cat >> "$STUB_DIR/imported"; echo "imported 1 hold"; exit 0 ;;   # (a comment's answer, and a form's)
 esac
 exit 99
 STUB
@@ -57,6 +57,14 @@ plain() {
     $d = ["v" => 1, "kind" => "comment", "id" => sprintf("%032x", (int) getenv("N")), "ts" => time() - 60, "page" => "/hello/",
       "fields" => ["post_id" => 4, "parent" => 0, "author" => "Zoë", "email" => "zoe@example.com", "url" => "", "content" => $argv[2], "hp" => "", "elapsed" => 42]];
     echo str_pad(offprint_pigeonhole_line($d), 8192, " ");' "$SRC/lib/pigeonhole.php" "$1" > "$tmp/plain"
+}
+# plain_form TEXT: an opened form's submission (the handler my-forms, its form 3), padded as the browser pads one, in $tmp/plain
+plain_form() {
+  N=$((N + 1))
+  N="$N" php -r 'require $argv[1];
+    $d = ["v" => 1, "kind" => "form", "id" => sprintf("%032x", (int) getenv("N")), "ts" => time() - 60, "page" => "/contact/",
+      "fields" => ["handler" => "my-forms", "form" => "3", "hp" => "", "elapsed" => 42, "values" => ["input_1" => "Zoë", "input_3" => $argv[2], "input_4" => ["news", "events"]]]];
+    echo str_pad(offprint_pigeonhole_line($d), 32768, " ");' "$SRC/lib/pigeonhole.php" "$1" > "$tmp/plain"
 }
 # into_spool FILE: FILE into the spool, under the name its bytes give it
 into_spool() { mv "$1" "$SP/$(php -r 'echo hash_file("sha256", $argv[1]);' "$1").age"; }
@@ -111,6 +119,16 @@ into_spool "$tmp/whole.age"
 collect "$daily"; t="the same file, whole"
 check "$t: exits 0" 0 "$code"
 check "$t: WordPress was handed it" 1 "$(grep -c MARKER-CUT "$S/imported")"
+
+plain_form "MARKER-FORM a message — with ünïcode & <b>markup</b>"
+age -r "$daily_pub" -r "$recovery_pub" -o "$tmp/form.age" "$tmp/plain"; rm -f "$tmp/plain"
+check "a form's submission, to both keys: the file is the size the store takes for one" 33066 "$(wc -c < "$tmp/form.age" | tr -d ' ')"
+into_spool "$tmp/form.age"; before="$(count "$B/done")"
+collect "$daily"; t="a form's submission, opened with the daily key"
+check "$t: exits 0" 0 "$code"
+check "$t: says where it is" "ok: 1 form submission is waiting for you in WordPress, among its form's entries." "$out"
+check "$t: WordPress was handed it, whole, as a form" 1 "$(grep -c '^{"v":1,"kind":"form",.*MARKER-FORM a message — with ünïcode & <b>markup</b>' "$S/imported")"
+check "$t: it is in done" "$((before + 1))" "$(count "$B/done")"
 
 check "no private key is in any file" "" "$(grep -rl 'AGE-SECRET-KEY-' "$tmp" 2> /dev/null)"
 check "nothing is left in the spool" 0 "$(count "$SP")"

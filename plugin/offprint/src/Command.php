@@ -11,7 +11,7 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
 use WP_CLI;
 
 /**
- * Builds the static site from this WordPress, and takes a visitor's comment into it.
+ * Builds the static site from this WordPress, and takes a visitor's comment, or a form they sent, into it.
  */
 final class Command
 {
@@ -65,14 +65,14 @@ final class Command
     }
 
     /**
-     * Takes one comment sent to the site's pigeonhole into WordPress, held for moderation.
+     * Takes one comment sent to the site's pigeonhole into WordPress, held for moderation; or hands one form sent to it to the plugin that makes the form.
      *
-     * Reads one checked submission, a line of JSON, on standard input (offprint collect sends it). Prints one line: "imported ID hold", "imported ID spam", "already ID" (this submission is a comment already) or "refused" and why. Nothing is ever published by this.
+     * Reads one checked submission, a line of JSON, on standard input (offprint collect sends it). For a comment it prints one line: "imported ID hold", "imported ID spam", "already ID" (this submission is a comment already) or "refused" and why. For a form, the plugin that answers for it (the filter offprint_import_form) makes an entry, and it prints one line: "imported REF hold", "imported REF spam", "imported REF problem" (kept, though it did not pass the form's own checks), "already REF" (the plugin has this submission already), "refused" and why, or "unhandled" (no active plugin answers for that form). For a form the plugin gave no answer this Offprint knows, it prints nothing on standard output, and says so on standard error. What a plugin prints while it is asked is never printed. Nothing is ever published by this.
      *
      * ## OPTIONS
      *
      * [--sorted=<word>]
-     * : Which list it goes to: hold (the moderation queue) or spam.
+     * : Which list it goes to: hold (the moderation queue) or spam. For a form, what the plugin is told the Mac's sorter said.
      * ---
      * default: hold
      * ---
@@ -89,6 +89,11 @@ final class Command
     public function import_submission(array $args, array $assoc_args): void
     {
         $json = stream_get_contents(STDIN, Import::MAX_BYTES);
-        WP_CLI::line(Import::run($json === false ? '' : $json, (string) ($assoc_args['sorted'] ?? 'hold')));
+        $line = Import::run($json === false ? '' : $json, (string) ($assoc_args['sorted'] ?? 'hold'));
+        if ($line === '') {
+            // No answer (Form_Import::line()): nothing on standard output, where offprint collect reads the answer.
+            WP_CLI::error('the plugin that answers for this form gave no answer this Offprint knows, so nothing is said to have been taken.');
+        }
+        WP_CLI::line($line);
     }
 }

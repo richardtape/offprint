@@ -1096,7 +1096,73 @@ CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS="$PG_DA
 FM_CHECK=$?; FM_LINES=$(printf '%s\n' "$CHECK_OUT" | grep -v '^warning: \|PATH entries left out')   # (its refusals, not a warning)
 check "forms: the export passes bin/check-site, as a publish checks it" equals "$FM_CHECK" 0
 check "forms: ... with no line refused ($FM_LINES)"           equals "$FM_LINES" ''
-wp post delete "$FM_CONTACT" "$FM_BOTH" --force >/dev/null; wp plugin deactivate forms-standin >/dev/null; rm -rf "$FM_PLUGIN"
+
+# --- a collected form, handed to the plugin that answers for it (wp offprint import-submission) ----------------------
+# What offprint collect hands WordPress for a form: the same import, which asks offprint_import_form (Form_Import), as no
+# user, with the submission's six keys; the stand-in answers for my-forms. Its answer becomes the import's one line, the
+# same id twice is "already", and with no plugin answering, "unhandled". An integration is a plugin WordPress can write:
+# a mu-plugin here answers as a careless or hostile one would, for handlers of its own. What it prints is never printed;
+# one that throws, or answers in a shape this Offprint doesn't know, is no answer (nothing on standard output); and one
+# that prints an answer's shape and exits leaves nothing on standard output either.
+FM_N=0
+# fm_line HANDLER: one checked form's line, with an id of its own, as lib/pigeonhole.php prints it, as FM_LINE
+fm_line() {
+  FM_N=$((FM_N + 1))
+  FM_LINE=$(FM_ID=$(printf 'f%031x' "$FM_N") PH_TS="$PH_TS" php -r 'require $argv[1];
+    echo offprint_pigeonhole_line(["v" => 1, "kind" => "form", "id" => getenv("FM_ID"), "ts" => (int) getenv("PH_TS"), "page" => "/contact/",
+      "fields" => ["handler" => $argv[2], "form" => "3", "hp" => "", "elapsed" => 42, "values" => ["input_1" => "Ada", "7" => "seven", "input_4" => ["news", "events"]]]]), "\n";' \
+    "$TOOL/lib/pigeonhole.php" "$1")
+}
+# fm_stdout SORTED [WP-CLI ARGS...]: all the import prints on standard output for FM_LINE (as offprint collect reads it), as FM_OUT
+fm_stdout() { FM_OUT=$(printf '%s\n' "$FM_LINE" | dc exec -T -u www-data wordpress wp offprint import-submission --sorted="$@" 2>/dev/null); }
+FM_SEEN="$E2E_WP_CONTENT/e2e-form-import.log"
+cat > "$E2E_WP_CONTENT/mu-plugins/zz-e2e-form-import.php" <<'PHP'
+<?php
+// Notes who asks, and what an integration is handed; and answers as a careless or hostile integration would, for
+// handlers of its own. Before the stand-in (10): for my-forms it gives back what it was given.
+add_filter('offprint_import_form', function ($answer, $submission = array(), $sorted = '') {
+	$values = is_array($submission) ? ($submission['values'] ?? null) : null;
+	file_put_contents(WP_CONTENT_DIR . '/e2e-form-import.log', get_current_user_id() . ' ' . implode(',', array_keys((array) $submission)) . ' ' . $sorted
+		. ' ' . (is_array($values) ? implode(',', array_map(fn ($k) => gettype($k) . ':' . $k, array_keys($values))) : 'none') . "\n", FILE_APPEND);
+	switch (is_array($submission) ? ($submission['handler'] ?? '') : '') {
+		case 'e2e-prints': echo "imported 9 hold\n"; return $answer;
+		case 'e2e-throws': echo "imported 9 hold\n"; throw new RuntimeException('imported 9 hold');
+		case 'e2e-exits': echo "imported 9 hold\n"; exit(0);
+		case 'e2e-text': return array('result' => 'already', 'ref' => '9');
+	}
+	return $answer;
+}, 5, 3);
+PHP
+chmod a+r "$E2E_WP_CONTENT/mu-plugins/zz-e2e-form-import.php"; rm -f "$FM_SEEN"
+fm_line my-forms; FM_FIRST=$FM_LINE
+ph_import hold "$FM_FIRST"; FM_REF=$(printf '%s' "$PH_OUT" | sed -n 's/^imported \([0-9][0-9]*\) hold$/\1/p')
+check "forms, collected: a form is handed to the plugin that answers for it, and imported, held ($PH_OUT)" test -n "$FM_REF"
+check "forms, collected: ... asked as no user, with exactly the six keys, and the sorter's word" \
+  equals "$(head -n 1 "$FM_SEEN" 2>/dev/null | cut -d' ' -f1-3)" "0 handler,form,id,ts,page,values hold"
+check "forms, collected: ... its values by name (a name of digits an integer key, as PHP makes it)" \
+  equals "$(head -n 1 "$FM_SEEN" 2>/dev/null | cut -d' ' -f4)" "string:input_1,integer:7,string:input_4"
+ph_import hold "$FM_FIRST"
+check "forms, collected: the same submission again is already that entry ($PH_OUT)" equals "$PH_OUT" "already $FM_REF"
+fm_line my-forms; ph_import spam "$FM_LINE"
+check "forms, collected: one the Mac sorted as spam, imported as spam ($PH_OUT)" sh -c 'printf "%s" "$1" | grep -Eqx "imported [0-9]+ spam"' _ "$PH_OUT"
+fm_line my-forms; rm -f "$FM_SEEN"; fm_stdout hold --user=1
+check "forms, collected: run as a user, it is still asked as no user ($FM_OUT)" equals "$(cut -d' ' -f1 "$FM_SEEN" 2>/dev/null)" 0
+fm_line e2e-prints; fm_stdout hold
+check "forms, collected: what an integration prints is not printed: one line, the import's" equals "$FM_OUT" "unhandled"
+fm_line e2e-throws; fm_stdout hold
+check "forms, collected: an integration that prints an answer, then throws: nothing on standard output" equals "$FM_OUT" ""
+ph_import hold "$FM_LINE"
+check "forms, collected: ... and the import says why, on standard error ($PH_OUT)" contains "$PH_OUT" "gave no answer this Offprint knows"
+fm_line e2e-exits; fm_stdout hold
+check "forms, collected: an integration that prints an answer, then exits: nothing on standard output" equals "$FM_OUT" ""
+fm_line e2e-text; fm_stdout hold
+check "forms, collected: an answer whose number is text is no answer: nothing on standard output" equals "$FM_OUT" ""
+wp plugin deactivate forms-standin >/dev/null
+fm_line my-forms; ph_import hold "$FM_LINE"
+check "forms, collected: with the plugin inactive, nobody answers: unhandled ($PH_OUT)" equals "$PH_OUT" "unhandled"
+rm -f "$E2E_WP_CONTENT/mu-plugins/zz-e2e-form-import.php" "$FM_SEEN"
+
+wp post delete "$FM_CONTACT" "$FM_BOTH" --force >/dev/null; rm -rf "$FM_PLUGIN"
 
 # --- the admin bar, for a site that takes comments ---------------------------------------------------------------
 # How many comments the Mac has fetched and not opened, when, and how the last check went (from two small files the

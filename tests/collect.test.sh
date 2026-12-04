@@ -50,7 +50,8 @@ STUB
   # docker: it notes each call. Not compose: the questions lib/site.sh asks about the project (nothing there). compose
   # ps: WordPress and the database are running (wp_down: nothing is). The import: what it is given on standard input is
   # kept (import.N), and it answers "imported N hold" or "imported N spam" as it was sorted; or, when the case has
-  # written one, the file answer (every import) or answer.N (the Nth).
+  # written one, the file answer.N (the Nth), answer.form (every form it is handed: it answers by what it is handed)
+  # or answer (every import).
   cat > "$S/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/docker.calls"
@@ -60,7 +61,9 @@ case "$*" in
   *" wp offprint import-submission"*)
     i=$(( $(cat "$STUB_DIR/import.count" 2>/dev/null || echo 0) + 1 )); echo "$i" > "$STUB_DIR/import.count"
     cat > "$STUB_DIR/import.$i"
+    case "$(head -c 22 "$STUB_DIR/import.$i")" in '{"v":1,"kind":"form",'*) form=1 ;; *) form=0 ;; esac
     if [ -f "$STUB_DIR/answer.$i" ]; then cat "$STUB_DIR/answer.$i"
+    elif [ "$form" = 1 ] && [ -f "$STUB_DIR/answer.form" ]; then cat "$STUB_DIR/answer.form"
     elif [ -f "$STUB_DIR/answer" ]; then cat "$STUB_DIR/answer"
     else case "$*" in *--sorted=spam*) echo "imported $i spam" ;; *) echo "imported $i hold" ;; esac; fi
     exit 0 ;;
@@ -82,15 +85,19 @@ STUB
 }
 # seal: what the stand-in age writes for the plaintext on standard input
 seal() { echo "age-encryption.org/v1"; echo "-> stand-in"; echo "--- run 1"; cat; }
-# plaintext KIND [HP] [ELAPSED] [TEXT]: an opened submission, as the browser pads it (8192 bytes)
+# plaintext KIND [HP] [ELAPSED] [TEXT]: an opened submission, as the browser pads it (8192 bytes; a form, 32768: the
+# handler my-forms, its form 3, and TEXT among its values)
 BN=0
 plaintext() {
   BN=$((BN + 1))
   BN="$BN" php -r 'require $argv[1];
     $kind = $argv[2];
     $f = ["post_id" => 4, "parent" => 0, "author" => "Ada", "email" => "ada@example.com", "url" => "", "content" => $argv[5], "hp" => $argv[3], "elapsed" => (int) $argv[4]];
-    $d = ["v" => 1, "kind" => $kind, "id" => sprintf("%032x", (int) getenv("BN")), "ts" => time() - 60, "page" => "/hello/", "fields" => $kind === "comment" ? $f : []];
-    echo str_pad($kind === "form" ? json_encode($d) : offprint_pigeonhole_line($d), 8192, " ");' \
+    if ($kind === "form") {
+      $f = ["handler" => "my-forms", "form" => "3", "hp" => $argv[3], "elapsed" => (int) $argv[4], "values" => ["input_1" => "Ada", "input_3" => $argv[5], "input_4.1" => "news"]];
+    }
+    $d = ["v" => 1, "kind" => $kind, "id" => sprintf("%032x", (int) getenv("BN")), "ts" => time() - 60, "page" => "/hello/", "fields" => $kind === "comment" || $kind === "form" ? $f : []];
+    echo str_pad(offprint_pigeonhole_line($d), $kind === "form" ? 32768 : 8192, " ");' \
     "$SRC/lib/pigeonhole.php" "$1" "${2:-}" "${3:-42}" "${4:-$MARK a comment}"
 }
 # drop: the sealed file just written as $M, into the spool under the name its bytes give it; sets blob (that name).
@@ -102,6 +109,8 @@ drop() {
 }
 # comment [HP] [ELAPSED] [TEXT]: a good comment, sealed, into the spool
 comment() { BN=$((BN + 1)); plaintext comment "${1:-}" "${2:-42}" "${3:-$MARK a comment $BN}" | seal > "$M"; drop; }
+# form [HP] [ELAPSED] [TEXT]: a good form's submission, sealed, into the spool
+form() { BN=$((BN + 1)); plaintext form "${1:-}" "${2:-42}" "${3:-$MARK a form $BN}" | seal > "$M"; drop; }
 # collect [ARGS...]: offprint collect for the site; sets out, code
 collect() {
   out="$(cd "$tmp/case$n" && PATH="$S/bin:$PATH" STUB_DIR="$S" OFFPRINT_SITE="$c" OFFPRINT_HOME="$H" OFFPRINT_SECURITY="$S/security" \
@@ -139,7 +148,7 @@ for d in "$B" "$B/spool" "$B/done" "$B/rejected"; do
 done
 check "$t: the Keychain is not asked" "" "$(cat "$S/security.calls" 2>/dev/null)"
 check "$t: WordPress is not asked" "" "$(grep -c 'import-submission\| ps ' "$S/docker.calls" 2>/dev/null | grep -v '^0$')"
-check "$t: the counts are all 0" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0}' "$(status)"
+check "$t: the counts are all 0" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0,"forms":0,"forms_spam":0,"forms_problem":0,"unhandled":0}' "$(status)"
 clean "$t"
 
 newcase; collect extra; t="an argument"
@@ -161,7 +170,7 @@ lacks "$t: ... and is not told to leave out the site's plugins or theme" "--skip
 has "$t: ... as the web server's user, with no terminal" "exec -T -u www-data wordpress wp " "$(grep import-submission "$S/docker.calls")"
 has "$t: age is given the key on a pipe" "-d -i - $SP/$first (a key of ${#KEY} characters on standard input)" "$(cat "$S/age.calls")"
 check "$t: ... and not in its environment" no "$(cat "$S/age.env")"
-check "$t: the counts" '{"imported":1,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0}' "$(status)"
+check "$t: the counts" '{"imported":1,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0,"forms":0,"forms_spam":0,"forms_problem":0,"unhandled":0}' "$(status)"
 has "$t: the counts carry a time" '"collected_at":1' "$(cat "$c/var/pigeonhole.json")"
 clean "$t"
 
@@ -177,7 +186,7 @@ check "$t: exits 0" 0 "$code"
 check "$t: says both" "ok: 1 comment is waiting for you in WordPress's moderation queue. 2 went to WordPress's spam list." "$out"
 check "$t: two imports sorted as spam" 2 "$(grep -c -- '--sorted=spam' "$S/docker.calls")"
 check "$t: one held" 1 "$(grep -c -- '--sorted=hold' "$S/docker.calls")"
-check "$t: the counts" '{"imported":1,"spam":2,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0}' "$(status)"
+check "$t: the counts" '{"imported":1,"spam":2,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0,"forms":0,"forms_spam":0,"forms_problem":0,"unhandled":0}' "$(status)"
 clean "$t"
 
 newcase; plaintext canary | seal > "$M"; drop; collect; t="a canary"
@@ -189,9 +198,9 @@ clean "$t"
 
 newcase; comment; echo "already 7" > "$S/answer"; collect; t="a comment WordPress has already"
 check "$t: exits 0" 0 "$code"
-check "$t: says so" "ok: 1 was a comment already." "$out"
+check "$t: says so" "ok: 1 was in WordPress already." "$out"
 check "$t: it is in done" 1 "$(count "$B/done")"
-check "$t: the counts" '{"imported":0,"spam":0,"already":1,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0}' "$(status)"
+check "$t: the counts" '{"imported":0,"spam":0,"already":1,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0,"forms":0,"forms_spam":0,"forms_problem":0,"unhandled":0}' "$(status)"
 
 newcase; comment; printf 'Warning: something a plugin said\nDeprecated: and more\nimported 12 hold\r\n' > "$S/answer"; collect; t="WordPress says other things first"
 check "$t: exits 0: its last line is its answer" 0 "$code"
@@ -204,7 +213,7 @@ check "$t: says it is kept, and where" "ok: 1 was refused and is kept, each with
 check "$t: it is in rejected, beside its reason" "$kept $kept.why " "$(ls "$B/rejected" | tr '\n' ' ')"
 check "$t: the reason" "it does not open with this site's daily key" "$(cat "$B/rejected/$kept.why")"
 check "$t: WordPress is not handed it" "" "$(grep import-submission "$S/docker.calls")"
-check "$t: the counts" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":1,"damaged":0,"failed":0,"waiting":0}' "$(status)"
+check "$t: the counts" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":1,"damaged":0,"failed":0,"waiting":0,"forms":0,"forms_spam":0,"forms_problem":0,"unhandled":0}' "$(status)"
 
 newcase; plaintext poll | seal > "$M"; drop; kept="$blob"; comment; collect; t="a submission of a kind this Offprint doesn't know, then a good one"
 check "$t: exits 0" 0 "$code"
@@ -234,7 +243,7 @@ answer_case() {  # NAME, the answer file's bytes (printf format)
   check "$t: both are still in the spool" 2 "$(count "$SP")"
   check "$t: nothing is in done or rejected" "0 0" "$(count "$B/done") $(count "$B/rejected")"
   check "$t: both were tried" 2 "$(cat "$S/import.count")"
-  check "$t: the counts" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":2,"waiting":2}' "$(status)"
+  check "$t: the counts" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":2,"waiting":2,"forms":0,"forms_spam":0,"forms_problem":0,"unhandled":0}' "$(status)"
   lacks "$t: what WordPress said is not repeated" "OWNED" "$out"
   clean "$t"
 }
@@ -261,7 +270,7 @@ check "$t: exits 1" 1 "$code"
 check "$t: says what was taken, and what was not" "problem: 2 comments are waiting for you in WordPress's moderation queue. 1 submission couldn't be taken this time and is still in the spool; nothing is lost: collect again. One that is left every time can be moved out of $SP by hand." "$out"
 check "$t: one is still in the spool" 1 "$(count "$SP")"
 check "$t: two are in done" 2 "$(count "$B/done")"
-check "$t: the counts" '{"imported":2,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":1,"waiting":1}' "$(status)"
+check "$t: the counts" '{"imported":2,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":1,"waiting":1,"forms":0,"forms_spam":0,"forms_problem":0,"unhandled":0}' "$(status)"
 clean "$t"
 rm -f "$S/answer.1"; collect
 check "$t: collect again: exits 0" 0 "$code"
@@ -272,6 +281,123 @@ newcase; comment; comment; comment; echo junk > "$S/answer.1"; echo junk > "$S/a
 check "$t: exits 1" 1 "$code"
 check "$t: all three were tried" 3 "$(cat "$S/import.count")"
 check "$t: the second was taken" 1 "$(count "$B/done")"
+
+# ---- a form, to whichever plugin answers for it ---------------------------------------------------------------------
+# A form's checked line goes to the same import, which asks the plugin that makes the form (Form_Import). Its answers are
+# a comment's but "trash", and two of its own: "imported N problem" (kept, though it did not pass the form's own checks)
+# and "unhandled" (no active plugin answers for that form: WordPress answered, and the form waits in the spool).
+F0='"forms":0,"forms_spam":0,"forms_problem":0'
+newcase; form; first="$blob"; echo "imported 7 hold" > "$S/answer"; collect; t="a form answered imported, held"
+check "$t: exits 0" 0 "$code"
+check "$t: says where it is" "ok: 1 form submission is waiting for you in WordPress, among its form's entries." "$out"
+check "$t: the spool is empty" 0 "$(count "$SP")"
+check "$t: the file is in done" "$first" "$(ls "$B/done")"
+check "$t: WordPress was handed one line, the checked submission" 1 "$(wc -l < "$S/import.1" | tr -d ' ')"
+has "$t: ... which is the form, as checked" '{"v":1,"kind":"form","id":"' "$(cut -c1-30 "$S/import.1")"
+has "$t: ... with what was sent in it" "\"input_3\":\"$MARK a form" "$(cat "$S/import.1")"
+has "$t: the import is told it was held" " wp offprint import-submission --sorted=hold" "$(cat "$S/docker.calls")"
+has "$t: ... as the web server's user, with no terminal" "exec -T -u www-data wordpress wp " "$(grep import-submission "$S/docker.calls")"
+check "$t: the counts: a form, not a comment" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0,"forms":1,"forms_spam":0,"forms_problem":0,"unhandled":0}' "$(status)"
+clean "$t"
+
+newcase; form; form; form; collect; t="three forms, as the plugin sorts them"
+check "$t: exits 0" 0 "$code"
+check "$t: says how many" "ok: 3 form submissions are waiting for you in WordPress, among their forms' entries." "$out"
+check "$t: all in done" 3 "$(count "$B/done")"
+
+newcase; form "" 1; echo "imported 7 spam" > "$S/answer"; collect; t="a form the sorter calls spam, answered imported, spam"
+check "$t: exits 0" 0 "$code"
+check "$t: says so" "ok: 1 form submission went to spam, among its form's entries." "$out"
+has "$t: the import is told it is spam" " wp offprint import-submission --sorted=spam" "$(cat "$S/docker.calls")"
+check "$t: it is in done" 1 "$(count "$B/done")"
+check "$t: the counts" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0,"forms":0,"forms_spam":1,"forms_problem":0,"unhandled":0}' "$(status)"
+clean "$t"
+
+newcase; form; form; echo "imported 7 spam" > "$S/answer"; collect; t="two forms answered imported, spam"
+check "$t: says how many" "ok: 2 form submissions went to spam, among their forms' entries." "$out"
+
+newcase; form; echo "imported 7 problem" > "$S/answer"; collect; t="a form answered imported, a problem"
+check "$t: exits 1: the owner must look at it" 1 "$code"
+check "$t: says so, every time" "problem: 1 form submission did not pass the form's own checks and was kept all the same: look at it among its form's entries." "$out"
+check "$t: it is in done: it is kept" 1 "$(count "$B/done")"
+check "$t: the spool is empty" 0 "$(count "$SP")"
+check "$t: the counts: counted on its own" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0,"forms":0,"forms_spam":0,"forms_problem":1,"unhandled":0}' "$(status)"
+clean "$t"
+
+newcase; form; form; echo "imported 7 problem" > "$S/answer"; collect; t="two forms answered imported, a problem"
+check "$t: says how many" "problem: 2 form submissions did not pass their forms' own checks and were kept all the same: look at them among their forms' entries." "$out"
+
+newcase; form; echo "already 7" > "$S/answer"; collect; t="a form the plugin has already"
+check "$t: exits 0" 0 "$code"
+check "$t: says so" "ok: 1 was in WordPress already." "$out"
+check "$t: it is in done" 1 "$(count "$B/done")"
+check "$t: the counts" '{"imported":0,"spam":0,"already":1,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0,'"$F0"',"unhandled":0}' "$(status)"
+
+newcase; form; kept="$blob"; echo "refused the form is gone" > "$S/answer"; collect; t="a form the plugin refuses"
+check "$t: exits 0" 0 "$code"
+check "$t: it is in rejected" "$kept $kept.why " "$(ls "$B/rejected" | tr '\n' ' ')"
+check "$t: the reason is WordPress's" "wordpress refused it: the form is gone" "$(cat "$B/rejected/$kept.why")"
+check "$t: the counts" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":1,"damaged":0,"failed":0,"waiting":0,'"$F0"',"unhandled":0}' "$(status)"
+clean "$t"
+
+newcase; form; kept="$blob"; echo "unhandled" > "$S/answer"; collect; t="a form no plugin answers for"
+check "$t: exits 1" 1 "$code"
+check "$t: says how many, and what to do" "problem: 1 form submission is for a form no active plugin answers for, and is still in the spool: activate the plugin that makes the form, then collect again." "$out"
+check "$t: it stays in the spool" "$kept" "$(ls "$SP")"
+check "$t: nothing is in done or rejected" "0 0" "$(count "$B/done") $(count "$B/rejected")"
+check "$t: the counts: counted on its own, not as a failure" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":1,'"$F0"',"unhandled":1}' "$(status)"
+clean "$t"
+rm -f "$S/answer"; collect
+check "$t: once the plugin answers, collect again: exits 0" 0 "$code"
+check "$t: ... and it is taken" "ok: 1 form submission is waiting for you in WordPress, among its form's entries." "$out"
+
+# Unhandled is WordPress answering as the import does: it never stops a run, and counts as no failure in a row.
+newcase; form; form; form; echo unhandled > "$S/answer.1"; echo unhandled > "$S/answer.2"; collect; t="two forms in a row no plugin answers for, then a third"
+check "$t: exits 1" 1 "$code"
+check "$t: all three were tried" 3 "$(cat "$S/import.count")"
+check "$t: the third was taken" 1 "$(count "$B/done")"
+lacks "$t: it did not stop" "It stopped there" "$out"
+check "$t: says both" "problem: 1 form submission is waiting for you in WordPress, among its form's entries. 2 form submissions are for forms no active plugin answers for, and are still in the spool: activate the plugin that makes each form, then collect again." "$out"
+
+newcase; form; form; form; form; echo junk > "$S/answer.1"; echo unhandled > "$S/answer.2"; echo junk > "$S/answer.3"; collect
+t="no answer, unhandled, no answer: not twice running"
+check "$t: all four were tried" 4 "$(cat "$S/import.count")"
+lacks "$t: it did not stop" "It stopped there" "$out"
+check "$t: the counts" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":2,"waiting":3,"forms":1,"forms_spam":0,"forms_problem":0,"unhandled":1}' "$(status)"
+
+# two forms no plugin answers for, then a comment (made until its name sorts after theirs: the spool is read in order)
+newcase; form; f1="$blob"; form; f2="$blob"; last="$f1"; [[ "$f2" > "$last" ]] && last="$f2"
+while comment; [[ ! "$blob" > "$last" ]]; do rm -f "$SP/$blob"; done
+echo unhandled > "$S/answer.form"; collect; t="two forms no plugin answers for, then a comment"
+check "$t: exits 1" 1 "$code"
+check "$t: the comment was handed over last" '{"v":1,"kind":"comment"' "$(head -c 23 "$S/import.3")"
+check "$t: the comment is taken" 1 "$(count "$B/done")"
+check "$t: the forms stay in the spool" "$(printf '%s\n' "$f1" "$f2" | sort | tr '\n' ' ')" "$(ls "$SP" | tr '\n' ' ')"
+check "$t: says both" "problem: 1 comment is waiting for you in WordPress's moderation queue. 2 form submissions are for forms no active plugin answers for, and are still in the spool: activate the plugin that makes each form, then collect again." "$out"
+check "$t: the counts" '{"imported":1,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":2,'"$F0"',"unhandled":2}' "$(status)"
+clean "$t"
+
+newcase; comment; comment; form; form "" 1; form; collect; t="comments and forms in one run"
+check "$t: exits 0" 0 "$code"
+check "$t: says each" "ok: 2 comments are waiting for you in WordPress's moderation queue. 2 form submissions are waiting for you in WordPress, among their forms' entries. 1 form submission went to spam, among its form's entries." "$out"
+check "$t: five imports" 5 "$(cat "$S/import.count")"
+check "$t: the counts: each where it belongs" '{"imported":2,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":0,"forms":2,"forms_spam":1,"forms_problem":0,"unhandled":0}' "$(status)"
+clean "$t"
+
+# Each kind is held to its own answers: another kind's is no answer (the file stays, and a failure is counted).
+other_kind_case() {  # NAME, comment or form, the answer
+  newcase; "$2"; kept="$blob"; echo "$3" > "$S/answer"; collect; t="$1"
+  check "$t: exits 1" 1 "$code"
+  check "$t: it stays in the spool" "$kept" "$(ls "$SP")"
+  check "$t: nothing is in done or rejected" "0 0" "$(count "$B/done") $(count "$B/rejected")"
+  check "$t: counted as a failure" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":1,"waiting":1,'"$F0"',"unhandled":0}' "$(status)"
+  has "$t: said as one that couldn't be taken" "1 submission couldn't be taken this time and is still in the spool" "$out"
+}
+other_kind_case "a comment answered unhandled (a form's answer)" comment unhandled
+other_kind_case "a comment answered imported, a problem (a form's answer)" comment "imported 7 problem"
+other_kind_case "a form answered imported, trash (a comment's answer)" form "imported 7 trash"
+other_kind_case "a form answered unhandled, and more" form "unhandled OWNED"
+other_kind_case "a form answered imported, a problem, and more" form "imported 7 problem OWNED"
 
 # The same for the Mac's own two steps: a file the check or the sorter fails on is left, and the rest go on.
 newcase; comment; comment; comment; touch "$S/sort_fails.1"; collect; t="the sorter fails on the first of three"
@@ -302,7 +428,7 @@ has "$t: the good one is taken" "1 comment is waiting for you in WordPress's mod
 has "$t: the others are counted, and left" "5 things in the spool are not submissions as they were sent (a name, size or bytes are wrong) and were left in $SP." "$out"
 check "$t: five are still in the spool" 5 "$(count "$SP")"
 check "$t: only the good one was opened" 1 "$(grep -c -- '^-d ' "$S/age.calls")"
-check "$t: the counts" '{"imported":1,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":5,"failed":0,"waiting":5}' "$(status)"
+check "$t: the counts" '{"imported":1,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":5,"failed":0,"waiting":5,"forms":0,"forms_spam":0,"forms_problem":0,"unhandled":0}' "$(status)"
 
 newcase; mkdir -p "$SP"; chmod 700 "$H/pigeonhole" "$B" "$SP"
 { echo "age-encryption.org/v1"; head -c 70000 /dev/zero | tr '\0' 'a'; } > "$tmp/case$n/make/big"
@@ -393,6 +519,12 @@ lacks "$t: the key is not in the trace" "$KEY" "$out"
 lacks "$t: a comment's text is not in the trace" "$MARK" "$out"
 has "$t: it still says what happened" "ok: 1 comment is waiting for you" "$out"
 
+newcase; form; t="a form, traced with bash -x"
+out="$(cd "$tmp/case$n" && PATH="$S/bin:$PATH" STUB_DIR="$S" OFFPRINT_SITE="$c" OFFPRINT_HOME="$H" OFFPRINT_SECURITY="$S/security" HOME="$tmp/case$n/home" /bin/bash -x "$SRC/bin/collect" 2>&1 < /dev/null)"; code=$?
+check "$t: exits 0" 0 "$code"
+lacks "$t: what the form sent is not in the trace" "$MARK" "$out"
+has "$t: it still says what happened" "ok: 1 form submission is waiting for you" "$out"
+
 newcase; comment; t="tracing inherited through SHELLOPTS"
 out="$(cd "$tmp/case$n" && env PATH="$S/bin:$PATH" STUB_DIR="$S" OFFPRINT_SITE="$c" OFFPRINT_HOME="$H" OFFPRINT_SECURITY="$S/security" HOME="$tmp/case$n/home" SHELLOPTS=xtrace /bin/bash "$SRC/bin/collect" 2>&1 < /dev/null)"; code=$?
 check "$t: exits 0" 0 "$code"
@@ -403,14 +535,14 @@ newcase; comment; t="identity and checked exported in the owner's shell, and all
 out="$(cd "$tmp/case$n" && export identity=old checked=old && env PATH="$S/bin:$PATH" STUB_DIR="$S" OFFPRINT_SITE="$c" OFFPRINT_HOME="$H" OFFPRINT_SECURITY="$S/security" HOME="$tmp/case$n/home" SHELLOPTS=allexport /bin/bash "$SRC/bin/collect" 2>&1 < /dev/null)"; code=$?
 check "$t: exits 0" 0 "$code"
 check "$t: the key is not in age's environment" no "$(cat "$S/age.env")"
-newcase; comment; t="the opened comment is in no program's environment"
-# a docker that notes whether the comment's text is in its environment when it is handed the import
+newcase; comment; form; t="the opened comment, and the opened form, are in no program's environment"
+# a docker that notes whether what was sent is in its environment each time it is handed an import
 sed '2i\
-case "$*" in *import-submission*) if env | grep -q MARKER-ZX81; then echo yes > "$STUB_DIR/docker.env"; else echo no > "$STUB_DIR/docker.env"; fi ;; esac
+case "$*" in *import-submission*) if env | grep -q MARKER-ZX81; then echo yes >> "$STUB_DIR/docker.env"; else echo no >> "$STUB_DIR/docker.env"; fi ;; esac
 ' "$S/bin/docker" > "$S/bin/docker.new" && mv "$S/bin/docker.new" "$S/bin/docker" && chmod +x "$S/bin/docker"
 out="$(cd "$tmp/case$n" && export identity=old checked=old && env PATH="$S/bin:$PATH" STUB_DIR="$S" OFFPRINT_SITE="$c" OFFPRINT_HOME="$H" OFFPRINT_SECURITY="$S/security" HOME="$tmp/case$n/home" SHELLOPTS=allexport /bin/bash "$SRC/bin/collect" 2>&1 < /dev/null)"; code=$?
 check "$t: exits 0" 0 "$code"
-check "$t: not in docker's, even with checked exported and allexport on" no "$(cat "$S/docker.env" 2>/dev/null)"
+check "$t: not in docker's, either time, even with checked exported and allexport on" "no no " "$(tr '\n' ' ' < "$S/docker.env" 2>/dev/null)"
 
 # ---- the command is wired in --------------------------------------------------------------------------------------------
 has "offprint help lists collect" "  offprint collect " "$(/bin/bash "$SRC/bin/offprint" help)"

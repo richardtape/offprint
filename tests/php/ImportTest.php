@@ -104,6 +104,48 @@ final class ImportTest extends TestCase
         $this->assertSame('it is longer than a submission', Import::parse(str_repeat(' ', Import::MAX_BYTES)));
     }
 
+    public function testAsMuchAsAFormIsReadAndAFormsLineIsParsed(): void
+    {
+        // One byte more than a form's line (32768 bytes) and its line end: the most the command reads.
+        $this->assertSame(32770, Import::MAX_BYTES);
+        $line = json_encode(['v' => 1, 'kind' => 'form', 'id' => '0123456789abcdef0123456789abcdef', 'ts' => 1795000000, 'page' => '/contact/',
+            'fields' => ['handler' => 'my-forms', 'form' => '3', 'hp' => '', 'elapsed' => 42, 'values' => ['input_3' => str_repeat('x', 20000)]]], JSON_UNESCAPED_SLASHES) . "\n";
+        $this->assertGreaterThan(8194, strlen($line));
+        $this->assertLessThan(Import::MAX_BYTES, strlen($line));
+        $this->assertTrue(Import::is_form($line));
+        $this->assertIsArray(\Offprint\Form_Import::parse($line));
+    }
+
+    public function testACommentIsStillRefusedAtItsOwnLength(): void
+    {
+        // A comment's line is at most 8192 bytes and its line end: one longer is no checked comment, though a form may be.
+        $short = self::line([], ['content' => 'x']);
+        $line = self::line([], ['content' => str_repeat('x', 8192 - (strlen($short) - 1) + 2)]);
+        $this->assertSame(8194, strlen($line));
+        $this->assertFalse(Import::is_form($line));
+        $this->assertSame('it is longer than a submission', Import::parse($line));
+    }
+
+    public static function kinds(): array
+    {
+        return [
+            'a form, as the Mac writes it' => ['{"v":1,"kind":"form","id":"x"}', true],
+            'a comment' => ['{"v":1,"kind":"comment","id":"x"}', false],
+            'a form written otherwise' => ['{"kind":"form","v":1}', false],
+            'a form with a space' => ['{"v":1, "kind":"form"}', false],
+            'a form after a space' => [' {"v":1,"kind":"form","id":"x"}', false],
+            'nothing' => ['', false],
+        ];
+    }
+
+    #[DataProvider('kinds')]
+    public function testAFormIsToldByHowTheMacStartsItsLine(string $json, bool $form): void
+    {
+        // lib/pigeonhole.php writes every line's keys in one order, so the start says the kind (as bin/collect reads it).
+        // A line that starts otherwise is read as a comment, and Import::parse holds it to a comment's shape.
+        $this->assertSame($form, Import::is_form($json));
+    }
+
     public static function addresses(): array
     {
         return [

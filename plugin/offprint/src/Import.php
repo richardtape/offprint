@@ -9,7 +9,8 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
 }
 
 /**
- * Takes one comment that a visitor sent to the site's pigeonhole into WordPress, held for the owner.
+ * Takes one comment that a visitor sent to the site's pigeonhole into WordPress, held for the owner; and hands a form's
+ * submission to Form_Import, which asks the plugin that makes the form.
  *
  * The Mac opens and checks a submission (lib/pigeonhole.php) before this is handed it, on a pipe. It is still a
  * stranger's text, and this is where it reaches a database, an admin screen and, once approved, the public site. So:
@@ -25,8 +26,12 @@ final class Import
     public const META = 'offprint_pigeonhole_id';
     /** What a comment's user-agent column says of one that came this way (WordPress shows it nowhere public). */
     public const AGENT = 'offprint-pigeonhole';
-    /** One byte more than the longest the Mac sends (lib/pigeonhole.php: a line of 8192 bytes, and its line end): no more is read. */
-    public const MAX_BYTES = 8194;
+    /** One byte more than the longest the Mac sends (lib/pigeonhole.php: a form's line of 32768 bytes, and its line end): no more is read. */
+    public const MAX_BYTES = 32770;
+    /** The same for a comment (a line of 8192 bytes, and its line end): a comment's line is held to its own length. */
+    public const COMMENT_MAX_BYTES = 8194;
+    /** How the Mac starts a form's line: lib/pigeonhole.php writes every line's keys in one order, so its start says its kind. */
+    public const FORM_START = '{"v":1,"kind":"form",';
     /** What an address of this site's own becomes in a comment's words: see without_own_addresses(). */
     public const OWN_ADDRESS = '[a link to this site]';
 
@@ -96,7 +101,7 @@ final class Import
      */
     public static function parse(string $json, array $own = array()): array|string
     {
-        if (strlen($json) >= self::MAX_BYTES) {
+        if (strlen($json) >= self::COMMENT_MAX_BYTES) {
             return 'it is longer than a submission';
         }
         $d = json_decode(rtrim($json, "\n"), true, 4);
@@ -130,6 +135,15 @@ final class Import
         );
     }
 
+    /**
+     * Whether a line is a form's, by how the Mac starts one (as bin/collect tells it). A line that starts otherwise is
+     * taken for a comment, and held to a comment's shape and length by parse().
+     */
+    public static function is_form(string $json): bool
+    {
+        return str_starts_with($json, self::FORM_START);
+    }
+
     /** The one line that says a comment was made: its number, and the list it is in. */
     public static function imported(int $comment, string $status): string
     {
@@ -150,12 +164,16 @@ final class Import
     }
 
     /**
-     * Makes the comment. $sorted is the Mac's sorter's word: "hold" or "spam".
+     * Makes the comment. $sorted is the Mac's sorter's word: "hold" or "spam". A form's line goes to Form_Import::run().
      *
-     * @return string one line: imported, already or refused (the three functions above)
+     * @return string one line: imported, already or refused (the three functions above); for a form, Form_Import's
+     *                line, or '' (no answer)
      */
     public static function run(string $json, string $sorted): string
     {
+        if (self::is_form($json)) {
+            return Form_Import::run($json, $sorted);
+        }
         if ($sorted !== 'hold' && $sorted !== 'spam') {
             return self::refused('it was sorted as neither hold nor spam');
         }

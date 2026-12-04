@@ -9,13 +9,13 @@
 #                                            when the fetch brought anything, one macOS notification says how many are
 #                                            waiting, and nothing else.
 #
-# A comment a visitor sends is encrypted in their browser, to the public keys in site.json. The site's web server
-# passes it to the pigeonhole's store, a machine nothing else reaches. The fetch (lib/pigeonhole.sh, where its rules
-# are) brings each to this Mac over ssh as one file, NAME.age, NAME being the sha256 of its bytes, and only then
-# removes it from the store. It runs when site.json's pigeonhole block names its server; with a block that names
-# none, there is nothing to fetch from and only the spool is read. The spool and the two folders beside it are this
-# user's own, under OFFPRINT_HOME (~/Library/Application Support/Offprint unless set), never in the site folder, whose
-# var/ WordPress can read:
+# A comment a visitor sends, or a form (a forms plugin's, made with Offprint's forms contract), is encrypted in their
+# browser, to the public keys in site.json. The site's web server passes it to the pigeonhole's store, a machine
+# nothing else reaches. The fetch (lib/pigeonhole.sh, where its rules are) brings each to this Mac over ssh as one
+# file, NAME.age, NAME being the sha256 of its bytes, and only then removes it from the store. It runs when
+# site.json's pigeonhole block names its server; with a block that names none, there is nothing to fetch from and only
+# the spool is read. The spool and the two folders beside it are this user's own, under OFFPRINT_HOME
+# (~/Library/Application Support/Offprint unless set), never in the site folder, whose var/ WordPress can read:
 #   OFFPRINT_HOME/pigeonhole/SITE_NAME/spool/      what is fetched and waiting to be opened
 #   OFFPRINT_HOME/pigeonhole/SITE_NAME/done/       what WordPress has taken; emptied of files over 30 days old
 #   OFFPRINT_HOME/pigeonhole/SITE_NAME/rejected/   what was refused, each beside a NAME.age.why saying why, in one line
@@ -26,26 +26,34 @@
 #      its bytes must hash to its name. One that fails this is left where it is and counted: it is not what was sent.
 #   2. It is opened with the site's daily key (age -d, the key on a pipe) and checked (lib/pigeonhole.php check): one
 #      that doesn't open, or isn't a submission, moves to rejected/ with its reason.
-#   3. It is sorted (lib/pigeonhole.php sort): hold or spam. A canary (a test submission) moves to done/ here.
+#   3. It is sorted (lib/pigeonhole.php sort): hold or spam. A canary (a test submission) moves to done/ here. A
+#      comment and a form go on, each known by how the check starts its line; anything else moves to rejected/.
 #   4. It is handed to WordPress on a pipe (wp offprint import-submission), with the site's plugins and theme loaded
 #      as they are for any visitor: a post of a type that one of them registers takes comments like any other (the
-#      owner's decision, 26 November 2026). So a plugin of the site's that acts on new comments is handed this one
-#      too; the import holds the comment and checks its filter whatever a plugin does. WordPress answers in one
-#      line. "imported" or "already": the file moves to done/. "refused": to rejected/, with WordPress's reason. Anything else is no
-#      answer: the file stays in the spool for the next run, and this run goes on to the next file, so that one
-#      submission WordPress can't take never holds up those behind it; after two such in a row, WordPress itself is
-#      taken to be the trouble and the run stops. So a crash leaves a duplicate, never a loss, and the import answers
-#      "already" for a duplicate.
-# Importing never publishes anything: every comment waits in WordPress's moderation queue or its spam list.
+#      owner's decision, 26 November 2026), and a form is handed to the plugin that makes it (the filter
+#      offprint_import_form, which the plugin's integration answers). So a plugin of the site's that acts on new
+#      comments is handed this one too; the import holds the comment and checks its filter whatever a plugin does.
+#      WordPress answers in one line, and each kind is held to its own answers (another kind's is no answer).
+#      A comment: "imported N hold|spam|trash". A form: "imported N hold|spam|problem" ("problem": the forms plugin
+#      kept it, though it did not pass the form's own checks; said on every run until the owner has looked).
+#      Either: "already N"; the file moves to done/. "refused": to rejected/, with WordPress's reason. A form only:
+#      "unhandled", no active plugin answers for its form: the file stays in the spool, counted on its own, and the
+#      owner is told to activate the plugin that makes the form; WordPress did answer, so it never stops a run.
+#      Anything else is no answer: the file stays in the spool for the next run, and this run goes on to the next
+#      file, so that one submission WordPress can't take never holds up those behind it; after two such in a row,
+#      WordPress itself is taken to be the trouble and the run stops. So a crash leaves a duplicate, never a loss, and
+#      the import answers "already" for a duplicate.
+# Importing never publishes anything: every comment waits in WordPress's moderation queue or its spam list, and a
+# form's submission is an entry of its forms plugin's (or its spam), which no page shows.
 #
 # The daily key is in the login Keychain (os/darwin/secret, the secret pigeonhole-daily). It is read into one shell
 # variable, goes to age on a pipe from the shell's own printf, and is unset on every exit: it never reaches a file, a
 # process's arguments, the environment of any process, a log or set -x output (tracing and allexport are turned off
 # first thing, as bin/backup does, and the variable is unset before it is used, so one of its name that the owner's
 # shell had exported is not exported again with the key). What age opens goes down a pipe to the check and exists
-# after that in one shell variable, then on a pipe to WordPress: an opened comment is never in a file, a process's
-# arguments, a log or var/. age's own messages are dropped. A reason kept in rejected/ is one of the tool's own fixed
-# texts, or WordPress's held to plain words: never anything a stranger sent.
+# after that in one shell variable, then on a pipe to WordPress: an opened comment or form is never in a file, a
+# process's arguments, a log or var/. age's own messages are dropped. A reason kept in rejected/ is one of the tool's
+# own fixed texts, or WordPress's held to plain words: never anything a stranger sent.
 #
 # Opening holds the publish's lock (var/publish.lock), so it never runs beside a publish or a restore; a fetch alone
 # does not (it touches nothing a publish reads, and must not make the owner's own publish wait every few minutes).
@@ -164,12 +172,16 @@ if [ "$fetch_only" = 1 ]; then
 fi
 
 imported=0; spam=0; already=0; canaries=0; rejected=0; damaged=0; failed=0; waiting=0; stopped=""; unanswered=0
+# imported and spam are comments; a form's are forms, forms_spam and forms_problem (kept, though it did not pass the
+# form's own checks). unhandled: forms no active plugin answers for, left in the spool. already and rejected: either.
+forms=0; forms_spam=0; forms_problem=0; unhandled=0
 # status: the counts of this run and its time, for the admin bar. Numbers only: nothing a stranger sent.
 status() {
   waiting=0
   for f in "$SPOOL"/*; do [ ! -e "$f" ] && [ ! -L "$f" ] || waiting=$((waiting + 1)); done
-  printf '{"collected_at":%s,"imported":%s,"spam":%s,"already":%s,"canaries":%s,"rejected":%s,"damaged":%s,"failed":%s,"waiting":%s}\n' \
+  printf '{"collected_at":%s,"imported":%s,"spam":%s,"already":%s,"canaries":%s,"rejected":%s,"damaged":%s,"failed":%s,"waiting":%s,"forms":%s,"forms_spam":%s,"forms_problem":%s,"unhandled":%s}\n' \
     "$(date +%s)" "$imported" "$spam" "$already" "$canaries" "$rejected" "$damaged" "$failed" "$waiting" \
+    "$forms" "$forms_spam" "$forms_problem" "$unhandled" \
     > "$SITE/var/pigeonhole.json.$$" 2> /dev/null && mv -f "$SITE/var/pigeonhole.json.$$" "$SITE/var/pigeonhole.json" 2> /dev/null
   rm -f "$SITE/var/pigeonhole.json.$$" 2> /dev/null
 }
@@ -251,10 +263,12 @@ for f in "$SPOOL"/*; do
     *) reject "$f" "$name" "it does not open with this site's daily key"; continue ;;
   esac
 
-  # 3. Sorted. A canary is a test of the path, and goes no further.
+  # 3. Sorted. A canary is a test of the path, and goes no further. A comment and a form are told apart by how the
+  # check starts its line (its keys are written in one order), and each is held to its own answers below.
   case "$checked" in
     '{"v":1,"kind":"canary",'*) mv -f -- "$f" "$DONE/$name" 2> /dev/null && canaries=$((canaries + 1)) || failed=$((failed + 1)); continue ;;
-    '{"v":1,"kind":"comment",'*) ;;
+    '{"v":1,"kind":"comment",'*) kind=comment ;;
+    '{"v":1,"kind":"form",'*) kind=form ;;
     *) reject "$f" "$name" "it is not a submission this Offprint can pass on"; continue ;;
   esac
   verdict="$(printf '%s\n' "$checked" | php "$TOOL/lib/pigeonhole.php" sort 2> /dev/null)" || verdict=""
@@ -264,19 +278,32 @@ for f in "$SPOOL"/*; do
     *) failed=$((failed + 1)); continue ;;   # the sorter failed: left for the next run, and on to the next
   esac
 
-  # 4. To WordPress, on a pipe. Its answer is data: one line, of one of three shapes, or it is no answer.
+  # 4. To WordPress, on a pipe. Its answer is data: one line, of one of the shapes of its kind, or it is no answer. A
+  # shape of the other kind's is no answer too ("unhandled" for a comment, "trash" for a form): the import never gives
+  # one, so WordPress did not answer as the import does.
   answer="$(printf '%s\n' "$checked" | dc exec -T -u www-data wordpress wp offprint import-submission --sorted="$sorted" \
     2> /dev/null | LC_ALL=C tr -d '\r' | tail -n 1 | head -c 300)" || answer=""
   checked=""
   was_unanswered="$unanswered"; unanswered=0
-  if [[ "$answer" =~ ^imported\ [0-9]+\ (hold|spam|trash)$ ]]; then
+  if [ "$kind" = comment ] && [[ "$answer" =~ ^imported\ [0-9]+\ (hold|spam|trash)$ ]]; then
     mv -f -- "$f" "$DONE/$name" 2> /dev/null || { failed=$((failed + 1)); continue; }
     case "$answer" in *" hold") imported=$((imported + 1)) ;; *) spam=$((spam + 1)) ;; esac
+  elif [ "$kind" = form ] && [[ "$answer" =~ ^imported\ [0-9]+\ (hold|spam|problem)$ ]]; then
+    mv -f -- "$f" "$DONE/$name" 2> /dev/null || { failed=$((failed + 1)); continue; }
+    case "$answer" in
+      *" hold") forms=$((forms + 1)) ;;
+      *" spam") forms_spam=$((forms_spam + 1)) ;;
+      *) forms_problem=$((forms_problem + 1)) ;;
+    esac
   elif [[ "$answer" =~ ^already\ [0-9]+$ ]]; then
     mv -f -- "$f" "$DONE/$name" 2> /dev/null || { failed=$((failed + 1)); continue; }
     already=$((already + 1))
   elif [[ "$answer" =~ ^refused\ [a-z0-9\ ,:_-]{1,120}$ ]]; then
     reject "$f" "$name" "wordpress refused it: ${answer#refused }"
+  elif [ "$kind" = form ] && [ "$answer" = unhandled ]; then
+    # No active plugin answers for this form. The file stays for a run after the owner has activated the plugin. It is
+    # WordPress answering as the import does, so it is no failure, and does not count towards "twice running".
+    unhandled=$((unhandled + 1))
   else
     # No answer. This file stays, and the next is tried: one submission WordPress can't take must not hold up those
     # behind it, on this run and every later one. Two in a row, and it is WordPress that is not answering.
@@ -296,15 +323,22 @@ say() { said="$said${said:+ }$1"; }
 [ -z "$fetch_said" ] || say "$fetch_said"
 [ "$imported" = 0 ] || say "$(plural "$imported" "comment is" "comments are") waiting for you in WordPress's moderation queue."
 [ "$spam" = 0 ] || say "$(plural "$spam" "went" "went") to WordPress's spam list."
-[ "$already" = 0 ] || say "$(plural "$already" "was a comment already" "were comments already")."
+[ "$forms" = 0 ] || say "$(plural "$forms" "form submission is waiting for you in WordPress, among its form's entries" "form submissions are waiting for you in WordPress, among their forms' entries")."
+[ "$forms_spam" = 0 ] || say "$(plural "$forms_spam" "form submission went to spam, among its form's entries" "form submissions went to spam, among their forms' entries")."
+[ "$already" = 0 ] || say "$(plural "$already" "was in WordPress already" "were in WordPress already")."
 [ "$canaries" = 0 ] || say "$(plural "$canaries" "test submission arrived" "test submissions arrived")."
 [ "$rejected" = 0 ] || say "$(plural "$rejected" "was refused and is kept" "were refused and are kept"), each with its reason beside it, in $(_offprint_shown "$REJECTED")."
+# Said on every run that has them: a form kept though it did not pass its own checks needs the owner's eye; and one no
+# plugin answers for waits until the owner activates the plugin.
+[ "$forms_problem" = 0 ] || say "$(plural "$forms_problem" "form submission did not pass the form's own checks and was kept all the same: look at it among its form's entries" "form submissions did not pass their forms' own checks and were kept all the same: look at them among their forms' entries")."
+[ "$unhandled" = 0 ] || say "$(plural "$unhandled" "form submission is for a form no active plugin answers for, and is still in the spool: activate the plugin that makes the form" "form submissions are for forms no active plugin answers for, and are still in the spool: activate the plugin that makes each form"), then collect again."
 [ "$damaged" = 0 ] || say "$(plural "$damaged" "thing in the spool is not a submission as it was sent (its name, size or bytes are wrong) and was left" "things in the spool are not submissions as they were sent (a name, size or bytes are wrong) and were left") in $(_offprint_shown "$SPOOL")."
 if [ -n "$stopped" ]; then
   say "It stopped there: $stopped. $(plural "$waiting" "submission is" "submissions are") still in the spool, and nothing is lost: collect again."
 fi
 [ -z "$fetch_problem" ] || say "$fetch_problem"
-if [ -n "$stopped" ] || [ "$failed" != 0 ] || [ "$damaged" != 0 ] || [ -n "$fetch_problem" ]; then
+if [ -n "$stopped" ] || [ "$failed" != 0 ] || [ "$damaged" != 0 ] || [ -n "$fetch_problem" ] || [ "$forms_problem" != 0 ] \
+  || [ "$unhandled" != 0 ]; then
   [ -n "$stopped" ] || [ "$failed" = 0 ] || say "$(plural "$failed" "submission couldn't be taken this time and is" "submissions couldn't be taken this time and are") still in the spool; nothing is lost: collect again. One that is left every time can be moved out of $(_offprint_shown "$SPOOL") by hand."
   printf 'problem: %s\n' "$said"
   exit 1

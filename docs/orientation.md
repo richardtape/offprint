@@ -4,7 +4,8 @@ For a coding agent new to Offprint, before its first change. `README.md` and the
 `CLAUDE.md` is the rules you work under. This is the picture that makes those rules make sense: what the tool is,
 how its parts fit, where a new feature goes, what is decided but not built, and what has gone wrong before.
 
-Written on 24 November 2026. Where it and the code disagree, the code is right: fix this file in the same change.
+Written on 24 November 2026; the forms part on 4 December 2026. Where it and the code disagree, the code is right:
+fix this file in the same change.
 
 ## What Offprint is
 
@@ -105,6 +106,7 @@ side wherever you can.
 | Anything that changes the Mac | `os/darwin/` | The tool never runs `sudo`. It prints the line and the owner runs it |
 | A field in `site.json` | `lib/config.php` | It is the only parser; nothing is ever sourced or `eval`ed from it |
 | Something a server of the owner's needs | Printed, for the owner to run (`offprint pigeonhole print-server`) | The tool never touches a server and never runs `sudo`. What is printed is a file of the tool's own, tested by being run for real in `tests/rehearsal.sh` |
+| A forms plugin's integration | A plugin of its own, outside the tool (in a site's `wp-content/plugins/`), one for each forms plugin | It answers the hooks of `docs/reference.md`'s forms contract. Never in `plugin/`: the tool names no forms plugin. The contract itself is in `Forms.php`, `Form_Description.php` and `Form_Import.php`, the scripts' `form.js` and `main.js`, `lib/pigeonhole.php` (the envelope) and `bin/check-site-pigeonhole.php`: a change to it is a change to each |
 
 ## How this codebase is tested, and why it looks the way it does
 
@@ -190,7 +192,26 @@ can't be shown is refused. Don't grow a tokenizer back.
 The WordPress filter that lets a plugin add starting addresses of its own, deferred until something needed it, is
 built (`offprint_export_addresses`, 28 November 2026): a forms plugin's script loads files no page names.
 
-## Known gaps, as of 27 November 2026
+**Forms, the tool's side (28 November to 4 December 2026).** A form made with a forms plugin travels as a comment
+does, and is handed at a collection to the plugin that makes it. The tool's side is built and **no integration is**:
+no forms plugin works yet, and forms have run nowhere real (`docs/reference.md` says what has run). The tool names no
+forms plugin. An *integration*, a plugin of its own for each forms plugin, answers WordPress hooks that the tool's
+plugin defines, and is the only code that knows a form's fields. The parts: on the page, `Forms.php` (in export mode,
+on a site with a pigeonhole: a form's tag made unable to post, its description, its confirmation, a form it can't
+show) and `Form_Description.php` (a description held to contract 1, with no WordPress function, so the check holds a
+published one to the same rules); `Seeds.php`'s `offprint_export_addresses`; in the scripts, `form.js` (a
+description read, what was typed checked) and `main.js`'s `submitForm`; `bin/check-site-pigeonhole.php`'s rules 5 to 8;
+on the Mac, `lib/pigeonhole.php`'s second kind, `form`, at a size of its own (32768 bytes; a comment is 8192), which
+the store, its pull command and the fetch take; the hand-off (`Form_Import.php`: the filter `offprint_import_form`,
+asked as no user, its answer read as data, the import's last line its own) and `bin/collect`'s answers for a form; the
+counts of each kind in the admin bar (`Comments_View.php`) and the notification (`lib/notify.sh`, a fixed list of
+channels with one in it). Decided: a form is opened only when the owner asks, as a comment is; no email about one in
+this build; a form is kept as held, spam, or "problem" (kept, though it did not pass the form's own checks: the
+visitor was told it was sent; the owner's decision of 28 November 2026); one no active plugin answers for
+(`unhandled`) waits in the spool, and never stops a run. Not built besides any integration: checking a submission on
+the Mac against the form as it was published, and a look at the live site that seeks out a form's page.
+
+## Known gaps, as of 4 December 2026
 
 Check each is still true before relying on it or fixing it.
 
@@ -246,10 +267,13 @@ Check each is still true before relying on it or fixing it.
   The exporter's own refusal of the local host name reads bytes too.
 - Pigeonhole: the store gives a request four seconds and reads four at once from one sender, but many senders each
   trickling a body can still fill its 200 places for a while. The web server must hand it a request only once it has
-  the whole body (for Caddy, `request_buffers` on the route): to be done when the server's set-up is written.
-- Pigeonhole: the script that encrypts a comment is 135 KB (about 52 KB compressed): the age library brings parts a
-  comment never uses. It loads only when a visitor first touches the form. What it says to a visitor is in English
-  only, and written into the script.
+  the whole body: the printed Caddy lines do (`request_buffers`, 33074 bytes since forms), and another web server
+  must too.
+- Pigeonhole: the script that encrypts a comment or a form is 145,361 bytes (54,391 compressed with gzip; before forms,
+  138,900 and 52,025), and the loader 1,890 bytes (908 compressed; before, 860), measured on 4 December 2026: the age
+  library brings parts a submission never uses. It loads only when a visitor first touches a form. What it says about
+  a comment is in English only, and written into the script; what it says about a form is the forms plugin's own
+  words, from the form's description.
 - Pigeonhole: the two scripts' addresses carry no version, so a host or a browser that keeps an old copy keeps it
   until its own cache lets go.
 - Pigeonhole: `bin/check-site-pigeonhole.php` reads every page again after the address check. Each check parses a
@@ -262,9 +286,9 @@ Check each is still true before relying on it or fixing it.
   server (posts arrive through one; that the store counts the visitor's address and not the proxy's was not shown),
   a fetch started by the agent while the login Keychain is locked, a comment opened with the recovery key, a reply
   to a comment, and the things the pull key must not get, asked of real servers (the rehearsal asks its own).
-- Pigeonhole: a site with the block that publishes no page with a comment form (every post's comments closed, or a
-  theme that prints no form) is told nothing by the publish: there is nothing for the look at the live site to look
-  at, and no line says so.
+- Pigeonhole: a site with the block that publishes no page with the pigeonhole's block (every post's comments closed,
+  or a theme that prints no form, and no form of a forms plugin's) is told nothing by the publish: there is nothing for
+  the look at the live site to look at, and no line says so.
 - Pigeonhole: a fetch makes one ssh connection for each file it takes and another to remove it, through the jump.
   Fine for a blog; a site that gets hundreds between fetches will want one connection for all.
 - Pigeonhole: a file on the store that is not what its name says is left there and counted at every fetch until the
@@ -273,6 +297,42 @@ Check each is still true before relying on it or fixing it.
   second site has been set up on one store's machine, though the server is laid out for it.
 - Pigeonhole: the publish's look at the live site after "Live" asks for one page; a host that serves different
   bytes to different visitors, or changes another page, is not seen.
+- Forms: no integration is built, so no forms plugin works. The one there is, `tests/fixtures/forms-standin/`, is a
+  test's, with no forms plugin behind it.
+- Forms: no browser has run the forms part of the two scripts. Every test of them is node with a fake page
+  (`tests/fixtures/fake-dom.js`), `tests/pigeonhole-real.sh`'s form included. No form has travelled the store, the
+  fetch and a real WordPress in one run: `tests/rehearsal.sh` sends comments only. The store on the owner's server
+  takes a comment's sizes only until it is installed again (`docs/reference.md` says what the owner must do).
+- Forms: the look at the live site after "Live" takes the first page, by name, that carries the pigeonhole's block:
+  a comment form's page or a form's, whichever comes first. It never seeks out a form's page, its warnings speak of
+  "the comment form" whichever it found, and it does not ask for the page a form's redirect leads to.
+- Forms: the store, and whatever sees a submission's size on its way (the web server, the host, a proxy), can tell a
+  form from a comment: each kind is padded to a size of its own. Nothing more of it shows.
+- Forms: the script's checks are a courtesy and can refuse what the forms plugin would take: an email address
+  `a@b`, a number written `1e5` or with a decimal comma, a web address without `https://`. Such a value can't be sent
+  at all. They also pass what the forms plugin may refuse, which only the integration's own checks meet, at a
+  collection.
+- Forms: a press that does nothing says nothing. A marked form with no description, or two, or on a page with no
+  pigeonhole block, is not wired, and its submit is stopped without a word; so is a press while another form on the
+  page is being sent, and a press of a form already sent.
+- Forms: `bin/check-site` does not hold a description's names or containers to the form's controls. A described name
+  the form has no input of is never sent, not even asked for when it is required; an input not described is never
+  read.
+- Forms: a choice of several under one name (a list that takes more than one, checkboxes that share a name) can't be
+  described: a description that gives an `any-of` one `name` is dropped, and the form is not shown
+  (`bad-description`). An integration that described such a list as a `one-of` would have the script send only the
+  first value a browser gives for that name (read in the code, not run).
+- Forms: an integration's answer must be exactly one of the contract's shapes (a `ref` an integer, a `why` of its
+  pattern). Anything else is no answer: its forms wait in the spool, and two in a row stop a collection.
+- Forms: `bin/collect` reads the import's last line on standard output. The import makes that line its own whatever
+  an integration prints, throws or exits with; but code in the import's process can still write to standard output
+  itself and then end the process (or add a shutdown function or buffer handler of its own after the import's), and
+  that line is read. Any plugin the import loads could do the same for a comment.
+- Forms: the import loads the site's plugins and theme for a form too (the integration is one of them). Any plugin it
+  loads can hook `offprint_import_form` and read every form's values; and whatever the forms plugin does as it makes
+  an entry (a notification, a feed) is the integration's to turn off, since the tool turns nothing off for a form.
+  What the import does to make a comment safe (held, its HTML filtered, its links held to rules) is not done for a
+  form: sanitising each value is the forms plugin's, through its integration.
 - The checks' reading of pages (29 November 2026): what a template holds is not read as a tree (PHP builds no shadow
   root). On a site with comments a template that holds a form tag, `formaction`, a mark, a `srcdoc` or a noscript tag is
   refused instead; the address check reads a template's content again from the parser's serialization of it, which a

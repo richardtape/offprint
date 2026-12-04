@@ -26,7 +26,7 @@ starting `site.json: "<field>"`.
 | `agent_label` | no | Letters, digits, dots and dashes, starting with a letter or digit, at most 100 characters. | `local.offprint.NAME.publish` |
 | `daemon_prefix` | no | The same rule as `agent_label`. | `local.offprint.NAME` |
 | `backup` | no, but a publish refuses without it | Who the database backup is encrypted to: an object, `{"recipients": ["age1…"]}`, with one or two age public keys (each `age1` and 58 more characters), not the same one twice. Its only other key is `"to"`, where the backup is sent: `"repo"` (the site's own repository) is the one place there is. | none |
-| `pigeonhole` | no | Comments (see [Comments](#comments-pigeonhole-what-is-built)): an object, `{"path": "/_pigeonhole", "recipients": ["age1…"]}`. `path` is a slash and one name of 1 to 40 lowercase letters, digits, dashes and underscores; `recipients` is one or two age public keys, not the same one twice. Where its server is, for the fetch, is four more members, all or none: `server` (the store's address on the private network) and `server_host_key`, `jump` (the web server's own address, never the site's public name) and `jump_host_key`. An address is IPv4, or IPv6 in its shortest lowercase form, never a name; a host key is that machine's Ed25519 ssh host key, as `ssh-ed25519`, a space and its 68 characters. Optional with them: `server_port` and `jump_port` (ssh's, 22) and `store_port` (the store's own, 8788; 1024 or above). | none |
+| `pigeonhole` | no | Comments (see [Comments](#comments-pigeonhole-what-is-built)), and a forms plugin's forms ([Forms](#forms-the-contract-for-a-forms-plugins-integration)): an object, `{"path": "/_pigeonhole", "recipients": ["age1…"]}`. `path` is a slash and one name of 1 to 40 lowercase letters, digits, dashes and underscores; `recipients` is one or two age public keys, not the same one twice. Where its server is, for the fetch, is four more members, all or none: `server` (the store's address on the private network) and `server_host_key`, `jump` (the web server's own address, never the site's public name) and `jump_host_key`. An address is IPv4, or IPv6 in its shortest lowercase form, never a name; a host key is that machine's Ed25519 ssh host key, as `ssh-ed25519`, a space and its 68 characters. Optional with them: `server_port` and `jump_port` (ssh's, 22) and `store_port` (the store's own, 8788; 1024 or above). | none |
 | `adapter` | no | The site's host adapter: an object, `{"name": "NAME", ...}`. NAME is lowercase letters, digits and dashes, starting with a letter, at most 41 characters: an adapter in the tool's `adapters/`, or else in the site folder's own `adapters/`, committed. Its other keys are the adapter's settings, at most 20, each named with lowercase letters, digits and underscores, starting with a letter, at most 41 characters, and each a string of 1 to 200 letters, digits and `. _ : / @ + = -`, or an integer from 0 to 2147483647; the adapter checks them itself. | `{"name": "none"}` |
 
 A hostname is at most 253 characters, each label at most 63. An example:
@@ -308,7 +308,9 @@ refuses until you do, and says the command. Pinning a site to an exact Offprint 
 Pigeonhole is how a static Offprint site takes comments. A visitor's browser encrypts a comment to keys only you
 hold and posts it to one path of the site's own address; your web server passes it to a store on a private network,
 which nothing on the internet can reach; your Mac fetches it over ssh, and, when you ask, opens it and hands it to
-WordPress, where it waits in the moderation queue. An approved comment shows at the next publish.
+WordPress, where it waits in the moderation queue. An approved comment shows at the next publish. A form made with
+a forms plugin travels the same way, to the plugin that makes it: the tool's side of that is built, and no forms
+plugin's integration is, so no forms plugin works yet ([Forms](#forms-the-contract-for-a-forms-plugins-integration)).
 
 **Every part is built. The whole has run on one real site, once (27 November 2026; what ran, and what did not, is
 [below](#not-built-and-what-has-run-for-real)), and with the real programs in Docker (`tests/rehearsal.sh`: Caddy,
@@ -357,16 +359,18 @@ Offprint runs none of steps 3 and 4, never runs `sudo`, and never touches a serv
 
 - **Fetching** happens by itself: the site's agent (`offprint install-agent`) fetches when it wakes, about every
   five minutes, and opens nothing. A server that doesn't answer is cut off after a minute. A fetch reads the pull key and never the daily key. When it brings anything,
-  one macOS notification says how many wait, and nothing else.
-- **Opening** happens when you ask: "Check for comments" in WordPress's admin bar, or `offprint collect` (which
-  fetches first; `--no-fetch` opens only what is here already). The admin bar says how many wait, when the last
-  fetch was and whether it worked, and how the last check went.
+  one macOS notification says how many comments and how many form submissions wait (told apart by their size), and
+  nothing else ([below](#what-the-mac-tells-wordpress-and-you)).
+- **Opening** happens when you ask: "Check for comments and forms" in WordPress's admin bar, or `offprint collect`
+  (which fetches first; `--no-fetch` opens only what is here already). The admin bar says how many wait, when the
+  last fetch was and whether it worked, and how the last check went.
 - **Moderating** is WordPress's own comments screen. Approving a comment publishes nothing: it shows at the next
   publish, for whatever reason that runs.
 
 `offprint collect`, for each file in the site's spool: checks the file is what was sent (its name is the hash of
-its bytes), opens it with the daily key, checks that what it holds is a comment and nothing else, sorts it (held, or
-spam when a hidden field was filled in or it was sent within 3 seconds), and hands it to WordPress. It ends with
+its bytes), opens it with the daily key, checks that what it holds is a comment (or a form) and nothing else, sorts
+it (held, or spam when a hidden field was filled in or it was sent within 3 seconds), and hands it to WordPress (a
+form, to the plugin that answers for it: [Forms](#the-import-the-filter-and-its-answers)). It ends with
 one `ok:` or `problem:` line. The import holds every comment, whatever WordPress's settings would allow; filters
 its HTML; keeps a link's address only when it is a whole `http(s)` one to another site, and replaces an address of
 this site's own in the comment's words with "[a link to this site]" (a link to a page of yours that isn't there
@@ -381,17 +385,43 @@ to a spam service, say) is handed these too.
 The spool is `~/Library/Application Support/Offprint/pigeonhole/NAME/spool/` (`OFFPRINT_HOME` moves
 `~/Library/Application Support/Offprint`), never in the site folder. Beside it, `done/` holds what WordPress took
 (emptied of files over 30 days old) and `rejected/` what was refused, each with a `.why` file saying why in one line.
-Nothing is ever dropped. A comment WordPress doesn't answer for stays in the spool and the run goes on to the next;
+Nothing is ever dropped. A submission WordPress doesn't answer for stays in the spool and the run goes on to the next;
 after two such in a row the run stops, and the next run tries again.
+
+### What the Mac tells WordPress, and you
+
+Since 4 December 2026 the Mac counts form submissions beside comments. On a site with comments only, what the admin
+bar says reads as before, but for its button, now "Check for comments and forms". Everything here is counts, times
+and one fixed word: never a word of a submission, a name or an address. Each count of what waits is by size alone
+(nothing is opened to count it): a comment's file is 8392 or 8490 bytes, a form's 32968 or 33066 (to one key, or to
+two), and a file of neither size is in neither count.
+
+- `var/pigeonhole-fetch.json`, after each fetch: `fetched_at`, `ok`, `fetched`, `damaged`, `left`, `waiting`, and of
+  what waits `waiting_comments` and `waiting_forms`; and `reason`, one word for why it failed.
+- `var/pigeonhole.json`, after each collection: `collected_at`; for comments `imported` and `spam`; for forms `forms`
+  (taken, held), `forms_spam`, `forms_problem` (kept, though they did not pass the form's own checks) and `unhandled`
+  (left in the spool: no active plugin answers for the form); for either `already`, `canaries`, `rejected`,
+  `damaged` and `failed`; and `waiting`, `waiting_comments` and `waiting_forms`. A file an older Offprint wrote,
+  without the newer counts, is read with each of them 0.
+- The admin bar: "Comments: 3 have arrived on the Mac and wait to be checked." when only comments wait, and
+  "Comments and forms: 2 comments and 1 form submission have arrived on the Mac and wait to be checked." when forms
+  are among them; beside its title, "3 comments to check", or "3 to check" with forms among them. After a collection
+  that had them, it says what to do about a form submission that did not pass its form's checks, and about one no
+  active plugin answers for.
+- The notification (`lib/notify.sh`), after a fetch that brought anything: "2 comments are waiting to be checked",
+  "1 form submission is waiting to be checked", or "2 comments and 1 form submission are waiting to be checked", with
+  the title "Offprint: NAME". The ways of telling you are a list fixed in `lib/notify.sh`, not read from `site.json` or
+  the environment, with one in it (`macos`). A channel is handed the site's name and the two counts, each matched by
+  its pattern first, and nothing else.
 
 ### The parts
 
 **The page.** For a site with the block, a post with comments open shows WordPress's own comment form, with a block
-naming the path and the keys, and a loader of under 1 KB. The form cannot post by itself (its method is `dialog`,
-which a browser does nothing with): only the script sends, and only what it has encrypted, so a visitor whose
+naming the path and the keys, and a loader of under 2 KB (under 1 KB compressed). The form cannot post by itself
+(its method is `dialog`, which a browser does nothing with): only the script sends, and only what it has encrypted, so a visitor whose
 browser never ran the script sends nothing. A post with comments closed, and every other page, is as before. A
 site that takes comments from its registered users only shows no form. The first time a visitor touches the form,
-the loader fetches the script that does the work (about 52 KB compressed). On Post Comment it pads the comment to
+the loader fetches the script that does the work (about 54 KB compressed). On Post Comment it pads the comment to
 one fixed size, encrypts it in the browser to your keys, does a short proof of work, and posts it to `path` on the
 site's own origin. Nothing readable leaves the page, and the visitor is told whether it was sent, or what to put
 right first. Reply links stay on the page: WordPress's own reply script moves the form under the comment. Avatars
@@ -402,10 +432,11 @@ Each page is read as a browser builds it ([`check`](#check-how-a-page-is-read)),
 refused ([below](#pages-the-check-refuses-rather-than-guess-at)).
 
 **The store** (`pigeonhole/server/store.js`: one small node program, no dependencies). It takes a `POST` to the one
-path and nothing else. It refuses anything that is not exactly the size a submission has, does not start as an age
-file does, or carries no proof of work; it lets one sender (an IPv4 address, or a /64 of IPv6) send 10 an hour and
-everyone 300; and it keeps each submission once, whole or not at all, in a file named after its hash. It cannot
-list or give back what it holds, and it writes down no address. `pigeonhole/server/pull.js` is the one command the
+path and nothing else. It refuses anything that is not exactly the size a submission has (a comment's or a form's,
+encrypted to one key or to two: four sizes), does not start as an age file does, or carries no proof of work; it lets
+one sender (an IPv4 address, or a /64 of IPv6) send 10 an hour and everyone 300; and it keeps each submission once,
+whole or not at all, in a file named after its hash. It cannot list or give back what it holds, and it writes down no
+address. `pigeonhole/server/pull.js` is the one command the
 Mac's key may run beside it: the names held, one file's bytes, one file removed.
 
 **The fetch.** The Mac's ssh goes to the web server, which lets the pull key open one connection, on to the store's
@@ -418,8 +449,9 @@ store only once the Mac holds it: a run cut short leaves a comment in both place
 **After "Live".** Whoever can change a page or a script between your host and a visitor (the host itself, or a
 proxy in front of it) could swap the keys or the script, or add a script that reads a comment as it is typed, and
 read every comment from then on. A publish can't stop that. Once the live site serves the publish, it fetches one
-page that has a comment form, and the two scripts, as any visitor would; gives them the check an export gets; and
-compares the scripts the live page runs with those of the page it published (each page read as a browser that runs
+page that carries the pigeonhole's block (the first by name: one with a comment form, or with a forms plugin's
+form; it does not look for either kind), and the two scripts, as any visitor would; gives them the check an export
+gets; and compares the scripts the live page runs with those of the page it published (each page read as a browser that runs
 scripts builds it, and the scripts a template holds counted in their place). Anything wrong (an error or a far
 larger answer for one of the three included) is an "Action needed:" warning, and the admin bar turns red; the
 publish stays live, since the files published are right. It is a tripwire, not a proof: it looks at one page, its
@@ -467,7 +499,8 @@ in a feed's XML, is refused, as before.
 
 - Not built: a command that replaces the daily key (add the new one beside the old by hand: `age` tries each);
   a second site on one store's machine (the server is laid out for it: an instance a site); a trained spam filter;
-  a daily test submission; avatars served from the site; forms other than comments.
+  a daily test submission; avatars served from the site; any forms plugin's integration (the tool's side of forms is
+  built: [below](#forms-the-contract-for-a-forms-plugins-integration)).
 - Run for real, once, on one site (27 November 2026): the store on Ubuntu 24.04 (node 18.19, systemd 255) under its
   unit and behind the printed firewall lines; Caddy on a second machine, behind a proxy, passing the path on; the
   user the Mac's ssh passes through, and sshd's rule for it; `keys`; a `doctor` with every line `ok:`; a publish
@@ -479,6 +512,313 @@ in a feed's XML, is refused, as before.
   node or a systemd it has not met may need a line added: the set-up script says when the store didn't stay up, and
   where to look.
 - The notification is shown by macOS's `osascript`, so macOS says it is from Script Editor.
+
+## Forms: the contract for a forms plugin's integration
+
+A form made with a forms plugin can travel as a comment does: typed into a page of the static site, checked and
+encrypted in the visitor's browser, posted to the pigeonhole's path, fetched by the Mac, and, when you ask, handed to
+the plugin that makes the form, which keeps it as one of its entries. The tool names no forms plugin. Between the two
+stands an *integration*: a small plugin of its own, one for each forms plugin, that answers the WordPress hooks below.
+
+**The tool's side is built (28 November to 4 December 2026). No integration is, so no forms plugin works yet.** The
+one integration there is, `tests/fixtures/forms-standin/`, is a test's, with no forms plugin behind it. Forms have run
+nowhere real ([what has run](#forms-what-has-run-and-what-has-not)). This section is for someone writing an
+integration.
+
+It needs a site with the `pigeonhole` block, and all that comments need
+([Comments](#comments-pigeonhole-what-is-built)). Decided: a form is opened only when you ask, as a comment is; it is
+kept as held, spam or "problem", never dropped; one no active plugin answers for waits on the Mac; and no email is sent
+about it.
+
+### The hooks
+
+On a page, in export mode, on a site with a pigeonhole (`plugin/offprint/src/Forms.php`). Outside export mode (the
+WordPress you edit in), or on a site with no pigeonhole, none of these is answered: each filter gives back what it was
+given and each action does nothing, so a form shows as its forms plugin always shows it (and the export warns of a
+form that posts, as of any).
+
+- `apply_filters('offprint_takes_forms', false)`: `true` there. An integration asks first; given anything else, it
+  prints its forms as the forms plugin does.
+- `do_action('offprint_form_unsupported', $handler, $form, $why)`: for a form the integration does not print, since
+  it has something a static page can't do, or this contract can't yet (a field of another type, a captcha, a payment,
+  more than one page). The page gets `<template data-offprint-form-unsupported="HANDLER:FORM" data-why="WHY">` in its
+  footer, which no browser shows, and the export warns: "a form (HANDLER:FORM) is not shown on the static site: WHY;
+  first seen on PAGE". `$why` is 1 to 60 lowercase letters, digits and dashes (`has-a-captcha`, say), or else it is
+  the word `unsupported`. Ignored for a form this page has described.
+- `do_action('offprint_describe_form', $description)`: the form's [description](#a-forms-description), given before
+  its tag is asked for. It is checked, and printed in the page's footer (`wp_footer`) once a form, however often the
+  form is on the page, after the pigeonhole's block and the loader. One that is not a description is dropped; when its
+  `handler` and `form` are names, the form is taken as one not shown, with the why `bad-description`, so its tag comes
+  back empty and the export warns (when they are not, nothing marks it, and a form printed anyway is refused by
+  `bin/check-site` for having no description).
+- `apply_filters('offprint_form_tag', $tag, $handler, $form)`: `$tag` is the form's opening tag as the forms plugin
+  writes it (`<form method="post" action="/contact/" id="my-forms-3" class="my-forms">`). What comes back is that tag
+  unable to post by itself: its `action` the pigeonhole's path, its `method` `dialog`, `novalidate`, and
+  `data-offprint-form="HANDLER:FORM"` (each taken out first, every copy, then set once; the comment form's mark taken
+  out), its other attributes kept; then the field no person sees, and a `<noscript>` line for a reader without
+  scripts. The integration prints its fields and the `</form>` after it. It comes back `''` for anything but one whole
+  opening form tag with nothing before or after it; for a handler or a form that is not a name; for a form this page
+  has said it does not show (or whose description was dropped); and in a feed. Given `''`, an integration prints
+  nothing of the form.
+- `apply_filters('offprint_form_confirmation', $html, $handler, $form)`: what a form whose confirmation is a message
+  shows once it is sent. It comes back inside `<div hidden data-offprint-form-confirmation="HANDLER:FORM">`, to be
+  printed on the page; the script shows the first such element after the form (else the first on the page) in the
+  form's place. `''` for a name that is not one, and in a feed.
+
+`HANDLER` is the integration's own name, 1 to 40 lowercase letters, digits and dashes (`my-forms`); `FORM` is the
+forms plugin's id for the form, 1 to 40 letters, digits, `_` and `-` (`3`). No form, description or confirmation is
+printed in a feed: no feed reader runs the script.
+
+And two more:
+
+- `apply_filters('offprint_export_addresses', array())`, on every export, with a pigeonhole or not (`Seeds.php`):
+  addresses of files of the plugin's own that no page names, such as those its script loads as it runs. Each is kept
+  only when it is a whole address on the site's own origin (given as WordPress gives it there, on the local address;
+  it is written on the public one), with no space or control character; each once, at most 2000. Each is then fetched
+  as any starting address is, and one the export may not fetch is an error.
+- `apply_filters('offprint_import_form', null, $submission, $sorted)`, at a collection:
+  [below](#the-import-the-filter-and-its-answers).
+
+### A form's description
+
+What the script reads from a form and how it checks each value: contract 1, given as a PHP array, held to exactly this
+by `plugin/offprint/src/Form_Description.php`. Nothing in it is trusted, and one that is anything else is dropped whole.
+
+- Its keys: `handler`, `form`, `contract` (the integer 1), `fields`, `says` and `confirmation`; and `marks`, which may
+  be left out. No other.
+- `fields`: a list of 1 to 200 fields. A field's keys are among `name`, `inputs`, `label`, `type`, `required`, `min`,
+  `max`, `options`, `container` and `message_at`:
+  - exactly one of `name` (one input's name: 1 to 80 letters, digits, `_`, `.` and `-`) and `inputs` (2 to 100
+    distinct such names: a set of checkboxes, a name in parts, an address typed twice). No name is in two fields, and
+    a description names at most 200 in all (a submission holds no more values);
+  - `label`: one line of 0 to 200 bytes; it must be there (the script does not show it);
+  - `type`: `line` (one line), `text` (many lines), `email`, `url`, `tel`, `number`, `one-of` (a choice of one),
+    `any-of` (a choice of several), `check` (one checkbox) or `same-as` (two inputs that must match);
+  - `required`: `true` or `false`;
+  - `max`, for `line`, `text`, `email`, `url` and `tel`: a whole number of characters, 1 to 30000, and no `min`;
+    `min` and `max`, for `number`: any finite numbers. No other type has either;
+  - `options`, only for a `one-of` with a `name` (a drop-down, radio buttons that share a name): 1 to 500 strings;
+  - an `any-of` is made of its `inputs`, each sent under its own name, and never of one `name`: one name for several
+    choices (a list that takes more than one, checkboxes that share a name) would send one string for all of them, and
+    such a description is dropped. A `same-as` has exactly two `inputs`;
+  - `container`: the id of the element that wraps the field (a letter, then up to 80 letters, digits and `_ : . -`):
+    where the script puts the field's message and mark, and by which it knows whether the field is shown;
+  - `message_at`: `after-label` (after the container's first label or legend) or `end`; only with a `container`.
+- `says`: the forms plugin's own words, exactly these nine: `required`, `email`, `url`, `number`, `long`, `choice`,
+  `mismatch` (one for each problem), `sending` and `failed`. Each one line of 1 to 300 bytes.
+- `marks`: exactly `field_error` (the class added to a failing field's container) and `message` (a message's class),
+  each a class name (a letter or `_`, then up to 60 letters, digits, `_` and `-`).
+- `confirmation`: `['type' => 'message']` (the words given to `offprint_form_confirmation`), or
+  `['type' => 'redirect', 'to' => PATH]`: PATH a path of the site's own, one slash and not two, with no backslash and
+  no control character, at most 500 bytes. The browser goes there once the form is sent, and the export must have a
+  page there.
+- One line is UTF-8 with no control character, no line or paragraph separator, and none of the characters that turn
+  the direction of the text around them. The whole, written as JSON, is at most 65536 bytes.
+
+It is printed as JSON in `<script type="application/json" class="offprint-form" data-offprint-form="HANDLER:FORM">`,
+with `<`, `>` and `&` written as escapes. An integration, for form `3` of the handler `my-forms`, where `$fields` is
+the forms plugin's own fields and the `</form>` (as `tests/fixtures/forms-standin/` does it):
+
+```php
+if (apply_filters('offprint_takes_forms', false)) {
+    do_action('offprint_describe_form', [
+        'handler' => 'my-forms',
+        'form' => '3',
+        'contract' => 1,
+        'fields' => [
+            ['name' => 'input_1', 'label' => 'Name', 'type' => 'line', 'required' => true, 'max' => 100, 'container' => 'field_3_1'],
+            ['name' => 'input_2', 'label' => 'Email', 'type' => 'email', 'required' => true, 'container' => 'field_3_2'],
+            ['name' => 'input_3', 'label' => 'Message', 'type' => 'text', 'required' => true, 'max' => 2000,
+             'container' => 'field_3_3', 'message_at' => 'after-label'],
+            ['inputs' => ['input_4.1', 'input_4.2'], 'label' => 'Topics', 'type' => 'any-of', 'container' => 'field_3_4'],
+        ],
+        'says' => [
+            'required' => 'This field is required.', 'email' => 'Enter an email address.', 'url' => 'Enter a web address.',
+            'number' => 'Enter a number.', 'long' => 'This is too long.', 'choice' => 'Choose one of the options.',
+            'mismatch' => 'These do not match.', 'sending' => 'Sending…', 'failed' => 'It could not be sent. Try again.',
+        ],
+        'marks' => ['field_error' => 'my-forms-error', 'message' => 'my-forms-message'],
+        'confirmation' => ['type' => 'message'],
+    ]);
+    $tag = apply_filters('offprint_form_tag', '<form method="post" action="/contact/" id="my-forms-3" class="my-forms">', 'my-forms', '3');
+    if ($tag === '') {
+        return '';   // not to be printed at all
+    }
+    return $tag . $fields . apply_filters('offprint_form_confirmation', '<p>Thanks: it has been sent.</p>', 'my-forms', '3');
+}
+```
+
+### What the page's script does with it
+
+The loader finds each form marked `data-offprint-form` and the description of the same name. A marked form with no
+description, or with two, or whose description is not a JSON object, or on a page with no pigeonhole block, is left
+alone: nothing is loaded for it, and pressing its button sends nothing and says nothing. Every marked form's submit is
+stopped on the document, before any listener on the form sees it (a forms plugin's own script would otherwise submit
+the form itself). Then:
+
+- Nothing is sent, and the form shows its `failed` words, when the description is not one the script can use, or the
+  page's block is not a path of the site's own, keys and a proof of work; or when what is shown once sent can't be
+  settled first: a redirect whose path, as the browser reads it, is not on the page's own origin, or a message whose
+  element is not on the page. So a visitor is never told "sent" by a page that then takes them elsewhere, or shows
+  nothing.
+- It reads only the names the description gives, from the form's own inputs, selects and textareas: a forms plugin's
+  own hidden inputs are never read, let alone sent. A field is shown when its container is (a forms plugin's
+  conditional logic hides a field's container), whatever its inputs' own boxes say; one with no container, when any of
+  its inputs is. A field not shown is neither checked nor sent, nor is a name the form has no input of.
+- Each shown field is checked: `required` (nothing filled in), then by its type, `email` (no space, one `@`, a domain
+  with a dot), `url` (a whole `http` or `https` address), `number` (digits, perhaps a sign and a decimal point, within
+  `min` and `max`), `long` (more characters than `max`), `choice` (not one of `options`), `mismatch` (a `same-as`'s
+  two differ). A `line`, a `tel` and a `check` are checked for nothing more. These checks are a courtesy to the
+  visitor, never a defence, and they can refuse what the forms plugin would take: an email address `a@b`, a number
+  written `1e5` or with a decimal comma, a web address without `https://`.
+- Each problem is said beside its field in the plugin's own words (`says`), with its classes (`marks`): in the
+  container (after its first label or legend, or at its end), or else after the field's last input. Each of its
+  inputs is marked `aria-invalid` and described by the message, and the first is focused. The next press takes them
+  away first.
+- What is sent: each described input of a shown field that holds something, under its name, as text (a `text`
+  field's many lines kept, any other's one line; a checkbox only when it is ticked; a set of radio buttons as the one
+  chosen); the field no person sees; and the seconds since the form was first touched. It is padded to 32768 bytes (a
+  form whose values come to more says `long`, and sends nothing), encrypted to the keys, given its proof of work, and
+  posted to the path on the page's own origin.
+- One form is sent at a time on a page: a press of any form while one is being sent does nothing. Only the
+  pigeonhole's 204 is "sent": on anything else the form stays as it was typed, with its `failed` words. Once sent, a
+  redirect takes the browser to its path, or the message is shown in the form's place and the form hidden. A form
+  sent is not sent again from that page.
+
+### The envelope
+
+What the script encrypts, and what the Mac's check (`lib/pigeonhole.php`) takes: one JSON object, whose line the
+check writes with its keys in this order, whatever order they came in (so a line's start says its kind):
+
+```
+{"v":1,"kind":"form","id":ID,"ts":TIME,"page":PAGE,"fields":{"handler":HANDLER,"form":FORM,"hp":HP,"elapsed":SECONDS,"values":{NAME:VALUE,...}}}
+```
+
+- `id`: 32 hex digits, made at random in the browser. The same id twice is one submission.
+- `ts`: when it was sent, in whole seconds. One sent more than 30 days before it is opened is refused; one more than
+  5 minutes ahead of the Mac's clock is dated when it was checked.
+- `page`: the path of the page it was sent from: a slash and not two, no control character, at most 500 bytes (else
+  the browser sends `/`).
+- `handler` and `form`: the description's, by the same patterns.
+- `hp`: the field no person sees (the browser sends its first 50 characters; the check takes one line of up to 200
+  bytes). `elapsed`: a whole number from 0 to 2147483647. A filled `hp`, or an `elapsed` under 3, is sorted as spam.
+- `values`: an object of at most 200 names, each as a description's names are; each value a string, or a list of at
+  most 100 strings (which the tool's script never sends), with no control character but line ends and tabs, and none of
+  the characters that turn the direction of the text. It may be empty: what a value means is the forms plugin's.
+
+It is padded with spaces to exactly 32768 bytes (a comment, to 8192): the size says it is a form, and nothing more.
+Encrypted with age it is 32968 bytes to one key and 33066 to two, and the body posted is 8 bytes more (the proof of
+work's nonce): 32976 or 33074. A form at a comment's size, or a comment at a form's, is refused.
+
+### The import: the filter and its answers
+
+`offprint collect` opens, checks and sorts each form on the Mac, then hands its line on a pipe to
+`wp offprint import-submission`, which (`plugin/offprint/src/Form_Import.php`) checks its shape again, refuses a line
+that is not a checked form before any plugin is asked, and asks, as no user (what a visitor sent is never taken as a
+logged-in user's):
+
+```php
+apply_filters('offprint_import_form', null, $submission, $sorted)
+```
+
+`$submission` has exactly six keys: `handler`, `form`, `id`, `ts`, `page` and `values`. The hidden field and the
+seconds taken are in `$sorted`, the Mac's word: `hold` or `spam`. `values` maps each name to a string or a list of
+strings; a name that is all digits arrives as an integer key, since PHP makes it one. An integration answers for its
+own handler only, and gives back what it was given for any other. Its answer must be exactly one of these: those keys
+and no others, each of its type (a `ref` is an integer of 0 or more, never a numeric string).
+
+| The integration gives back | The import prints | `bin/collect` |
+| --- | --- | --- |
+| `['result' => 'imported', 'ref' => REF, 'state' => 'hold']` | `imported REF hold` | to `done/`, counted as a form taken |
+| the same, `'state' => 'spam'` | `imported REF spam` | to `done/`, counted as spam |
+| the same, `'state' => 'problem'` | `imported REF problem` | to `done/`: kept, though it did not pass the form's own checks. Said on that run, with what to do, and the run ends `problem:` |
+| `['result' => 'already', 'ref' => REF]` | `already REF` | to `done/` (the plugin has this `id` already) |
+| `['result' => 'refused', 'why' => WHY]` | `refused WHY` | to `rejected/`, with `wordpress refused it: WHY` beside it |
+| `null`: nobody answered (the filter's own default) | `unhandled` | stays in the spool, counted on its own; the run goes on, and ends `problem:`, saying to activate the plugin that makes the form and collect again. It never stops a run |
+| anything else; or the integration throws, or exits | `no answer`, last, and why on standard error (exit 1) | stays in the spool, as a failure, and the run goes on to the next file; after two such in a row, WordPress is taken to be the trouble and the run stops |
+
+`WHY` is 1 to 120 of `a` to `z`, `0` to `9`, space and `, : _ -`; anything else is no answer (it is not cleaned, as a
+comment's refusal is). What an integration prints while it is asked is dropped, and one that ends the import's output
+buffer is no answer, whatever it gives back. So the last line on standard output is the import's own, and
+`bin/collect` reads that line only; `no answer` is no shape it takes. A comment's answers are not a form's (`trash` is
+a comment's, `unhandled` and `problem` a form's): a shape of the other kind's is no answer.
+
+### What `bin/check-site` holds a published form to
+
+Rules 5 to 8 of `bin/check-site-pigeonhole.php`, asked of every page of the export, and of the live page after "Live"
+but for the confirmation's:
+
+- a marked form is held to the comment form's rules: its method exactly `dialog`, its address exactly the path, the
+  field `offprint_hp` in it, no button in it that sends it with an address, a method, a window or an encoding of its
+  own, no control of it that belongs to another form, on a page with the right block; its mark a form's name, and not
+  the comment form's mark too;
+- each marked form has one description on its page, however many copies of the form there are: read with no key
+  named twice and every list written as a list, then held to contract 1 by the tool's own `Form_Description.php`,
+  never a copy in the site or the export. No page has a description of a form it does not have;
+- a message's words are on the page, at least once and no more often than the form; a redirect's path is a page in
+  the export;
+- a feed has no form, description or confirmation;
+- on a site with no pigeonhole, no page has any of these, nor the mark of a form not shown.
+
+Each page is read as a browser builds it, and what can't be read so is refused:
+[Pages the check refuses](#pages-the-check-refuses-rather-than-guess-at). The check does not compare a description's
+names or containers with the form's own controls.
+
+### What an integration must do itself
+
+- Ask `offprint_takes_forms` first. For a form a static page can't take, call `offprint_form_unsupported` and print
+  nothing. For any other, describe it, then ask for its tag, and print nothing when the tag comes back `''`.
+- Print the form's inputs under the names it described, and its containers with the ids it gave. The tool does not
+  know a form's fields, and the check does not compare the two: a described name the form doesn't have is never sent,
+  and an input not described is never read.
+- Name to the export, through `offprint_export_addresses`, each file its script loads that no page names.
+- At a collection, answer `offprint_import_form` for its own handler only, and check every value against its own form
+  as the forms plugin checks a submission: sanitise each, and validate it. The tool holds the envelope's shape and
+  nothing of what a value means: a value may be any text, under any name its pattern allows, names the form doesn't
+  have among them. A form is a stranger's text, as a comment is, and what the import does to make a comment safe (held,
+  its HTML filtered, its links held to rules) it does not do for a form.
+- Answer `already` for an `id` it has taken before: a fetch cut short can bring the same submission again.
+- Send no email about it. The tool turns nothing off in the forms plugin, which may send its own notifications as it
+  makes an entry.
+- Take `page` for what it is: the path the visitor's browser said the form was on.
+
+### What the owner must do on the servers, before a form can be sent
+
+A form is larger than a comment, and what took a comment's size refuses a form's until it is replaced:
+
+1. **The store's machine.** Print the store's script again (`offprint pigeonhole print-server store WEB_ADDRESS`),
+   read it, and run it as root there, as the first time. Run again, it makes the same, with the new `store.js` (which
+   takes a form's two sizes) and `pull.js` (which hands the Mac a file of up to 65536 bytes, where it handed 16384) in
+   place of the old.
+2. **The web server.** The site's Caddy block must let a body of 33074 bytes through: `offprint pigeonhole
+   print-server web` now prints `max_size 33074` and `request_buffers 33074` where it printed `16KB`. Change those two
+   lines, and any limit on a body's size in front of Caddy.
+3. **Each site.** Replace its plugin copy before its next publish: a publish refuses until it is replaced, and says
+   the command ([Upgrading Offprint](#upgrading-offprint)).
+
+Until the first two are done, a form is refused for its size, and its visitor is told it could not be sent.
+`offprint pigeonhole doctor` does not show that a form's size gets through: its test submission is a comment's size.
+
+### Forms: what has run, and what has not
+
+As of 4 December 2026. Run, on the Mac:
+
+- the hermetic suites, with their stand-ins;
+- `tests/e2e.sh`, in the throwaway WordPress, with the stand-in integration `tests/fixtures/forms-standin/` (the
+  handler `my-forms`): its forms on a site with no pigeonhole, shown as the plugin shows them; on one with a
+  pigeonhole, the form's page exported (with the warning for a form not shown) and passed by `bin/check-site`; a
+  form's line imported, imported again (`already`), imported as spam, answered by integrations that print, throw or
+  exit (no answer), and with the integration inactive (`unhandled`); and the admin bar's counts;
+- `tests/pigeonhole-real.sh`: the committed script, in node on a fake page (`tests/fixtures/fake-dom.js`), fills in
+  and sends form 3; the real `age` opens it with either key and no other; the Mac's check takes it, holding the
+  described values only; it is 32968 bytes to one key and 33066 to two, and the body posted 33074;
+- `tests/collect-real.sh`: one form (made by the test, not by the script), encrypted with the real `age`, through
+  `offprint collect` to a stand-in WordPress.
+
+Not run: no browser has run the forms part of the two scripts (every test of them is node, with a fake page); no form
+has travelled the store, the fetch and a real WordPress in one run (`tests/rehearsal.sh` sends comments only); no forms
+plugin's integration exists; and the store on the owner's server takes a comment's sizes only, until it is installed
+again.
 
 ## Publishing to Cloudflare Workers
 
@@ -612,10 +952,10 @@ it. Its last line is the table's row. It needs Docker and the network (the plugi
 | `site.json` loader | `bash tests/config.test.sh` | no | yes |
 | `offprint backup verify` and `restore` | `bash tests/backup.test.sh` | no (stand-in `age` and `docker`) | yes |
 | `offprint collect` | `bash tests/collect.test.sh` | no (stand-in `age`, `docker` and `security`) | yes |
-| The fetch (comments) | `bash tests/fetch.test.sh` | no (stand-in `ssh`, `ssh-agent`, `ssh-add`, `security` and `docker`) | yes |
+| The fetch (comments and forms) | `bash tests/fetch.test.sh` | no (stand-in `ssh`, `ssh-agent`, `ssh-add`, `security` and `docker`) | yes |
 | `offprint pigeonhole` | `bash tests/pigeonhole.test.sh` | no (the same stand-ins, and `age-keygen` and `curl`) | yes |
-| The page's scripts (comments) | `node --test tests/pigeonhole-browser.test.js` | no | yes |
-| The store (comments) | `node --test tests/pigeonhole-server.test.js` | no | yes |
+| The page's scripts (comments and forms) | `node --test tests/pigeonhole-browser.test.js` | no | yes |
+| The store (comments and forms) | `node --test tests/pigeonhole-server.test.js` | no | yes |
 | The store's pull command | `node --test tests/pigeonhole-pull.test.js` | no | yes |
 | Names that must not be in the tool | `bash tests/names.test.sh` | no | yes |
 | End to end | `bash tests/e2e.sh` | yes | no |

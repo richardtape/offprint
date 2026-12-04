@@ -78,7 +78,9 @@ detail.
 - Comments need a web server of your own in front of the site and a second small machine beside it; on a host
   that only takes files they are closed, and a form has nowhere to post (the export warns). The whole of it is built
   and has run on one real site, once, and with the real programs in Docker:
-  [what is built](docs/reference.md#comments-pigeonhole-what-is-built). Search, and any page address
+  [what is built](docs/reference.md#comments-pigeonhole-what-is-built). A forms plugin's forms can take the same
+  path: the tool's side is built, but no forms plugin's integration is, so none works yet
+  ([the contract](docs/reference.md#forms-the-contract-for-a-forms-plugins-integration)). Search, and any page address
   with a query string, is not exported. Only the main feed is.
 - Every publish crawls the whole site again. A page that is in no sitemap and linked from nowhere is missed.
 - `wp-content/` (uploads, themes, plugins) is committed as it is; only the database backup is encrypted.

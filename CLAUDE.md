@@ -20,16 +20,19 @@ bin/backup                    offprint backup verify (the committed backup opens
                               dump) and restore (the local database replaced from it or from a dump file, the one
                               before kept encrypted in var/before-restore/)
 bin/collect                   offprint collect: fetches what a site's pigeonhole holds into the spool (lib/pigeonhole.sh),
-                              and takes what waits there (comments, each encrypted in a visitor's browser) into
-                              WordPress: opened with the daily key, checked, sorted, handed over, held; --fetch-only
-                              (what the agent runs) fetches and opens nothing; the spool is under OFFPRINT_HOME,
-                              never in the site folder
+                              and takes what waits there (comments and forms, each encrypted in a visitor's browser)
+                              into WordPress: opened with the daily key, checked, sorted, handed over, held; each kind
+                              held to its own answers (a form's: imported hold, spam or problem, already, refused,
+                              unhandled, which leaves it in the spool; anything else is no answer); --fetch-only
+                              (what the agent runs) fetches and opens nothing, and --notify tells the owner the counts
+                              (lib/notify.sh); the spool is under OFFPRINT_HOME, never in the site folder
 bin/pigeonhole                offprint pigeonhole keys (the daily key and the pull key, made in the login Keychain),
                               print-server (what the owner runs on the web server and on the store's machine: printed,
                               never run) and doctor (the whole path, with a test submission)
 bin/publish-agent             what launchd runs when WordPress asks for a publish; takes var/inbox/publish-request;
                               on every start it also fetches comments (bin/collect --fetch-only), and it takes
-                              var/inbox/collect-request (WordPress's "Check for comments") and runs bin/collect
+                              var/inbox/collect-request (WordPress's "Check for comments and forms") and runs
+                              bin/collect
 bin/check-live-page.php       for the publish's look at the live site: a live page runs the scripts the published page
                               runs, and no others (each page read as a browser that runs scripts builds it, and the
                               scripts a template holds counted)
@@ -49,8 +52,11 @@ lib/html.php                  a page read as a browser builds it, by PHP 8.4's o
                               one that runs scripts and as one that doesn't; what a finished tree can't show, found by
                               parsing again with markers (they locate, the parser decides); a file read as XML; what
                               the two check-site scripts and check-live-page.php read a page with
+lib/notify.sh                 how the owner is told what a fetch brought: a fixed list of channels (macos, the one),
+                              each handed the site's name and two counts (comments, forms) and nothing else
 lib/pigeonhole.php            one opened submission checked (exact size, keys, types, lengths, its time), and sorted
-                              (hold or spam); no WordPress function, and a reason never repeats what was sent
+                              (hold or spam): a comment (or canary) of 8192 bytes, or a form of 32768, each kind at its
+                              own size; no WordPress function, and a reason never repeats what was sent
 lib/pigeonhole.sh             a site's pigeonhole on the Mac: its folders and lock, and the fetch (ssh through the web
                               server to the store, both host keys pinned, the pull key from the Keychain to a run's
                               own ssh-agent on a pipe; each file checked against its name before it is kept)
@@ -71,15 +77,19 @@ os/darwin/install-agent       the user's launchd agent that runs bin/publish-age
 os/darwin/secret              a named secret of a site's in the login Keychain (get, set, delete)
 plugin/                       the WordPress plugin: offprint.php, offprint/{admin-bar.css,admin-bar.js,src/*.php};
                               src/Import.php is wp offprint import-submission, which makes a held comment of one
-                              checked submission; src/Pigeonhole.php is the comment form on an exported page;
+                              checked submission, or hands a form's to src/Form_Import.php: the filter
+                              offprint_import_form, asked as no user, its answer read as data, the import's last line
+                              its own; src/Pigeonhole.php is the comment form on an exported page;
                               src/Forms.php is the forms contract, the hooks a forms plugin's integration calls (its
                               form's tag made unable to post, its description, its confirmation, a form it can't
                               show), and src/Form_Description.php a form's description held to its contract (no
                               WordPress function); src/Seeds.php's offprint_export_addresses takes a plugin's own files;
-                              src/Comments_View.php is what the admin bar says of comments (counts and times);
+                              src/Comments_View.php is what the admin bar says of comments and forms (counts of each
+                              kind, and times);
                               offprint/pigeonhole.js and pigeonhole-loader.js are the scripts that page loads, built
                               and committed (never edited by hand)
-pigeonhole/browser/           the sources of those two scripts (src/), the two packages they are built with, pinned
+pigeonhole/browser/           the sources of those two scripts (src/; src/form.js reads a form's description and checks
+                              what was typed), the two packages they are built with, pinned
                               (package.json, package-lock.json), and build.sh, which writes them into plugin/offprint/
 pigeonhole/server/store.js    a site's pigeonhole, for a machine of the owner's that only the site's web server reaches:
                               takes a POST to one path, checks it (exact size, an age file's start, the proof of
@@ -98,7 +108,8 @@ docs/security.md              the table of what could go wrong and what stops it
 docs/orientation.md           the picture for an agent new to the project: read it before a first change
 tests/                        every suite (tests/php, tests/fixtures, *.test.sh, *.test.js, e2e.sh, compat-seo.sh);
                               tests/php/HtmlTest.php tests lib/html.php;
-                              tests/collect-real.sh runs offprint collect with the real age (not in CI);
+                              tests/collect-real.sh runs offprint collect with the real age, a comment and a form
+                              (not in CI);
                               tests/pigeonhole-server.test.js tests the store, tests/pigeonhole-pull.test.js its pull
                               command; tests/fetch.test.sh the fetch and tests/pigeonhole.test.sh offprint pigeonhole,
                               with the stand-ins of tests/fixtures/pigeonhole-standins.sh (ssh, ssh-agent, ssh-add,
@@ -107,7 +118,9 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               network; and the throwaway WordPress), not in CI;
                               tests/pigeonhole-browser.test.js tests the page's scripts, and holds the built ones'
                               hashes; tests/pigeonhole-real.sh builds them again from a clean install and opens what
-                              they encrypt with the real age (not in CI);
+                              they encrypt with the real age, a comment and a form the committed script sends from a
+                              fake page (not in CI); tests/fixtures/fake-dom.js is that page, as much of one as the
+                              two scripts use, for node;
                               tests/fixtures/adapters/workflow is an adapter outside the tool, for tests/publish.test.sh;
                               tests/fixtures/forms-standin is a forms plugin's integration (the handler my-forms), for
                               tests/e2e.sh;
@@ -153,8 +166,8 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   `ssh-add`, into an `ssh-agent` started for that run and killed when it ends; in `lib/pigeonhole.sh`, `bin/collect`
   and `bin/pigeonhole` it is never in a variable at all. `offprint pigeonhole keys` makes both on pipes into the
   Keychain and shows only
-  their public halves. And an opened comment is treated the same way: it exists on pipes and in one shell variable,
-  never in a file, an argument, a log or `var/`.
+  their public halves. And an opened comment or form is treated the same way: it exists on pipes and in one shell
+  variable, never in a file, an argument, a log or `var/`.
 - A comment is a stranger's text. It reaches WordPress only through `wp offprint import-submission`, which holds
   every comment, turns WordPress's HTML filter on (and refuses without it), keeps a link's address only when it is a
   whole one to another site, and replaces an address of the site's own in a comment's words (the exporter follows
@@ -162,10 +175,18 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   the comment was approved). A bare address in a comment's words is made a link at import, by WordPress's own
   `make_clickable`, and held to that same rule; export mode then links nothing more in a comment the import made
   (`Export_Mode::link_addresses`). So no list of the ways a host name can be written is kept, and none is to be
-  added: what WordPress would link is linked once, and looked at. What WordPress answers to an import is data: one
-  line of three shapes, or no answer. One submission that can't be taken never holds up those behind it.
-- The store (`pigeonhole/server/store.js`) knows nothing of a submission but its size, when it came and the address
-  the web server named: it has one route, cannot list or give back what it holds, never starts a connection, and
+  added: what WordPress would link is linked once, and looked at.
+  A form's values are a stranger's text too. They reach WordPress only through `wp offprint import-submission`, which
+  hands exactly six keys, as no user, to the filter `offprint_import_form` (`Form_Import.php`): the tool holds the
+  envelope's shape and the answer, the forms plugin's integration its own fields (the tool knows none, and makes no
+  value safe: that is the integration's). What WordPress answers to an import is data: one line, of a comment's three
+  shapes or a form's four (`imported REF hold|spam|problem`, `already REF`, `refused WHY`, `unhandled`), each exact,
+  or no answer. What an integration prints while it is asked is dropped, and the import's last line is its own (`no
+  answer`, of no shape, when the integration gave none it knows); `bin/collect` reads that line only. `unhandled` leaves
+  the file in the spool and never stops a run. One submission that can't be taken never holds up those behind it.
+- The store (`pigeonhole/server/store.js`) knows nothing of a submission but its size (four: a comment's or a form's,
+  to one key or two; the size tells the kind, and nothing more), when it came and the address the web server named:
+  it has one route, cannot list or give back what it holds, never starts a connection, and
   writes down no address, name or body. It has no dependency but node. Keep it so. A submission is kept whole or
   not at all, and never called kept when it wasn't; a request the web server didn't name an address for is refused.
 - The fetch trusts neither server. Both ssh host keys are pinned in `site.json` and never learnt; a run uses a config,
@@ -183,11 +204,14 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   it so: `tests/rehearsal.sh` asks the real sshd for each thing the key must not get. The printed commands are
   pasted with no `set -e`: sshd is reloaded only on the line that asked `sshd -t` first, and never by a signal (an
   sshd told to re-read a configuration it can't read exits, and the owner is locked out).
-- What the Mac tells WordPress about comments (`var/pigeonhole.json`, `var/pigeonhole-fetch.json`), the agent's log
-  and the notification hold counts, times and one fixed word: never a word of a comment, a name or an address.
-- A publish looks at the live site after "Live" (`check_live_comments`): one page with a comment form and the two
-  scripts, fetched as a visitor would; given the export's own check; and the page's script elements compared with
-  the published page's (`bin/check-live-page.php`). A live site that answers any of the three with an error, or far
+- What the Mac tells WordPress about comments and forms (`var/pigeonhole.json`, `var/pigeonhole-fetch.json`), the
+  agent's log and the notification hold counts, times and one fixed word: never a word of a submission, a name or an
+  address. A kind is counted by size alone, unopened. The notification's channels are a list fixed in `lib/notify.sh`,
+  never read from `site.json` or the environment, and a channel is handed the site's name and the two counts, each
+  matched first, and nothing else.
+- A publish looks at the live site after "Live" (`check_live_comments`): one page with the pigeonhole's block (the
+  first by name: a comment form's or a form's) and the two scripts, fetched as a visitor would; given the export's
+  own check; and the page's script elements compared with the published page's (`bin/check-live-page.php`). A live site that answers any of the three with an error, or far
   too much, is treated as changed, not as unreachable. It warns ("Action needed:") and undoes nothing. It is a
   defence like the rest: a test and a comment saying why. It is a tripwire, not a proof (one page, a request that
   can be told from a visitor's, no other script file's bytes): never describe it as more.
@@ -215,7 +239,11 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   `</form>` in a select or in svg or math, a select holding more than options, and a form or template tag where the
   check can't confirm how the parser read it. No hand-written reading of markup is to be added: the markers locate, the
   parser decides. The deadline each file is given (`offprint_html_deadline`) and the two readings are defences like the
-  rest. A visitor whose browser didn't run the script must send nothing.
+  rest. A visitor whose browser didn't run the script must send nothing. A form's description is the page's data:
+  nothing from it reaches a selector or markup (a name or an id is compared, a class added only once it has matched
+  its pattern, words set as text), and the script reads and sends only the names it gives. What a form shows once
+  sent (its message on the page, or a path on the page's own origin) is settled before anything is sent, and a form
+  is never shown as sent without the pigeonhole's 204.
   Each of these has a test and a comment saying why, as the publish's defences have.
 - The database dump is never committed, or left in `backup/`, readable: a publish refuses a site with no `backup` block
   or no `age`, and the readable dump in `var/` is removed on every exit.
@@ -235,8 +263,14 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   both, the look at the live site after "Live") and the server's (`pigeonhole/server/`: the store, its pull command
   and its set-up script). It has run whole on one real site, the owner's own, once (27 November 2026: `docs/reference.md`
   says exactly what ran and what did not), and in Docker (`tests/rehearsal.sh`): describe it as no more than that. A publish refuses a site with a `pigeonhole` block unless its adapter sets
-  `ADAPTER_PIGEONHOLE=1`, and no adapter of the tool's does. Not built: any place to send the backup but the site's
-  repository; the `ssh` adapter; a top-level `setup`, `doctor` or `upgrade`. Do not describe those as if they were.
+  `ADAPTER_PIGEONHOLE=1`, and no adapter of the tool's does. And the tool's side of forms on Pigeonhole (28 November to
+  4 December 2026: the contract's hooks, a form's description, the page's scripts, the checks, the envelope, the
+  store's, pull's and fetch's sizes, the import's hand-off, the counts): **no integration is built, so no forms plugin
+  works**, and forms have run nowhere real, only in the suites (`tests/e2e.sh` with a stand-in integration,
+  `tests/pigeonhole-real.sh` and `tests/collect-real.sh` with the real age); no browser has run the scripts' forms
+  part. Describe it as no more than that. Not built: any place to send the backup but the site's repository; the
+  `ssh` adapter; a top-level `setup`, `doctor` or `upgrade`; any forms plugin's integration. Do not describe those as
+  if they were.
 
 ## Tests
 

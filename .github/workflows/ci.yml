@@ -11,15 +11,23 @@ permissions:
 
 # Three jobs, run side by side: the two long suites each have one of their own, everything else shares the third. In each
 # job every test file is its own step, and each runs even when one before it failed, so one failure never hides
-# another's result; the job fails if any of them did. (On ubuntu-latest, the publish suite took about 2.5 minutes, the
-# adapter suite about 6.5 and the rest together about 2.5: each timeout leaves room without letting a hang run long.)
+# another's result; the job fails if any of them did. (On ubuntu-latest, in late November 2026, the publish job took
+# about 6 minutes, the adapter job about 10.5 and the rest about 7.5, and this branch's checks add more: each timeout
+# leaves room without letting a hang run long.)
+#
+# Each job first puts PHP 8.5 from ppa:ondrej/php in place (.github/ci-php.sh): Ubuntu's own PHP reads HTML by an older
+# standard than browsers follow, and the checks refuse to run on it. The PPA has nothing for Ubuntu 26.04 yet, so the
+# jobs run on ubuntu-24.04, not ubuntu-latest, until it does.
 jobs:
   publish:
     name: bin/publish tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: PHP 8.5, whose parser reads HTML as browsers do
+        run: bash .github/ci-php.sh
 
       - name: bin/publish tests
         if: ${{ !cancelled() }}
@@ -27,10 +35,13 @@ jobs:
 
   adapter:
     name: host adapter tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: PHP 8.5, whose parser reads HTML as browsers do
+        run: bash .github/ci-php.sh
 
       - name: host adapter tests
         if: ${{ !cancelled() }}
@@ -38,10 +49,13 @@ jobs:
 
   checks:
     name: Checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: PHP 8.5, whose parser reads HTML as browsers do
+        run: bash .github/ci-php.sh
 
       - name: JavaScript tests
         if: ${{ !cancelled() }}
@@ -54,8 +68,8 @@ jobs:
           fi
           find tests -name '*.test.js' -print0 | xargs -0 node --test
 
-      # PHP and composer come preinstalled on ubuntu-latest runners, so no third-party
-      # setup action is needed. phpunit.xml looks only in tests/php.
+      # Composer comes preinstalled on the runner, and runs on the PHP put first above, so no third-party setup action
+      # is needed. phpunit.xml looks only in tests/php.
       - name: PHP tests
         if: ${{ !cancelled() }}
         run: |

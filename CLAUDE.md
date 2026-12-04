@@ -116,6 +116,8 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               tests/e2e-setup.sh is the throwaway WordPress (compose project offprint-e2e) that e2e.sh and
                               compat-seo.sh (an SEO plugin's sitemaps, by its wordpress.org slug) both source
 .github/workflows/ci.yml      CI
+.github/ci-php.sh             CI's PHP: 8.5 from ppa:ondrej/php (Ubuntu's own reads HTML by an older standard), and the
+                              checks' own test of its parser
 ```
 
 ## Rules

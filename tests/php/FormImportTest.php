@@ -93,6 +93,7 @@ final class FormImportTest extends TestCase
             'a hidden field with a line end' => [self::line([], ['hp' => "a\n"])],
             'a time taken that is text' => [self::line([], ['elapsed' => '42'])],
             'a negative time taken' => [self::line([], ['elapsed' => -1])],
+            'a time taken above what the Mac takes' => [self::line([], ['elapsed' => 2147483648])],
             'values that is a list' => [self::line([], ['values' => ['a', 'b']])],
             'values that is text' => [self::line([], ['values' => 'a'])],
             'a name with a space' => [self::line([], [], ['input 1' => 'x'])],
@@ -119,6 +120,20 @@ final class FormImportTest extends TestCase
     public function testNoMoreThanASubmissionIsRead(): void
     {
         $this->assertSame('it is longer than a submission', Form_Import::parse(str_repeat(' ', Import::MAX_BYTES)));
+    }
+
+    public function testALineLongerThanTheMacWritesWithNoLineEndIsRefused(): void
+    {
+        // The Mac writes at most 32768 bytes, then its line end: 32769 bytes of line with none is not its.
+        $short = self::line([], [], ['input_3' => 'x']);
+        $line = rtrim(self::line([], [], ['input_3' => str_repeat('x', 32768 - (strlen($short) - 1) + 2)]), "\n");
+        $this->assertSame(32769, strlen($line));
+        $this->assertSame('it is longer than a submission', Form_Import::parse($line));
+    }
+
+    public function testTheLongestTimeTakenTheMacTakesIsRead(): void
+    {
+        $this->assertSame(2147483647, Form_Import::parse(self::line([], ['elapsed' => 2147483647]))['elapsed']);
     }
 
     public function testTheLongestLineTheMacSendsIsRead(): void
@@ -224,14 +239,108 @@ final class FormImportTest extends TestCase
         $this->assertSame($level, ob_get_level());
     }
 
-    public function testABufferAnIntegrationFlushesIsPrintedFromNever(): void
+    public function testABufferAnIntegrationFlushesIsPrintedFromNeverAndIsNoAnswer(): void
     {
+        // Flushed, the buffer's handler drops what it holds; and the buffer is ended, so whatever it gives back is no answer.
         $this->expectOutputString('');
-        $this->assertSame('unhandled', Form_Import::ask(static function () {
+        $this->assertSame('', Form_Import::ask(static function () {
             echo "imported 9 hold\n";
             ob_end_flush();
             return null;
         }));
+    }
+
+    public function testAnIntegrationThatEndsTheBufferIsNoAnswer(): void
+    {
+        // What it prints after that is not dropped (here it reaches the test's own buffer, as it would reach stdout), so
+        // whatever it returns is no answer: the import's own fixed line is then printed last (last_line()).
+        $this->expectOutputString("imported 9 hold\n");
+        $this->assertSame('', Form_Import::ask(static function () {
+            ob_end_clean();
+            echo "imported 9 hold\n";
+            return ['result' => 'already', 'ref' => 4];
+        }));
+    }
+
+    public function testAnIntegrationThatReplacesTheBufferIsNoAnswer(): void
+    {
+        $this->expectOutputString('');
+        $level = ob_get_level();
+        $this->assertSame('', Form_Import::ask(static function () {
+            ob_end_clean();
+            ob_start();
+            echo "imported 9 hold\n";
+            return ['result' => 'already', 'ref' => 4];
+        }));
+        $this->assertSame($level, ob_get_level());
+    }
+
+    public function testNoAnswerIsSaidLastInAFixedLineOfNoShapeTheMacTakes(): void
+    {
+        $this->assertSame('no answer', Form_Import::NO_ANSWER);
+        $this->assertSame(Form_Import::NO_ANSWER, Form_Import::last_line(''));
+        $this->assertSame('already 4', Form_Import::last_line('already 4'));
+        $this->assertSame('unhandled', Form_Import::last_line('unhandled'));
+        // bin/collect's patterns, for both kinds: the fixed line matches none of them.
+        foreach (['/^imported [0-9]+ (hold|spam|trash|problem)$/', '/^already [0-9]+$/', '/^refused [a-z0-9 ,:_-]{1,120}$/', '/^unhandled$/'] as $shape) {
+            $this->assertSame(0, preg_match($shape, Form_Import::NO_ANSWER), $shape);
+        }
+    }
+
+    /**
+     * Each case in a php of its own: a buffer that can't be removed stays until that process ends, and a regression
+     * (ask() trying to end it for ever) must fail here, not hang the suite. stdout and stderr are read with a deadline.
+     *
+     * @return array{0:string,1:string,2:bool} stdout, stderr, whether it ended in time
+     */
+    private static function inAProcessOfItsOwn(string $integration): array
+    {
+        $code = 'require ' . var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true) . ';'
+            . '$line = Offprint\Form_Import::ask(static function () { ' . $integration . ' });'
+            . 'fwrite(STDERR, "returned " . var_export($line, true) . "\n");'
+            . 'echo Offprint\Form_Import::last_line($line), "\n";';
+        $p = proc_open([PHP_BINARY, '-n', '-r', $code], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        fclose($pipes[0]);
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+        $out = $err = '';
+        $deadline = microtime(true) + 10;
+        while (microtime(true) < $deadline && (!feof($pipes[1]) || !feof($pipes[2]))) {
+            $read = [$pipes[1], $pipes[2]];
+            $write = $except = null;
+            if (stream_select($read, $write, $except, 0, 200000) > 0) {
+                $out .= (string) stream_get_contents($pipes[1]);
+                $err .= (string) stream_get_contents($pipes[2]);
+            }
+        }
+        $ended = feof($pipes[1]) && feof($pipes[2]);
+        if (!$ended) {
+            proc_terminate($p, 9);
+        }
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($p);
+        return [$out, $err, $ended];
+    }
+
+    public function testABufferThatCantBeEndedIsNoAnswerAndHangsNothing(): void
+    {
+        // Above ask()'s own buffer: what is in it is cleaned, and at the end PHP hands it to ask()'s, which drops it,
+        // with the fixed line printed after it: nothing reaches stdout (no answer, to bin/collect, all the same).
+        [$out, $err, $ended] = self::inAProcessOfItsOwn('ob_start(null, 0, PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE); echo "imported 9 hold\n"; return ["result" => "already", "ref" => 4];');
+        $this->assertTrue($ended, 'it did not end within 10 seconds');
+        $this->assertSame("returned ''\n", $err);
+        $this->assertSame('', $out);
+    }
+
+    public function testABufferThatCantBeEndedOrCleanedInPlaceOfAsksOwnIsNoAnswerSaidLast(): void
+    {
+        // ask()'s buffer ended, a line printed past it, then one that can't be ended or cleaned holding another: the
+        // fixed line goes into that buffer after what it holds, and comes out last when PHP ends it.
+        [$out, $err, $ended] = self::inAProcessOfItsOwn('ob_end_clean(); echo "imported 9 hold\n"; ob_start(null, 0, 0); echo "imported 8 hold\n"; return ["result" => "already", "ref" => 4];');
+        $this->assertTrue($ended, 'it did not end within 10 seconds');
+        $this->assertSame("returned ''\n", $err);
+        $this->assertSame("imported 9 hold\nimported 8 hold\nno answer\n", $out);
     }
 
     public function testAnIntegrationThatThrowsIsNoAnswer(): void

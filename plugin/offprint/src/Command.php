@@ -67,7 +67,7 @@ final class Command
     /**
      * Takes one comment sent to the site's pigeonhole into WordPress, held for moderation; or hands one form sent to it to the plugin that makes the form.
      *
-     * Reads one checked submission, a line of JSON, on standard input (offprint collect sends it). For a comment it prints one line: "imported ID hold", "imported ID spam", "already ID" (this submission is a comment already) or "refused" and why. For a form, the plugin that answers for it (the filter offprint_import_form) makes an entry, and it prints one line: "imported REF hold", "imported REF spam", "imported REF problem" (kept, though it did not pass the form's own checks), "already REF" (the plugin has this submission already), "refused" and why, or "unhandled" (no active plugin answers for that form). For a form the plugin gave no answer this Offprint knows, it prints nothing on standard output, and says so on standard error. What a plugin prints while it is asked is never printed. Nothing is ever published by this.
+     * Reads one checked submission, a line of JSON, on standard input (offprint collect sends it). For a comment it prints one line: "imported ID hold", "imported ID spam", "already ID" (this submission is a comment already) or "refused" and why. For a form, the plugin that answers for it (the filter offprint_import_form) makes an entry, and it prints one line: "imported REF hold", "imported REF spam", "imported REF problem" (kept, though it did not pass the form's own checks), "already REF" (the plugin has this submission already), "refused" and why, or "unhandled" (no active plugin answers for that form). When the plugin gives no answer this Offprint knows for a form (or throws, or exits while it is asked), its last line on standard output is "no answer", a fixed line of no shape offprint collect takes, and it says why on standard error and exits with 1: whatever a plugin printed before it, the last line is the import's own. Nothing is ever published by this.
      *
      * ## OPTIONS
      *
@@ -91,7 +91,11 @@ final class Command
         $json = stream_get_contents(STDIN, Import::MAX_BYTES);
         $line = Import::run($json === false ? '' : $json, (string) ($assoc_args['sorted'] ?? 'hold'));
         if ($line === '') {
-            // No answer (Form_Import::line()): nothing on standard output, where offprint collect reads the answer.
+            // No answer (Form_Import::ask()). offprint collect reads the last line on standard output, so the last is the
+            // import's own: "no answer", fixed, of no shape it takes for either kind (Form_Import::NO_ANSWER). Echoed, not
+            // written to STDOUT past the buffers: a buffer an integration left that can't be ended prints what it holds
+            // at the end, and this goes in after it. (A comment's import always gives one of its three lines.)
+            echo Form_Import::last_line($line), "\n";
             WP_CLI::error('the plugin that answers for this form gave no answer this Offprint knows, so nothing is said to have been taken.');
         }
         WP_CLI::line($line);

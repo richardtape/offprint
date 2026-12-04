@@ -150,7 +150,7 @@ final class Import
         return "imported $comment $status";
     }
 
-    /** The one line that says this submission is a comment already. */
+    /** The one line that says this submission was taken already: a comment of this import's, or (Form_Import) a forms plugin's entry. */
     public static function already(int $comment): string
     {
         return "already $comment";

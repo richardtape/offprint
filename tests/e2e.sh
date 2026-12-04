@@ -1101,9 +1101,10 @@ check "forms: ... with no line refused ($FM_LINES)"           equals "$FM_LINES"
 # What offprint collect hands WordPress for a form: the same import, which asks offprint_import_form (Form_Import), as no
 # user, with the submission's six keys; the stand-in answers for my-forms. Its answer becomes the import's one line, the
 # same id twice is "already", and with no plugin answering, "unhandled". An integration is a plugin WordPress can write:
-# a mu-plugin here answers as a careless or hostile one would, for handlers of its own. What it prints is never printed;
-# one that throws, or answers in a shape this Offprint doesn't know, is no answer (nothing on standard output); and one
-# that prints an answer's shape and exits leaves nothing on standard output either.
+# a mu-plugin here answers as a careless or hostile one would, for handlers of its own. What it prints into the
+# import's buffer is never printed; one that throws, answers in a shape this Offprint doesn't know, ends that buffer, or
+# leaves one that can't be ended, is no answer; and whatever it printed, the last line on standard output is then the
+# import's own fixed one (no answer), even when it exits (a shutdown function, armed while it is asked, prints it).
 FM_N=0
 # fm_line HANDLER: one checked form's line, with an id of its own, as lib/pigeonhole.php prints it, as FM_LINE
 fm_line() {
@@ -1129,6 +1130,10 @@ add_filter('offprint_import_form', function ($answer, $submission = array(), $so
 		case 'e2e-throws': echo "imported 9 hold\n"; throw new RuntimeException('imported 9 hold');
 		case 'e2e-exits': echo "imported 9 hold\n"; exit(0);
 		case 'e2e-text': return array('result' => 'already', 'ref' => '9');
+		case 'e2e-ends-throws': ob_end_clean(); echo "imported 9 hold\n"; throw new RuntimeException('x');
+		case 'e2e-ends-exits': ob_end_clean(); echo "imported 9 hold\n"; exit(0);
+		case 'e2e-ends-answers': ob_end_clean(); echo "imported 9 hold\n"; return array('result' => 'already', 'ref' => 9);
+		case 'e2e-stuck': ob_start(null, 0, PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE); echo "imported 9 hold\n"; return array('result' => 'already', 'ref' => 9);
 	}
 	return $answer;
 }, 5, 3);
@@ -1150,13 +1155,23 @@ check "forms, collected: run as a user, it is still asked as no user ($FM_OUT)" 
 fm_line e2e-prints; fm_stdout hold
 check "forms, collected: what an integration prints is not printed: one line, the import's" equals "$FM_OUT" "unhandled"
 fm_line e2e-throws; fm_stdout hold
-check "forms, collected: an integration that prints an answer, then throws: nothing on standard output" equals "$FM_OUT" ""
-ph_import hold "$FM_LINE"
-check "forms, collected: ... and the import says why, on standard error ($PH_OUT)" contains "$PH_OUT" "gave no answer this Offprint knows"
+check "forms, collected: an integration that prints an answer, then throws: the import's no answer, alone" equals "$FM_OUT" "no answer"
+FM_ERR=$(printf '%s\n' "$FM_LINE" | dc exec -T -u www-data wordpress wp offprint import-submission --sorted=hold 2>&1 >/dev/null)
+check "forms, collected: ... and the import says why, on standard error ($FM_ERR)" contains "$FM_ERR" "gave no answer this Offprint knows"
 fm_line e2e-exits; fm_stdout hold
-check "forms, collected: an integration that prints an answer, then exits: nothing on standard output" equals "$FM_OUT" ""
+check "forms, collected: an integration that prints an answer, then exits: the import's no answer, alone" equals "$FM_OUT" "no answer"
 fm_line e2e-text; fm_stdout hold
-check "forms, collected: an answer whose number is text is no answer: nothing on standard output" equals "$FM_OUT" ""
+check "forms, collected: an answer whose number is text is no answer" equals "$FM_OUT" "no answer"
+fm_line e2e-ends-throws; fm_stdout hold
+check "forms, collected: an integration that ends the import's buffer, prints an answer, then throws: no answer, last" \
+  equals "$FM_OUT" "$(printf 'imported 9 hold\nno answer')"
+fm_line e2e-ends-exits; fm_stdout hold
+check "forms, collected: ... prints an answer, then exits: no answer, last" equals "$FM_OUT" "$(printf 'imported 9 hold\nno answer')"
+fm_line e2e-ends-answers; fm_stdout hold
+check "forms, collected: ... prints an answer, then answers: no answer, last" equals "$FM_OUT" "$(printf 'imported 9 hold\nno answer')"
+fm_line e2e-stuck; fm_stdout hold
+check "forms, collected: an integration that leaves a buffer that can't be ended: the import ends, with no line of a known shape ($FM_OUT)" \
+  sh -c '! printf "%s\n" "$1" | tail -n 1 | grep -Eq "^(imported|already|refused|unhandled)"' _ "$FM_OUT"
 wp plugin deactivate forms-standin >/dev/null
 fm_line my-forms; ph_import hold "$FM_LINE"
 check "forms, collected: with the plugin inactive, nobody answers: unhandled ($PH_OUT)" equals "$PH_OUT" "unhandled"

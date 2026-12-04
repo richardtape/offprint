@@ -35,11 +35,12 @@
 #      comments is handed this one too; the import holds the comment and checks its filter whatever a plugin does.
 #      WordPress answers in one line, and each kind is held to its own answers (another kind's is no answer).
 #      A comment: "imported N hold|spam|trash". A form: "imported N hold|spam|problem" ("problem": the forms plugin
-#      kept it, though it did not pass the form's own checks; said on every run until the owner has looked).
+#      kept it, though it did not pass the form's own checks; said, with what to do, on the run that imports it).
 #      Either: "already N"; the file moves to done/. "refused": to rejected/, with WordPress's reason. A form only:
 #      "unhandled", no active plugin answers for its form: the file stays in the spool, counted on its own, and the
 #      owner is told to activate the plugin that makes the form; WordPress did answer, so it never stops a run.
-#      Anything else is no answer: the file stays in the spool for the next run, and this run goes on to the next
+#      Anything else is no answer (the import's own "no answer", printed last when a forms plugin gave none it knows,
+#      is of no shape here): the file stays in the spool for the next run, and this run goes on to the next
 #      file, so that one submission WordPress can't take never holds up those behind it; after two such in a row,
 #      WordPress itself is taken to be the trouble and the run stops. So a crash leaves a duplicate, never a loss, and
 #      the import answers "already" for a duplicate.
@@ -280,7 +281,9 @@ for f in "$SPOOL"/*; do
 
   # 4. To WordPress, on a pipe. Its answer is data: one line, of one of the shapes of its kind, or it is no answer. A
   # shape of the other kind's is no answer too ("unhandled" for a comment, "trash" for a form): the import never gives
-  # one, so WordPress did not answer as the import does.
+  # one, so WordPress did not answer as the import does. Nor is "no answer", the line the import prints last when a
+  # forms plugin gave no answer it knows (Form_Import::NO_ANSWER): it matches none of these patterns, so whatever an
+  # integration printed before it, it is read here as no answer.
   answer="$(printf '%s\n' "$checked" | dc exec -T -u www-data wordpress wp offprint import-submission --sorted="$sorted" \
     2> /dev/null | LC_ALL=C tr -d '\r' | tail -n 1 | head -c 300)" || answer=""
   checked=""

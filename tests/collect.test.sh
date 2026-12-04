@@ -399,6 +399,16 @@ other_kind_case "a form answered imported, trash (a comment's answer)" form "imp
 other_kind_case "a form answered unhandled, and more" form "unhandled OWNED"
 other_kind_case "a form answered imported, a problem, and more" form "imported 7 problem OWNED"
 
+# When the plugin gives no answer the import knows, the import's own last line is a fixed one of no shape this takes
+# (Form_Import::NO_ANSWER), whatever an integration printed before it: so a line of a known shape that an integration
+# printed is never the last. (A known shape after that line is not what the import prints: it prints nothing after it.)
+for kind in form comment; do
+  newcase; "$kind"; kept="$blob"; printf 'imported 9 hold\nno answer\n' > "$S/answer"; collect; t="a $kind: a line of a known shape, then the import's own no answer"
+  check "$t: exits 1" 1 "$code"
+  check "$t: it stays in the spool" "$kept" "$(ls "$SP")"
+  check "$t: counted as a failure" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":1,"waiting":1,'"$F0"',"unhandled":0}' "$(status)"
+done
+
 # The same for the Mac's own two steps: a file the check or the sorter fails on is left, and the rest go on.
 newcase; comment; comment; comment; touch "$S/sort_fails.1"; collect; t="the sorter fails on the first of three"
 check "$t: exits 1" 1 "$code"

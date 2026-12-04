@@ -1,9 +1,10 @@
-// The script a page loads the first time a visitor touches its comment form (loader.js does the loading). It takes
-// what the form holds, encrypts it in this browser to the site owner's public keys, and posts it to the site's own
-// origin. Nothing is sent anywhere else, and nothing readable leaves the page.
+// The script a page loads the first time a visitor touches its comment form, or a form a forms plugin made (loader.js
+// does the loading). It takes what the form holds, encrypts it in this browser to the site owner's public keys, and
+// posts it to the site's own origin. Nothing is sent anywhere else, and nothing readable leaves the page.
 import { Encrypter } from "age-encryption";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { commentFields, envelope, padded, body, send } from "./transport.js";
+import { commentFields, envelope, padded, body, send, FORM_BYTES } from "./transport.js";
+import { usable, inputsOf, redirectAddress, checkFields, formFields } from "./form.js";
 
 export const SAYS = {
   sending: "Encrypting and sending your comment…",
@@ -87,4 +88,182 @@ export async function submit(form, config, started) {
   }
   if (button) button.disabled = false;
   sending = false;
+}
+
+// ---- a form a forms plugin made (plugin/offprint/src/Forms.php), sent as its description says ----------------------
+
+const MARK = "data-offprint-form";
+const CONFIRMATION = "data-offprint-form-confirmation";
+
+// The page's own methods, called from their prototypes: a form's fields stand in for the form's own properties of
+// their names ("elements", "hidden", "querySelectorAll"), and an image or a form named after one of the document's for
+// the document's; none of them must stand in for these. So nothing here reads form.elements or form[name] either.
+const call = (method, element, ...args) => Element.prototype[method].call(element, ...args);
+const onPage = (method, page, ...args) => Document.prototype[method].call(page, ...args);
+
+// The form's own controls, by name, each name to its elements in the page's order: the form's descendants only, and
+// only what holds a value (a button's name and value are not one).
+function controls(form) {
+  const named = new Map();
+  for (const element of call("querySelectorAll", form, "input[name], select[name], textarea[name]")) {
+    const name = call("getAttribute", element, "name");
+    if (!named.has(name)) named.set(name, []);
+    named.get(name).push(element);
+  }
+  return named;
+}
+
+// Whether an element is shown: the forms plugin hides a field its conditional logic leaves out, and such a field is not
+// checked or sent. A browser older than checkVisibility gives a shown element at least one box.
+const shown = (element) =>
+  typeof Element.prototype.checkVisibility === "function" ? call("checkVisibility", element) : call("getClientRects", element).length > 0;
+
+// What the form holds under one name (ELEMENTS, the controls of that name), as checkFields reads it: for a set of radio
+// buttons, the value of the one checked ("" for none); for a checkbox, its value and whether it is checked; else the
+// value of the first. Shown when any of them is.
+function reading(elements) {
+  if (!elements) return null;
+  const visible = elements.some(shown);
+  if (elements.some((e) => e.type === "radio")) {
+    const on = elements.find((e) => e.type === "radio" && e.checked);
+    return { value: on ? on.value : "", checked: null, shown: visible };
+  }
+  if (elements.every((e) => e.type === "checkbox")) {
+    const on = elements.find((e) => e.checked);
+    return { value: (on || elements[0]).value, checked: Boolean(on), shown: visible };
+  }
+  return { value: elements[0].value, checked: null, shown: visible };
+}
+
+// The element of the form's own whose id is ID (a container's, matched as an id already): compared here, not looked up
+// by the page, so that a second copy of the form on the page finds its own.
+function byId(form, id) {
+  for (const element of call("querySelectorAll", form, "[id]")) if (call("getAttribute", element, "id") === id) return element;
+  return null;
+}
+
+// What the form shows once it is sent, which the page carries hidden beside it: the first element marked with the
+// form's name after the form (a second copy of the form has its own after it), else the first anywhere. Found by
+// comparing the mark's value here, never by putting it in a selector.
+function confirmationOf(form, page) {
+  const name = call("getAttribute", form, MARK);
+  let after = false;
+  let first = null;
+  for (const element of onPage("querySelectorAll", page, `form[${MARK}], [${CONFIRMATION}]`)) {
+    if (element === form) after = true;
+    else if (call("getAttribute", element, CONFIRMATION) === name) {
+      if (after) return element;
+      first ||= element;
+    }
+  }
+  return first;
+}
+
+// Sets an attribute, and notes in UNDO how to put it back as it was.
+function setNoted(element, name, value, undo) {
+  const before = call("getAttribute", element, name);
+  call("setAttribute", element, name, value);
+  undo.push(() => (before === null ? call("removeAttribute", element, name) : call("setAttribute", element, name, before)));
+}
+
+// Says each problem beside its field, in the forms plugin's own words and with its marks, so its own styles apply: in
+// the field's container (after its first label or legend, or at its end) when the description names one, else after
+// the field's last input. Each input of the field is marked invalid and described by its message; the first is focused.
+let messages = 0;
+function sayProblems(form, page, description, problems, named, undo) {
+  let first = null;
+  for (const { field, says } of problems) {
+    const elements = inputsOf(field).flatMap((name) => named.get(name) || []).filter(shown);
+    const message = onPage("createElement", page, "div");
+    call("setAttribute", message, "id", `offprint-form-message-${++messages}`);
+    if (description.marks) call("setAttribute", message, "class", description.marks.message);
+    message.textContent = description.says[says];
+    const container = field.container ? byId(form, field.container) : null;
+    if (container) {
+      const label = field.message_at === "after-label" ? call("querySelector", container, "label, legend") : null;
+      if (label) call("after", label, message);
+      else call("append", container, message);
+      const mark = description.marks ? description.marks.field_error : "";
+      if (mark && !container.classList.contains(mark)) {
+        container.classList.add(mark);
+        undo.push(() => container.classList.remove(mark));
+      }
+    } else {
+      call("after", elements[elements.length - 1], message);
+    }
+    undo.push(() => call("remove", message));
+    for (const element of elements) {
+      const by = call("getAttribute", element, "aria-describedby");
+      setNoted(element, "aria-invalid", "true", undo);
+      setNoted(element, "aria-describedby", by ? `${by} ${message.id}` : message.id, undo);
+    }
+    first ||= elements[0];
+  }
+  if (first) first.focus();
+}
+
+// The page's pigeonhole block, as the script sends to it: one path of the site's own (as lib/config.php takes one), and
+// so never another origin, keys, and a proof of work it can make.
+const pigeonhole = (config) =>
+  config !== null && typeof config === "object" && typeof config.path === "string" && /^\/[a-z0-9_-]{1,40}$/.test(config.path)
+  && Array.isArray(config.recipients) && Number.isInteger(config.bits) && config.bits >= 0 && config.bits <= 32;
+
+// Sends what FORM holds, as DESCRIPTION (the page's JSON for it, as it came) says. CONFIG is the page's pigeonhole
+// block; STARTED is when the visitor first touched the form (milliseconds). One form at a time: a second press, of this
+// form or another, while one is being sent does nothing, so no form's values can go under another's description. What
+// the last press put on the form (its messages and marks) is taken away first.
+const pressed = new WeakMap();
+let sendingForm = false;
+export async function submitForm(form, description, config, started) {
+  if (sendingForm) return;
+  const page = typeof document === "object" ? document : form.ownerDocument;
+  for (const undo of (pressed.get(form) || []).reverse()) undo();
+  const undo = [];
+  pressed.set(form, undo);
+  const before = inForm(form, ".offprint-pigeonhole-status");
+  if (before) before.textContent = "";
+  const failed = () => {
+    const words = description && description.says && description.says.failed;
+    if (typeof words === "string") note(form, page).textContent = words;
+  };
+  if (!usable(description) || !pigeonhole(config)) return failed();
+  const says = description.says;
+
+  // What is shown once it is sent is settled before anything is sent: a visitor is never told "sent" by a page that
+  // then takes them to another site, or shows nothing at all.
+  const origin = page.location.origin;
+  const to = description.confirmation.type === "redirect" ? redirectAddress(description.confirmation.to, origin) : "";
+  const confirmation = to ? null : description.confirmation.type === "message" ? confirmationOf(form, page) : null;
+  if (!to && !confirmation) return failed();
+
+  const named = controls(form);
+  const { values, problems } = checkFields(description, (name) => reading(named.get(name)));
+  if (problems.length > 0) return sayProblems(form, page, description, problems, named, undo);
+  const hp = named.get("offprint_hp");
+  const fields = formFields(description, values, hp ? hp[0].value : "", (Date.now() - started) / 1000);
+  const plain = padded(envelope("form", fields, { page: page.location.pathname }), FORM_BYTES);
+  if (!plain) { note(form, page).textContent = says.long; return; }
+
+  sendingForm = true;
+  const button = inForm(form, '[type="submit"]');
+  if (button) button.disabled = true;
+  const line = note(form, page);
+  line.textContent = says.sending;
+  let taken = false;
+  try {
+    const sealed = await seal(plain, config.recipients);
+    taken = await send(new URL(config.path, origin).href, await body(sealed, config.bits, sha256));
+  } catch {
+    taken = false;
+  }
+  if (button) button.disabled = false;
+  sendingForm = false;
+  // Not taken: the form stays as it was typed, and says so.
+  if (!taken) { line.textContent = says.failed; return; }
+  line.textContent = "";
+  if (to) { page.location.assign(to); return; }
+  call("setAttribute", form, "hidden", "");
+  call("removeAttribute", confirmation, "hidden");
+  call("setAttribute", confirmation, "tabindex", "-1");
+  confirmation.focus();
 }

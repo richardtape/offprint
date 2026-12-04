@@ -5,6 +5,9 @@ import { NONCE_BYTES, proveWork } from "./pow.js";
 
 // Every submission is padded to exactly this many bytes before it is encrypted, so its size says nothing of it.
 export const PLAIN_BYTES = 8192;
+// A form's values are many, so a form has a size of its own (lib/pigeonhole.php's): the size says it is a form, and
+// nothing more of it.
+export const FORM_BYTES = 32768;
 // In bytes of UTF-8, as lib/pigeonhole.php counts them.
 export const LIMITS = { author: 245, email: 100, url: 200, content: 6000, hp: 200 };
 
@@ -37,10 +40,19 @@ export function randomId(random = (bytes) => crypto.getRandomValues(bytes)) {
   return Array.from(random(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// A whole number the check takes (0 to 2147483647), from what a form holds; 0 for anything else.
+export function count(value) {
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= 0 && n <= 2147483647 ? n : 0;
+}
+
+// The field no person sees, as it is sent: kept when filled (the sorter reads it), short. Cut, then made whole again:
+// the cut may halve a character.
+export const hidden = (value) => oneLine(oneLine(value).slice(0, 50));
+
 // The fields of a comment from what the form holds (VALUES: a name to a string), cleaned, and what is wrong with
 // them, if anything: "empty" (no text), or "long:FIELD" (FIELD is over its limit).
 export function commentFields(values, elapsedSeconds) {
-  const count = (v) => { const n = Number(v); return Number.isSafeInteger(n) && n >= 0 && n <= 2147483647 ? n : 0; };
   const fields = {
     post_id: count(values.comment_post_ID),
     parent: count(values.comment_parent),
@@ -48,7 +60,7 @@ export function commentFields(values, elapsedSeconds) {
     email: oneLine(values.email),
     url: oneLine(values.url),
     content: manyLines(values.comment),
-    hp: oneLine(oneLine(values.offprint_hp).slice(0, 50)),   // (cut, then made whole again: the cut may halve a character)
+    hp: hidden(values.offprint_hp),
     elapsed: count(Math.floor(elapsedSeconds)),
   };
   let problem = "";
@@ -64,13 +76,14 @@ export function envelope(kind, fields, { now = Date.now(), id = randomId(), page
   return { v: 1, kind, id, ts: Math.floor(now / 1000), page: pagePath(page), fields };
 }
 
-// The submission as the bytes that are encrypted: its JSON, padded with spaces to exactly PLAIN_BYTES. Null when it
-// is longer than that (a comment full of characters that take two bytes each to write down).
-export function padded(submission) {
-  const bytes = utf8(JSON.stringify(submission));
-  if (bytes.length > PLAIN_BYTES) return null;
-  const out = new Uint8Array(PLAIN_BYTES).fill(0x20);
-  out.set(bytes);
+// The submission as the bytes that are encrypted: its JSON, padded with spaces to exactly BYTES (PLAIN_BYTES for a
+// comment, FORM_BYTES for a form). Null when it is longer than that (a comment full of characters that take two bytes
+// each to write down, a form whose values are each within their limits and together too many).
+export function padded(submission, bytes = PLAIN_BYTES) {
+  const json = utf8(JSON.stringify(submission));
+  if (json.length > bytes) return null;
+  const out = new Uint8Array(bytes).fill(0x20);
+  out.set(json);
   return out;
 }
 

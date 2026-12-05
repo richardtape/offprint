@@ -314,9 +314,11 @@ Check each is still true before relying on it or fixing it.
 - Forms: no integration is built, so no forms plugin works. The one there is, `tests/fixtures/forms-standin/`, is a
   test's, with no forms plugin behind it.
 - Forms: no browser has run the forms part of the two scripts. Every test of them is node with a fake page
-  (`tests/fixtures/fake-dom.js`), `tests/pigeonhole-real.sh`'s form included. No form has travelled the store, the
-  fetch and a real WordPress in one run: `tests/rehearsal.sh` sends comments only. The store on the owner's server
-  takes a comment's sizes only until it is installed again (`docs/reference.md` says what the owner must do).
+  (`tests/fixtures/fake-dom.js`), `tests/pigeonhole-real.sh`'s and `tests/rehearsal.sh`'s forms included. A form has
+  travelled the store, the fetch and a real WordPress in one run only in Docker (`tests/rehearsal.sh`, since 4
+  December 2026): sent by the committed script in node on a fake page, through the real Caddy, store and ssh, and
+  handed to the stand-in integration, not to a real forms plugin. None has on a real site. The store on the owner's
+  server takes a comment's sizes only until it is installed again (`docs/reference.md` says what the owner must do).
 - Forms: the look at the live site after "Live" takes the first page, by name, that carries the pigeonhole's block:
   a comment form's page or a form's, whichever comes first. It never seeks out a form's page, its warnings speak of
   "the comment form" whichever it found, and it does not ask for the page a form's redirect leads to.

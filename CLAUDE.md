@@ -113,9 +113,10 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               tests/pigeonhole-server.test.js tests the store, tests/pigeonhole-pull.test.js its pull
                               command; tests/fetch.test.sh the fetch and tests/pigeonhole.test.sh offprint pigeonhole,
                               with the stand-ins of tests/fixtures/pigeonhole-standins.sh (ssh, ssh-agent, ssh-add,
-                              the Keychain, age-keygen, osascript); tests/rehearsal.sh runs all of comments with the
-                              real programs, in Docker (tests/rehearsal/: a web server and a store on a private
-                              network; and the throwaway WordPress), not in CI;
+                              the Keychain, age-keygen, osascript); tests/rehearsal.sh runs all of comments, and a
+                              form to tests/fixtures/forms-standin, with the real programs, in Docker
+                              (tests/rehearsal/: a web server and a store on a private network; and the throwaway
+                              WordPress), not in CI;
                               tests/pigeonhole-browser.test.js tests the page's scripts, and holds the built ones'
                               hashes; tests/pigeonhole-real.sh builds them again from a clean install and opens what
                               they encrypt with the real age, a comment and a form the committed script sends from a
@@ -123,7 +124,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               two scripts use, for node;
                               tests/fixtures/adapters/workflow is an adapter outside the tool, for tests/publish.test.sh;
                               tests/fixtures/forms-standin is a forms plugin's integration (the handler my-forms), for
-                              tests/e2e.sh;
+                              tests/e2e.sh and tests/rehearsal.sh;
                               tests/fixtures/age-standin is the stand-in age every suite that publishes puts first on
                               the PATH, and tests/backup-real.sh runs the real age the same ways (not in CI);
                               tests/e2e-setup.sh is the throwaway WordPress (compose project offprint-e2e) that e2e.sh and
@@ -267,8 +268,10 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   4 December 2026: the contract's hooks, a form's description, the page's scripts, the checks, the envelope, the
   store's, pull's and fetch's sizes, the import's hand-off, the counts): **no integration is built, so no forms plugin
   works**, and forms have run nowhere real, only in the suites (`tests/e2e.sh` with a stand-in integration,
-  `tests/pigeonhole-real.sh` and `tests/collect-real.sh` with the real age); no browser has run the scripts' forms
-  part. Describe it as no more than that. Not built: any place to send the backup but the site's repository; the
+  `tests/pigeonhole-real.sh` and `tests/collect-real.sh` with the real age, and `tests/rehearsal.sh`, where a form
+  has travelled the page's script, Caddy, the store, the fetch and `offprint collect` to the stand-in integration, in
+  Docker: the script in node on a fake page, not a browser); no browser has run the scripts' forms part. Describe it
+  as no more than that. Not built: any place to send the backup but the site's repository; the
   `ssh` adapter; a top-level `setup`, `doctor` or `upgrade`; any forms plugin's integration. Do not describe those as
   if they were.
 
@@ -297,7 +300,7 @@ bash tests/backup-real.sh                   # 15; needs the real age (brew insta
 bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the real age; not in CI
 bash tests/collect-real.sh                  # 31; needs the real age; not in CI
 bash tests/pigeonhole-real.sh               # 25; needs node, npm, the real age and the network; not in CI
-bash tests/rehearsal.sh                     # 123; needs Docker, node, the real age and ssh, and the network; not in CI;
+bash tests/rehearsal.sh                     # 152; needs Docker, node, the real age and ssh, and the network; not in CI;
                                             # never beside e2e.sh or compat-seo.sh
 bash tests/site.test.sh SITE_DIR            # needs a real, running site; not in CI
 ```

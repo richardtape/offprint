@@ -843,12 +843,20 @@ As of 4 December 2026. Run, on the Mac:
   and sends form 3; the real `age` opens it with either key and no other; the Mac's check takes it, holding the
   described values only; it is 32968 bytes to one key and 33066 to two, and the body posted 33074;
 - `tests/collect-real.sh`: one form (made by the test, not by the script), encrypted with the real `age`, through
-  `offprint collect` to a stand-in WordPress.
+  `offprint collect` to a stand-in WordPress;
+- `tests/rehearsal.sh`, in Docker with the real programs: the stand-in integration in the throwaway WordPress, its
+  form 3 exported, passed by the publish's own checks and served by the real Caddy; filled in on a fake page (in node,
+  with the description and block the page carries as served) and sent by the committed script's own `submitForm`,
+  whose fetch posts to Caddy (204, and the page shows its confirmation); kept by the store, 33066 bytes; fetched by
+  the agent's wake over the real ssh, with the notification "1 form submission is waiting to be checked"; opened by
+  `offprint collect` with the real `age` and handed to the stand-in, which notes its id; the same file again,
+  `already`; with the stand-in deactivated, a second form left in the spool (`problem:`, and what to do), and taken
+  once it is active again; and a body one byte over 33074 refused by Caddy (413), never reaching the store.
 
 Not run: no browser has run the forms part of the two scripts (every test of them is node, with a fake page); no form
-has travelled the store, the fetch and a real WordPress in one run (`tests/rehearsal.sh` sends comments only); no forms
-plugin's integration exists; and the store on the owner's server takes a comment's sizes only, until it is installed
-again.
+has travelled a real site's servers (only the rehearsal's, in Docker); no forms plugin's integration exists, so no
+real forms plugin has taken one; and the store on the owner's server takes a comment's sizes only, until it is
+installed again.
 
 ## Publishing to Cloudflare Workers
 
@@ -994,7 +1002,7 @@ it. Its last line is the table's row. It needs Docker and the network (the plugi
 | A restore, with the real tools | `bash tests/restore-real.sh` | yes, and `age` and `mkcert` | no |
 | `offprint collect`, with the real `age` | `bash tests/collect-real.sh` | no (but `age`, installed) | no |
 | The page's scripts, built again and opened with the real `age` | `bash tests/pigeonhole-real.sh` | no (but `age`, `npm` and the network) | no |
-| Comments, whole, with the real programs | `bash tests/rehearsal.sh` | yes, and `age`, `node` and the network | no |
+| Comments and a form, whole, with the real programs | `bash tests/rehearsal.sh` | yes, and `age`, `node` and the network | no |
 | A running site | `bash tests/site.test.sh SITE_DIR` | yes (a set-up site) | no |
 
 The first nineteen need only bash, git, PHP (8.4 or newer), Perl and Node. The suites that publish use a stand-in `age`

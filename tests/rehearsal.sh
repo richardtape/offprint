@@ -12,6 +12,11 @@
 # committed (run in node: a browser's part is tried by hand, with --hold) and posted to Caddy; WordPress asks for a
 # collection as its admin bar's button does; the site's agent fetches, opens and imports; the comments wait in
 # WordPress, held; and, approved, one shows on the next export.
+# And a form's: the stand-in integration of tests/fixtures/forms-standin (handler my-forms; not a real forms plugin) in
+# that WordPress, its form 3 exported and served by Caddy; filled in on a fake page (tests/fixtures/fake-dom.js, in
+# node: no browser) and sent by the committed script's own submitForm to Caddy; the store, the agent's fetch and its
+# notification, offprint collect handing it to the plugin, the same file again "already", and with the plugin
+# deactivated a second form waiting in the spool until it is active again.
 # It needs Docker, node, age (brew install age) and php, and the network the first time (images are pulled and a Debian
 # package list read). Never run in CI. Run it on the Mac before merging any change to the fetch, the keys, the store's
 # set-up, the printed server lines, the agent's part in comments, or the import.
@@ -312,6 +317,120 @@ check "... and it passes the publish's own checks" 0 "$code"
 serve "$E2E_EXPORT/approved"
 SENT=4   # what this address has had kept so far: the doctor's canary, and the three above
 
+# ---- a form's whole journey ------------------------------------------------------------------------------------------------
+# A forms plugin's form, with the stand-in integration of tests/fixtures/forms-standin (the handler my-forms; not a real
+# forms plugin): its form 3 on a page, exported and served by the rehearsal's Caddy; filled in on a page of
+# tests/fixtures/fake-dom.js (in node, not a browser), with the description and the block the page carries as served,
+# and sent by the committed script's own submitForm, whose fetch posts to Caddy; through the store and the fetch; and
+# handed by offprint collect to the plugin that answers for it.
+FM_PLUGIN="$E2E_WP_CONTENT/plugins/forms-standin"
+mkdir -p "$FM_PLUGIN" && cp "$SRC/tests/fixtures/forms-standin/forms-standin.php" "$SRC/tests/fixtures/forms-standin/chunk.js" "$FM_PLUGIN/" && chmod -R a+rX "$FM_PLUGIN"
+check "the stand-in integration is copied into the throwaway WordPress, and activated" 0 "$(wp plugin activate forms-standin > /dev/null 2>&1; echo $?)"
+FM_PAGE_ID="$(wp post create --post_type=page --post_title=Contact --post_name=contact --post_status=publish --post_author=1 --post_content='[my-forms id="3"]' --porcelain 2> /dev/null)"
+run_export forms
+check "a page with the stand-in's form 3 is exported" 0 "$EXPORT_STATUS"
+offprint check "$E2E_EXPORT/forms"
+check "... and the export passes the publish's own checks (offprint check)" 0 "$code"
+[ "$code" = 0 ] || printf '%s\n' "$out" | head -5
+serve "$E2E_EXPORT/forms"
+FM_SERVED="$(curl -s "$ORIGIN/contact/")"
+FM_TAG="$(printf '%s' "$FM_SERVED" | grep -o '<form [^>]*data-offprint-form="my-forms:3"[^>]*>' | head -n 1)"
+[[ "$FM_TAG" == *'method="dialog"'* && "$FM_TAG" == *'action="/_pigeonhole"'* ]] && ok "Caddy serves the page with the form, marked, unable to post by itself" \
+  || bad "Caddy serves the page with the form, marked, unable to post by itself (its tag: '$FM_TAG')"
+has "... its description" '<script type="application/json" class="offprint-form" data-offprint-form="my-forms:3">' "$FM_SERVED"
+has "... and the block, with this run's keys" "\"recipients\":[\"$DAILY_PUB\",\"$RECOVERY_PUB\"],\"bits\":18}" "$FM_SERVED"
+# form_visitor TEXT: form 3, filled in with TEXT as its message, on a fake page at /contact/ of the rehearsal's origin,
+# with the description and block read from the page as Caddy serves it, and sent by the committed script's submitForm.
+# Its fetch is node's own, to Caddy, only watched: what it posted goes to $tmp/form.body. Prints the status Caddy answered
+# and whether the page then showed its confirmation (the form is never shown as sent without the 204).
+form_visitor() {
+  rm -f "$tmp/form.body"
+  OUT="$tmp/form.body" BUILT="$tmp/pigeonhole.mjs" SRC="$SRC" ORIGIN="$ORIGIN" node --input-type=module -e '
+    import fs from "node:fs";
+    const page = await (await fetch(process.env.ORIGIN + "/contact/")).text();
+    const block = JSON.parse(/<script type="application\/json" id="offprint-pigeonhole">(.*?)<\/script>/s.exec(page)[1]);
+    const description = JSON.parse(/<script type="application\/json" class="offprint-form" data-offprint-form="my-forms:3">(.*?)<\/script>/s.exec(page)[1]);
+    const dom = (await import(process.env.SRC + "/tests/fixtures/fake-dom.js")).default;
+    const { submitForm } = await import(process.env.BUILT);
+    const { h } = dom;
+    const form = h("form", { method: "dialog", action: block.path, "data-offprint-form": "my-forms:3", novalidate: "" },
+      h("input", { type: "text", name: "offprint_hp", value: "" }),
+      h("p", { id: "field_3_1" }, h("label", {}, "Name"), h("input", { name: "input_1", value: "Zoë" })),
+      h("p", { id: "field_3_2" }, h("label", {}, "Email"), h("input", { type: "email", name: "input_2", value: "zoe@example.com" })),
+      h("p", { id: "field_3_3" }, h("label", {}, "Message"), h("textarea", { name: "input_3" }, process.argv[1])),
+      h("fieldset", { id: "field_3_4" }, h("legend", {}, "Topics"),
+        h("input", { type: "checkbox", name: "input_4.1", value: "news", checked: "" }),
+        h("input", { type: "checkbox", name: "input_4.2", value: "events" })),
+      h("button", { type: "submit" }, "Send"));
+    const confirmation = h("div", { hidden: "", "data-offprint-form-confirmation": "my-forms:3" }, h("p", {}, "Thanks: it has been sent."));
+    const doc = dom.page(form, confirmation);
+    doc.location.origin = process.env.ORIGIN;
+    dom.install(doc);
+    const real = globalThis.fetch;
+    let status = "nothing sent";
+    globalThis.fetch = async (url, init) => {
+      fs.writeFileSync(process.env.OUT, init.body);
+      const answer = await real(url, init);
+      status = answer.status;
+      return answer;
+    };
+    await submitForm(form, description, block, Date.now() - 42000);
+    const shown = form.hasAttribute("hidden") && !confirmation.hasAttribute("hidden");
+    console.log(status + " " + (shown ? "shown" : "not shown"));' "$@" 2>&1 | tail -n 1
+}
+# opened_id: the id of the form last sent, from what it posted, opened with the recovery key (in its variable only)
+opened_id() { tail -c +9 "$tmp/form.body" > "$tmp/form.age" && printf '%s\n' "$RECOVERY" | age -d -i - "$tmp/form.age" 2> /dev/null | php -r '$d = json_decode(stream_get_contents(STDIN), true); echo is_array($d) ? ($d["id"] ?? "") : "";'; }
+on_store() { dcr exec -T store sh -c 'ls /var/lib/pigeonhole/rehearsal/store | wc -l' | tr -d ' \r'; }
+FM_ANSWER="$(form_visitor 'MARKER-FORM a message — with ünïcode, <b>bold</b> and <script>alert(1)</script>')"
+check "a visitor's form, sent by the committed script's submitForm through the real Caddy, is kept (204), and the page shows its confirmation" "204 shown" "$FM_ANSWER"
+[ "${FM_ANSWER%% *}" != 204 ] || SENT=$((SENT + 1))
+FM_ID="$(opened_id)"
+[[ "$FM_ID" =~ ^[0-9a-f]{32}$ ]] && ok "... what it posted opens with the recovery key, a form with its id" || bad "... what it posted didn't open as a form with an id ('$FM_ID')"
+FM_STORED="$(dcr exec -T store sh -c 'cd /var/lib/pigeonhole/rehearsal/store && for f in *.age; do [ -e "$f" ] && echo "$(stat -c %s "$f") $f"; done' | tr -d '\r')"
+FM_NAME="${FM_STORED#* }"
+check "the store holds one more file, of a form's size to two keys (33066)" "1 33066" "$(printf '%s\n' "$FM_STORED" | grep -c .) ${FM_STORED%% *}"
+check "... named by the hash of what was posted, less its proof of work" "$(php -r 'echo hash_file("sha256", $argv[1]);' "$tmp/form.age").age" "$FM_NAME"
+check "... and nothing readable of the form was posted" 0 "$(grep -c 'MARKER-FORM\|zoe@example.com' "$tmp/form.body")"
+
+# The agent's wake: it fetches, opens nothing, and tells the owner a form submission waits.
+touch -t 202001010000 "$c/var/pigeonhole-fetch.json"
+rm -f "$S/osascript.calls"; : > "$tmp/wpstub/docker.calls"
+offprint agent
+check "the agent's wake fetches the form: exits 0, the store is empty, the file in the spool" "0 0 $FM_NAME" "$code $(on_store) $(ls "$B/spool")"
+has "... the notification's words: 1 form submission" '-e display notification "1 form submission is waiting to be checked" with title "Offprint: rehearsal"' "$(cat "$S/osascript.calls" 2> /dev/null)"
+check "... it opened nothing: WordPress was handed nothing" 0 "$(grep -c 'import-submission' "$tmp/wpstub/docker.calls")"
+offprint collect
+check "offprint collect: one form was handed over to the plugin that answers for it" "0|ok: 1 form submission is waiting for you in WordPress, among its form's entries." "$code|$out"
+check "... WordPress's option forms_standin_taken holds the submission's id: the plugin took it" "id $FM_ID" "id $(wp eval 'echo implode(",", array_keys((array) get_option("forms_standin_taken", array())));' 2> /dev/null)"
+[ -n "$FM_ID" ] || bad "... (no id was read from what was posted, so that is no proof)"
+check "... the spool is empty, and the file is in done/" "0 1" "$(ls "$B/spool" | grep -c .) $(ls "$B/done" | grep -cxF "$FM_NAME")"
+check "... nothing of the form is in var/, the folder WordPress can read" "" "$(grep -rl 'MARKER-FORM\|zoe@example' "$c/var" 2> /dev/null)"
+cp -p "$B/done/$FM_NAME" "$B/spool/$FM_NAME"
+offprint collect
+check "the same file put back in the spool and collected again is already the plugin's: nothing taken twice" "0|ok: 1 was in WordPress already.|$FM_ID" "$code|$out|$(wp eval 'echo implode(",", array_keys((array) get_option("forms_standin_taken", array())));' 2> /dev/null)"
+
+# With the plugin that answers for the form not active, a form waits in the spool, and the owner is told what to do.
+wp plugin deactivate forms-standin > /dev/null 2>&1
+FM_ANSWER="$(form_visitor 'MARKER-FORM a second message')"
+check "with the stand-in deactivated, a second form (the page as exported) is kept on the store" "204 shown" "$FM_ANSWER"
+[ "${FM_ANSWER%% *}" != 204 ] || SENT=$((SENT + 1))
+FM_SECOND="$(opened_id)"
+offprint collect
+check "... offprint collect fetches it, and ends problem:" "1|problem:" "$code|${out%% *}"
+has "... saying it waits for a plugin, and to activate the plugin that makes the form" "1 form submission is for a form no active plugin answers for, and is still in the spool: activate the plugin that makes the form, then collect again." "$out"
+check "... the form waits in the spool, and the plugin took nothing" "1 $FM_ID" "$(ls "$B/spool" | grep -c .) $(wp eval 'echo implode(",", array_keys((array) get_option("forms_standin_taken", array())));' 2> /dev/null)"
+wp plugin activate forms-standin > /dev/null 2>&1
+offprint collect
+check "with the plugin active again, collect takes the form that waited" "0|ok: 1 form submission is waiting for you in WordPress, among its form's entries.|0" "$code|$out|$(ls "$B/spool" | grep -c .)"
+check "... the plugin holds both ids" "$FM_ID,$FM_SECOND" "$(wp eval 'echo implode(",", array_keys((array) get_option("forms_standin_taken", array())));' 2> /dev/null)"
+check "... and the agent's log has no word of a form" 0 "$(grep -c 'MARKER-\|zoe@example\|Zoë' "$c/var/publish.log")"
+
+# One byte over the largest body a page posts (a form's, to two keys, and its proof of work: 33074) never reaches the
+# store: Caddy refuses it. (The store's own count of what reached it is looked at when it is stopped, below.)
+check "a body one byte over a form's (33075) is refused by Caddy (413)" "413" "$(head -c 33075 /dev/zero | curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type:' --data-binary @- "$ORIGIN/_pigeonhole")"
+check "... and the store holds nothing new" 0 "$(on_store)"
+wp post delete "$FM_PAGE_ID" --force > /dev/null 2>&1
+
 # ---- what the web server must do, and must not ----------------------------------------------------------------------------
 # body: what a page posts for a new canary, in $tmp/body (a canary is no secret)
 body() { php "$SRC/lib/pigeonhole-keys.php" canary | age -r "$DAILY_PUB" -r "$RECOVERY_PUB" | php "$SRC/lib/pigeonhole-keys.php" prove 18 3> /dev/null > "$tmp/body"; }
@@ -357,17 +476,21 @@ check "the store wrote down no address, name or body: its log is counts" "" \
   "$(printf '%s\n' "$log" | grep -v -E '^pigeonhole: (taking /_pigeonhole on 10\.213\.77\.5:8788|([a-z ]+ [0-9]+(, )?)+)$')"
 has "... ten kept, two refused for their address, one with no address named; and two for their path (this script's own look to see it was up, and the POST with a query): the POST below the path and the PUT never reached it" "address 2, elsewhere 2, kept 10, no address 1" "$(printf '%s\n' "$log" | tr '\n' ' ' | sed 's/pigeonhole: //g')"
 lacks "... (no other method arrived)" "method" "$log"
+check "... and nothing else reached it: no body over Caddy's limit (the 40000 bytes, nor the one byte over a form's) arrived" \
+  "address 2, elsewhere 2, kept 10, no address 1" "$(printf '%s\n' "$log" | grep -v '^pigeonhole: taking ' | sed 's/^pigeonhole: //' | paste -sd ' ' -)"
 
 # ---- the fetch, and the collection, as the owner runs them -----------------------------------------------------------------
-check "six wait on the store (the canaries sent since the agent's fetch)" 6 "$(dcr exec -T store sh -c 'ls /var/lib/pigeonhole/rehearsal/store | wc -l' | tr -d ' \r')"
+# The canaries sent since the forms were fetched: the slow one, and those of the ten this address may have kept.
+WAITING=$((1 + 10 - SENT))
+check "$WAITING wait on the store (the canaries sent since the forms were fetched)" "$WAITING" "$(dcr exec -T store sh -c 'ls /var/lib/pigeonhole/rehearsal/store | wc -l' | tr -d ' \r')"
 offprint collect --fetch-only
 check "collect --fetch-only: exits 0" 0 "$code"
-check "collect --fetch-only: says so" "ok: Fetched 6 submissions from the pigeonhole. 6 are waiting to be opened (offprint collect)." "$out"
-check "... the store is empty, and each file in the spool is the bytes its name says" "0 6 6" \
+check "collect --fetch-only: says so" "ok: Fetched $WAITING submissions from the pigeonhole. $WAITING are waiting to be opened (offprint collect)." "$out"
+check "... the store is empty, and each file in the spool is the bytes its name says" "0 $WAITING $WAITING" \
   "$(dcr exec -T store sh -c 'ls /var/lib/pigeonhole/rehearsal/store | wc -l' | tr -d ' \r') $(ls "$B/spool" | grep -c .) $(cd "$B/spool" && for f in *.age; do [ "$(php -r 'echo hash_file("sha256", $argv[1]);' "$f").age" = "$f" ] && echo y; done | grep -c y)"
 offprint collect
 check "collect: exits 0" 0 "$code"
-check "collect: every one was a test submission, opened with the real age and dropped" "ok: 6 test submissions arrived." "$out"
+check "collect: every one was a test submission, opened with the real age and dropped" "ok: $WAITING test submissions arrived." "$out"
 check "... the spool is empty" 0 "$(ls "$B/spool" | grep -c .)"
 
 # ---- what the pull key can do, and can't --------------------------------------------------------------------------------

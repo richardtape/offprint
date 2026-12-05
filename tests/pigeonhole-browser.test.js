@@ -716,6 +716,24 @@ test( 'built: a mark of several class names: a message gets them all, a containe
 	assert.strictEqual( p.doc.querySelectorAll( '.gfield_validation_message' ).length, 0 );
 } );
 
+// A browser splits a class attribute on ASCII white space only: a no-break space is part of a class name, so a
+// container whose class is "gfield\u00A0gfield_error" does not have gfield_error, and is given it.
+test( 'built: a class joined to another by a no-break space is not one the container has', async () => {
+	const { submitForm } = await built();
+	const d = { ...DESCRIPTION, marks: { field_error: 'gfield_error has-error', message: 'gfield_description' } };
+	const p = contactPage( { name: '' } );
+	p.byId( 'field_3_1' ).setAttribute( 'class', 'gfield\u00A0gfield_error' );
+	await onPage( p.doc, 204, async ( calls ) => {
+		await submitForm( p.form, d, FORM_CONFIG, Date.now() - 42000 );
+		assert.strictEqual( calls.length, 0 );
+		assert.deepStrictEqual( p.byId( 'field_3_1' ).getAttribute( 'class' ).split( ' ' ), [ 'gfield\u00A0gfield_error', 'gfield_error', 'has-error' ] );
+		p.named( 'input_1' ).value = 'Ada';
+		await submitForm( p.form, d, FORM_CONFIG, Date.now() - 42000 );
+		assert.strictEqual( calls.length, 1 );
+	} );
+	assert.strictEqual( p.byId( 'field_3_1' ).getAttribute( 'class' ), 'gfield\u00A0gfield_error' );
+} );
+
 test( 'built: without a container, a field\'s message follows its input, or the last of its inputs', async () => {
 	const { submitForm } = await built();
 	const plain = { ...DESCRIPTION, marks: undefined, fields: DESCRIPTION.fields.map( ( { container, message_at, ...f } ) => f ) };

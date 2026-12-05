@@ -31,7 +31,7 @@ function compile( selector ) {
 			} else if ( m[ 2 ] ) {
 				tests.push( ( e ) => e.getAttribute( 'id' ) === m[ 2 ] );
 			} else if ( m[ 3 ] ) {
-				tests.push( ( e ) => ( e.getAttribute( 'class' ) || '' ).split( /\s+/ ).includes( m[ 3 ] ) );
+				tests.push( ( e ) => ( e.getAttribute( 'class' ) || '' ).split( /[\t\n\f\r ]+/ ).includes( m[ 3 ] ) );
 			} else if ( m[ 4 ] ) {
 				tests.push( ( e ) => e.hasAttribute( m[ 4 ] ) && ( m[ 5 ] === undefined || e.getAttribute( m[ 4 ] ) === m[ 5 ] ) );
 			} else {
@@ -119,7 +119,8 @@ class FakeElement extends FakeEventTarget {
 	}
 	get classList() {
 		const element = this;
-		const list = () => element.className.split( /\s+/ ).filter( Boolean );
+		// split as a browser splits a class attribute: on ASCII white space only (a no-break space is part of a class)
+		const list = () => element.className.split( /[\t\n\f\r ]+/ ).filter( Boolean );
 		// as a browser's: add and remove throw for a token that is empty or holds a space (one token is one class)
 		const token = ( c ) => {
 			if ( String( c ) === '' || /[\t\n\f\r ]/.test( String( c ) ) ) {

@@ -613,7 +613,8 @@ by `plugin/offprint/src/Form_Description.php`. Nothing in it is trusted, and one
     choices (a list that takes more than one, checkboxes that share a name) would send one string for all of them, and
     such a description is dropped. A `same-as` has exactly two `inputs`;
   - `container`: the id of the element that wraps the field (a letter, then up to 80 letters, digits and `_ : . -`):
-    where the script puts the field's message and mark, and by which it knows whether the field is shown;
+    where the script puts the field's message and the classes of `marks.field_error`, and by which it knows whether
+    the field is shown;
   - `message_at`: `after-label` (after the container's first label or legend) or `end`; only with a `container`.
 - `says`: the forms plugin's own words, exactly these nine: `required`, `email`, `url`, `number`, `long`, `choice`,
   `mismatch` (one for each problem), `sending` and `failed`. Each one line of 1 to 300 bytes.

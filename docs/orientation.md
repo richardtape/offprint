@@ -256,15 +256,19 @@ Check each is still true before relying on it or fixing it.
   and one approved comment failed every publish: seen in the throwaway WordPress.) So a bare address the owner adds
   to an imported comment when moderating is not linked on the static site: write it as a link. An email address or
   an `ftp` one in a comment's words stays as words. Comments made any other way are linked as WordPress always has.
-- Pigeonhole: a submission that WordPress, the check or the sorter fails on (not refuses) stays in the spool and is
-  tried again on every run, with a `problem:` line each time, until the owner moves it out by hand, or until it is 30
-  days old (below).
-- Pigeonhole: every collection opens and checks again what waits in the spool, and `lib/pigeonhole.php` refuses a
-  submission sent more than 30 days before ("it was sent more than 30 days ago"). So anything left in the spool that
-  long, a comment fetched and never opened, a form waiting as `unhandled` or for an answer, goes to `rejected/` on the
-  first collection after its thirtieth day: kept, encrypted, and no longer taken by the tool. The tool's own words
-  while it waits (`bin/collect`'s line, the admin bar) name no deadline: they say to activate the plugin and collect
-  again. Whether a waiting submission should be spared the limit is undecided.
+- Pigeonhole: a submission that WordPress, the check or the sorter fails on (not refuses), or a form waiting as
+  `unhandled`, stays in the spool and is tried again on every run, with a `problem:` line each time, until it is taken
+  or the owner moves it out by hand: nothing ends its wait.
+- Pigeonhole: `lib/pigeonhole.php` refuses a submission sent more than 30 days before it was fetched ("it was sent
+  more than 30 days ago"): what the 30 days stop is one sent long ago and held back before it reached the Mac. They
+  are counted from the fetch (the owner's decision, 4 December 2026), not from the collection: every collection opens
+  and checks again what waits, and before then a form waiting as `unhandled` was refused on its sender's thirtieth day
+  while it waited. The fetch's time is the spool file's modification time: the fetch writes the file and renames it
+  into the spool, by the Mac's own clock, and nothing after changes it (a move to `done/` or `rejected/` keeps it).
+  `bin/collect` hands it to the check and the sorter (`check FETCHED`, `sort FETCHED`: digits only, else counted from
+  now; a time ahead of now is counted from now). So a file whose time is changed by hand is counted from that time,
+  and one copied into the spool by hand, from the copy. A file taken after a long wait is removed from `done/` at the
+  next collection (that is emptied by the same time, at 30 days).
 - Pigeonhole: the import loads the site's plugins and theme (the owner's decision: a post type a plugin registers
   must take comments). So a plugin that sends new comments to a service of its own is handed imported ones too, and
   nothing warns the owner of it yet. `offprint setup-wp` names the plugins WordPress's image adds (one such service's

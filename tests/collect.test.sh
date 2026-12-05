@@ -88,17 +88,17 @@ STUB
 # form's 32968: what waits is counted by its size alone)
 seal() { echo "age-encryption.org/v1"; echo "-> stand-in"; printf -- '--- run 1%156s\n' ''; cat; }
 # plaintext KIND [HP] [ELAPSED] [TEXT]: an opened submission, as the browser pads it (8192 bytes; a form, 32768: the
-# handler my-forms, its form 3, and TEXT among its values)
+# handler my-forms, its form 3, and TEXT among its values), sent a minute ago (or TS_AGO seconds ago)
 BN=0
 plaintext() {
   BN=$((BN + 1))
-  BN="$BN" php -r 'require $argv[1];
+  BN="$BN" TS_AGO="${TS_AGO:-60}" php -r 'require $argv[1];
     $kind = $argv[2];
     $f = ["post_id" => 4, "parent" => 0, "author" => "Ada", "email" => "ada@example.com", "url" => "", "content" => $argv[5], "hp" => $argv[3], "elapsed" => (int) $argv[4]];
     if ($kind === "form") {
       $f = ["handler" => "my-forms", "form" => "3", "hp" => $argv[3], "elapsed" => (int) $argv[4], "values" => ["input_1" => "Ada", "input_3" => $argv[5], "input_4.1" => "news"]];
     }
-    $d = ["v" => 1, "kind" => $kind, "id" => sprintf("%032x", (int) getenv("BN")), "ts" => time() - 60, "page" => "/hello/", "fields" => $kind === "comment" || $kind === "form" ? $f : []];
+    $d = ["v" => 1, "kind" => $kind, "id" => sprintf("%032x", (int) getenv("BN")), "ts" => time() - (int) getenv("TS_AGO"), "page" => "/hello/", "fields" => $kind === "comment" || $kind === "form" ? $f : []];
     echo str_pad(offprint_pigeonhole_line($d), $kind === "form" ? 32768 : 8192, " ");' \
     "$SRC/lib/pigeonhole.php" "$1" "${2:-}" "${3:-42}" "${4:-$MARK a comment}"
 }
@@ -352,6 +352,54 @@ clean "$t"
 rm -f "$S/answer"; collect
 check "$t: once the plugin answers, collect again: exits 0" 0 "$code"
 check "$t: ... and it is taken" "ok: 1 form submission is waiting for you in WordPress, among its form's entries." "$out"
+
+# ---- the 30 days are counted from the fetch ---------------------------------------------------------------------------
+# A spool file's time is when the Mac fetched it: the fetch writes it, and nothing changes it after. So a form waiting as
+# unhandled (its plugin inactive) is not refused at its sender's thirtieth day while it waits; one sent more than 30
+# days before it was fetched still is.
+DAY=86400
+# fetched_ago FILE SECONDS: FILE's time set to that long ago, as if the fetch had written it then
+fetched_ago() { php -r 'touch($argv[1], time() - (int) $argv[2]);' "$1" "$2"; }
+mtime() { php -r 'echo filemtime($argv[1]);' "$1"; }
+newcase; TS_AGO=$((41 * DAY)) form; kept="$blob"; fetched_ago "$SP/$kept" $((40 * DAY)); when="$(mtime "$SP/$kept")"
+echo unhandled > "$S/answer"; collect; t="a form sent 41 days ago and fetched 40 days ago, waiting as unhandled"
+check "$t: exits 1" 1 "$code"
+check "$t: it is handed over, not refused for its age" 1 "$(cat "$S/import.count" 2>/dev/null)"
+check "$t: it stays in the spool" "$kept" "$(ls "$SP")"
+check "$t: nothing is in done or rejected" "0 0" "$(count "$B/done") $(count "$B/rejected")"
+check "$t: the counts: unhandled" '{"imported":0,"spam":0,"already":0,"canaries":0,"rejected":0,"damaged":0,"failed":0,"waiting":1,"waiting_comments":0,"waiting_forms":1,'"$F0"',"unhandled":1}' "$(status)"
+check "$t: its file's time is as it was: the run changes nothing of it" "$when" "$(mtime "$SP/$kept")"
+clean "$t"
+rm -f "$S/answer"; collect
+check "$t: once the plugin answers, collect again: exits 0" 0 "$code"
+check "$t: ... and it is taken" "ok: 1 form submission is waiting for you in WordPress, among its form's entries." "$out"
+check "$t: ... with its sender's own time, not the fetch's" yes \
+  "$(php -r '$d = json_decode(file_get_contents($argv[1]), true); echo time() - $d["ts"] >= 41 * 86400 ? "yes" : "no";' "$S/import.2")"
+
+newcase; TS_AGO=$((71 * DAY)) form; kept="$blob"; fetched_ago "$SP/$kept" $((40 * DAY)); echo unhandled > "$S/answer"; collect
+t="a form sent 31 days before it was fetched"
+check "$t: exits 0" 0 "$code"
+check "$t: says it is kept, and where" "ok: 1 was refused and is kept, each with its reason beside it, in $B/rejected." "$out"
+check "$t: it is in rejected, beside its reason" "$kept $kept.why " "$(ls "$B/rejected" | tr '\n' ' ')"
+check "$t: the reason" "it was sent more than 30 days ago" "$(cat "$B/rejected/$kept.why")"
+check "$t: WordPress is not handed it" "" "$(grep import-submission "$S/docker.calls")"
+clean "$t"
+
+newcase; TS_AGO=$((35 * DAY)) comment; fetched_ago "$SP/$blob" $((10 * DAY)); collect; t="a comment sent 35 days ago and fetched 10 days ago"
+check "$t: exits 0" 0 "$code"
+check "$t: it is taken" "ok: 1 comment is waiting for you in WordPress's moderation queue." "$out"
+clean "$t"
+
+newcase; TS_AGO=$((31 * DAY)) comment; kept="$blob"; collect; t="a comment sent 31 days ago and fetched just now"
+check "$t: exits 0" 0 "$code"
+check "$t: it is refused for its age" "it was sent more than 30 days ago" "$(cat "$B/rejected/$kept.why" 2>/dev/null)"
+check "$t: WordPress is not handed it" "" "$(grep import-submission "$S/docker.calls")"
+
+# A file's time ahead of this Mac's clock is no time a fetch set: the days are counted from now.
+newcase; TS_AGO=$((25 * DAY)) comment; php -r 'touch($argv[1], time() + 10 * 86400);' "$SP/$blob"; collect
+t="a comment sent 25 days ago whose file's time is 10 days ahead"
+check "$t: exits 0" 0 "$code"
+check "$t: it is taken: counted from now, not from its file's time" "ok: 1 comment is waiting for you in WordPress's moderation queue." "$out"
 
 # Unhandled is WordPress answering as the import does: it never stops a run, and counts as no failure in a row.
 newcase; form; form; form; echo unhandled > "$S/answer.1"; echo unhandled > "$S/answer.2"; collect; t="two forms in a row no plugin answers for, then a third"

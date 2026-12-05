@@ -58,11 +58,12 @@ plain() {
       "fields" => ["post_id" => 4, "parent" => 0, "author" => "Zoë", "email" => "zoe@example.com", "url" => "", "content" => $argv[2], "hp" => "", "elapsed" => 42]];
     echo str_pad(offprint_pigeonhole_line($d), 8192, " ");' "$SRC/lib/pigeonhole.php" "$1" > "$tmp/plain"
 }
-# plain_form TEXT: an opened form's submission (the handler my-forms, its form 3), padded as the browser pads one, in $tmp/plain
+# plain_form TEXT: an opened form's submission (the handler my-forms, its form 3), padded as the browser pads one, in
+# $tmp/plain; sent a minute ago (or TS_AGO seconds ago)
 plain_form() {
   N=$((N + 1))
-  N="$N" php -r 'require $argv[1];
-    $d = ["v" => 1, "kind" => "form", "id" => sprintf("%032x", (int) getenv("N")), "ts" => time() - 60, "page" => "/contact/",
+  N="$N" TS_AGO="${TS_AGO:-60}" php -r 'require $argv[1];
+    $d = ["v" => 1, "kind" => "form", "id" => sprintf("%032x", (int) getenv("N")), "ts" => time() - (int) getenv("TS_AGO"), "page" => "/contact/",
       "fields" => ["handler" => "my-forms", "form" => "3", "hp" => "", "elapsed" => 42, "values" => ["input_1" => "Zoë", "input_3" => $argv[2], "input_4" => ["news", "events"]]]];
     echo str_pad(offprint_pigeonhole_line($d), 32768, " ");' "$SRC/lib/pigeonhole.php" "$1" > "$tmp/plain"
 }
@@ -129,6 +130,25 @@ check "$t: exits 0" 0 "$code"
 check "$t: says where it is" "ok: 1 form submission is waiting for you in WordPress, among its form's entries." "$out"
 check "$t: WordPress was handed it, whole, as a form" 1 "$(grep -c '^{"v":1,"kind":"form",.*MARKER-FORM a message — with ünïcode & <b>markup</b>' "$S/imported")"
 check "$t: it is in done" "$((before + 1))" "$(count "$B/done")"
+
+# The 30 days are counted from the fetch: the spool file's time (set here as if the fetch had written it then).
+TS_AGO=$((41 * 86400)) plain_form "MARKER-WAITED a message that waited"
+age -r "$daily_pub" -o "$tmp/waited.age" "$tmp/plain"; rm -f "$tmp/plain"
+waited="$SP/$(php -r 'echo hash_file("sha256", $argv[1]);' "$tmp/waited.age").age"; into_spool "$tmp/waited.age"
+php -r 'touch($argv[1], time() - 40 * 86400);' "$waited"; before="$(count "$B/done")"
+collect "$daily"; t="a form sent 41 days ago and fetched 40 days ago"
+check "$t: exits 0" 0 "$code"
+check "$t: WordPress was handed it: its days are counted from its fetch" 1 "$(grep -c MARKER-WAITED "$S/imported")"
+check "$t: it is in done" "$((before + 1))" "$(count "$B/done")"
+
+TS_AGO=$((71 * 86400)) plain_form "MARKER-HELD a message held back"
+age -r "$daily_pub" -o "$tmp/held.age" "$tmp/plain"; rm -f "$tmp/plain"
+held="$(php -r 'echo hash_file("sha256", $argv[1]);' "$tmp/held.age").age"; into_spool "$tmp/held.age"
+php -r 'touch($argv[1], time() - 40 * 86400);' "$SP/$held"
+collect "$daily"; t="a form sent 31 days before it was fetched"
+check "$t: exits 0: it is refused, and kept" 0 "$code"
+check "$t: WordPress was handed nothing" 0 "$(grep -c . "$S/imported")"
+check "$t: its reason" "it was sent more than 30 days ago" "$(cat "$B/rejected/$held.why" 2> /dev/null)"
 
 check "no private key is in any file" "" "$(grep -rl 'AGE-SECRET-KEY-' "$tmp" 2> /dev/null)"
 check "nothing is left in the spool" 0 "$(count "$SP")"

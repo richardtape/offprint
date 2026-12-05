@@ -26,7 +26,8 @@
 #   1. Its name is matched (64 hex digits and .age), it must be a plain file no larger than a submission can be, and
 #      its bytes must hash to its name. One that fails this is left where it is and counted: it is not what was sent.
 #   2. It is opened with the site's daily key (age -d, the key on a pipe) and checked (lib/pigeonhole.php check): one
-#      that doesn't open, or isn't a submission, moves to rejected/ with its reason.
+#      that doesn't open, or isn't a submission, moves to rejected/ with its reason. Its 30 days are counted from its
+#      fetch (its file's time), so one waiting here is not refused for its wait.
 #   3. It is sorted (lib/pigeonhole.php sort): hold or spam. A canary (a test submission) moves to done/ here. A
 #      comment and a form go on, each known by how the check starts its line; anything else moves to rejected/.
 #   4. It is handed to WordPress on a pipe (wp offprint import-submission), with the site's plugins and theme loaded
@@ -246,11 +247,17 @@ for f in "$SPOOL"/*; do
   if [ "$size" -gt "$MAX_BYTES" ]; then damaged=$((damaged + 1)); continue; fi
   hash="$(php -r 'echo hash_file("sha256", $argv[1]);' -- "$f" 2> /dev/null < /dev/null)" || hash=""
   if [ "$hash.age" != "$name" ]; then damaged=$((damaged + 1)); continue; fi
+  # When it was fetched: its file's time, which the fetch set by this Mac's clock (it writes the file, then renames it
+  # into the spool) and nothing since has changed. The check and the sorter count its 30 days from then, not from now
+  # (lib/pigeonhole.php says why), so that what waits here is not refused for its wait. Read as the hash is (php, the
+  # file named), for the same on macOS and Linux; digits or nothing, and with nothing they count from now.
+  fetched="$(php -r 'echo filemtime($argv[1]);' -- "$f" 2> /dev/null < /dev/null)" || fetched=""
+  [[ "$fetched" =~ ^[0-9]{1,10}$ ]] || fetched=""
 
   # 2. Opened and checked, in one pipe: age's status and the check's are noted beside it (numbers only).
   unset checked; checked=""
   : > "$TMP/why"; : > "$TMP/rc"
-  checked="$( { printf '%s\n' "$identity" | age -d -i - "$f" 2> /dev/null | php "$TOOL/lib/pigeonhole.php" check 2> "$TMP/why"
+  checked="$( { printf '%s\n' "$identity" | age -d -i - "$f" 2> /dev/null | php "$TOOL/lib/pigeonhole.php" check ${fetched:+"$fetched"} 2> "$TMP/why"
                 echo "${PIPESTATUS[1]} ${PIPESTATUS[2]}" > "$TMP/rc"; } )"
   rc="$(cat "$TMP/rc" 2> /dev/null)"
   case "$rc" in
@@ -268,7 +275,7 @@ for f in "$SPOOL"/*; do
     '{"v":1,"kind":"form",'*) kind=form ;;
     *) reject "$f" "$name" "it is not a submission this Offprint can pass on"; continue ;;
   esac
-  verdict="$(printf '%s\n' "$checked" | php "$TOOL/lib/pigeonhole.php" sort 2> /dev/null)" || verdict=""
+  verdict="$(printf '%s\n' "$checked" | php "$TOOL/lib/pigeonhole.php" sort ${fetched:+"$fetched"} 2> /dev/null)" || verdict=""
   case "$verdict" in
     hold) sorted=hold ;;
     spam*) sorted=spam ;;

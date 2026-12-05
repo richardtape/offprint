@@ -232,6 +232,64 @@ final class PigeonholeTest extends TestCase
         $this->assertTrue(self::check(self::envelope(['ts' => self::NOW + 300]))['ok']);
     }
 
+    // ---- the 30 days, counted from the fetch ----
+
+    public function testASubmissionSentLongAgoButFetchedSoonAfterPasses(): void
+    {
+        // Sent 31 days before now, fetched by the Mac a day after it was sent: it has waited in the spool, which is the
+        // owner's doing, not its sender's. A comment and a form alike.
+        $fetched = self::NOW - 30 * 86400;
+        $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW - 31 * 86400])), self::NOW, $fetched);
+        $this->assertTrue($r['ok'], $r['why'] ?? '');
+        $this->assertSame(self::NOW - 31 * 86400, json_decode($r['json'], true)['ts']);
+        $r = offprint_pigeonhole_check(self::formSubmission(['ts' => self::NOW - 41 * 86400]), self::NOW, self::NOW - 40 * 86400);
+        $this->assertTrue($r['ok'], $r['why'] ?? '');
+    }
+
+    public function testASubmissionSentMoreThan30DaysBeforeItsFetchIsRefused(): void
+    {
+        $fetched = self::NOW - 5 * 86400;
+        $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => $fetched - 31 * 86400])), self::NOW, $fetched);
+        $this->assertSame(['ok' => false, 'why' => 'it was sent more than 30 days ago'], $r);
+        $r = offprint_pigeonhole_check(self::formSubmission(['ts' => $fetched - 31 * 86400]), self::NOW, $fetched);
+        $this->assertSame(['ok' => false, 'why' => 'it was sent more than 30 days ago'], $r);
+        // the edge: exactly 30 days before its fetch passes, a second more does not
+        $this->assertTrue(offprint_pigeonhole_check(self::padded(self::envelope(['ts' => $fetched - 30 * 86400])), self::NOW, $fetched)['ok']);
+        $this->assertFalse(offprint_pigeonhole_check(self::padded(self::envelope(['ts' => $fetched - 30 * 86400 - 1])), self::NOW, $fetched)['ok']);
+    }
+
+    public function testWithNoFetchedTimeTheDaysAreCountedFromNow(): void
+    {
+        $sent31 = self::padded(self::envelope(['ts' => self::NOW - 31 * 86400]));
+        $this->assertSame('it was sent more than 30 days ago', offprint_pigeonhole_check($sent31, self::NOW)['why']);
+        $this->assertSame('it was sent more than 30 days ago', offprint_pigeonhole_check($sent31, self::NOW, null)['why']);
+        $this->assertTrue(offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW - 30 * 86400])), self::NOW, null)['ok']);
+    }
+
+    public function testAFetchedTimeLaterThanNowIsCountedAsNow(): void
+    {
+        // A file's time ahead of this Mac's clock is no time the fetch could have set: the days are counted from now.
+        // Sent 25 days ago: 35 days before that time, and passes; 31 days ago is refused, as with no time at all.
+        foreach ([self::NOW + 1, self::NOW + 10 * 86400, 2147483647, PHP_INT_MAX] as $fetched) {
+            $this->assertTrue(offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW - 25 * 86400])), self::NOW, $fetched)['ok']);
+            $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW - 31 * 86400])), self::NOW, $fetched);
+            $this->assertSame('it was sent more than 30 days ago', $r['why'] ?? '');
+        }
+    }
+
+    public function testAClockThatRunsAheadIsStillMeasuredAtNowNotAtTheFetch(): void
+    {
+        $fetched = self::NOW - 10 * 86400;
+        // more than five minutes ahead of now: dated now (not the fetch's time)
+        $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW + 301])), self::NOW, $fetched);
+        $this->assertSame(self::NOW, json_decode($r['json'], true)['ts']);
+        // after its fetch but not ahead of now: its own time is kept
+        $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => $fetched + 3600])), self::NOW, $fetched);
+        $this->assertSame($fetched + 3600, json_decode($r['json'], true)['ts']);
+        $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW + 300])), self::NOW, $fetched);
+        $this->assertSame(self::NOW + 300, json_decode($r['json'], true)['ts']);
+    }
+
     public function testALineIsNeverLongerThanWhatWasSent(): void
     {
         // U+2028 is three bytes as sent; written out escaped it would be six, and the line longer than a submission:
@@ -345,9 +403,9 @@ final class PigeonholeTest extends TestCase
     // ---- as a command ----
 
     /** @return array{0:int,1:string,2:string} */
-    private static function command(string $verb, string $stdin): array
+    private static function command(string $verb, string $stdin, string ...$more): array
     {
-        $p = proc_open([PHP_BINARY, __DIR__ . '/../../lib/pigeonhole.php', $verb], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+        $p = proc_open([PHP_BINARY, __DIR__ . '/../../lib/pigeonhole.php', $verb, ...$more], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
         @fwrite($pipes[0], $stdin);   // the command may stop reading before all of it is written
         fclose($pipes[0]);
         $out = stream_get_contents($pipes[1]);
@@ -391,6 +449,73 @@ final class PigeonholeTest extends TestCase
         [$code, $out] = self::command('sort', "junk\n");
         $this->assertSame(2, $code);
         $this->assertSame('', $out);
+    }
+
+    public function testTheCheckCommandCountsTheDaysFromTheFetchedTimeItIsGiven(): void
+    {
+        $sent = time() - 41 * 86400;
+        $fetched = (string) (time() - 40 * 86400);
+        foreach ([self::padded(self::envelope(['ts' => $sent])), self::formSubmission(['ts' => $sent])] as $plain) {
+            [$code, $out, $err] = self::command('check', $plain, $fetched);
+            $this->assertSame(0, $code, $err);
+            $this->assertSame($sent, json_decode(rtrim($out, "\n"), true)['ts']);
+            // with no time, from now
+            [$code, $out, $err] = self::command('check', $plain);
+            $this->assertSame([1, '', "it was sent more than 30 days ago\n"], [$code, $out, $err]);
+        }
+        // sent 31 days before its fetch
+        [$code, $out, $err] = self::command('check', self::padded(self::envelope(['ts' => (int) $fetched - 31 * 86400])), $fetched);
+        $this->assertSame([1, '', "it was sent more than 30 days ago\n"], [$code, $out, $err]);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function notAFetchedTime(): array
+    {
+        return [
+            'empty' => [''],
+            'negative' => ['-' . (time() - 40 * 86400)],
+            'with a letter' => [(time() - 40 * 86400) . 'a'],
+            'with a space before it' => [' ' . (time() - 40 * 86400)],
+            'with a line end after it' => [(time() - 40 * 86400) . "\n"],
+            'a fraction' => [(time() - 40 * 86400) . '.5'],
+            'in hex' => ['0x' . dechex(time() - 40 * 86400)],
+            'too many digits' => [str_repeat('1', 11)],
+        ];
+    }
+
+    #[DataProvider('notAFetchedTime')]
+    public function testWhatIsNotDigitsIsNoFetchedTimeAndTheDaysAreCountedFromNow(string $fetched): void
+    {
+        [$code, $out, $err] = self::command('check', self::padded(self::envelope(['ts' => time() - 31 * 86400])), $fetched);
+        $this->assertSame([1, '', "it was sent more than 30 days ago\n"], [$code, $out, $err]);
+        [$code, , $err] = self::command('check', self::padded(self::envelope(['ts' => time() - 5])), $fetched);
+        $this->assertSame(0, $code, $err);
+    }
+
+    public function testTheSortCommandCountsTheDaysFromTheFetchedTimeItIsGiven(): void
+    {
+        // what check passed with a fetched time, sort is given the same time: else a submission that waited would pass
+        // the check and fail the sorter, every run
+        $sent = time() - 41 * 86400;
+        $fetched = (string) (time() - 40 * 86400);
+        foreach ([offprint_pigeonhole_line(self::envelope(['ts' => $sent])), offprint_pigeonhole_line(self::formEnvelope(['ts' => $sent]))] as $line) {
+            [$code, $out] = self::command('sort', $line . "\n", $fetched);
+            $this->assertSame([0, "hold\n"], [$code, $out]);
+            [$code, $out] = self::command('sort', $line . "\n");
+            $this->assertSame([2, ''], [$code, $out]);
+            [$code, $out] = self::command('sort', $line . "\n", 'junk');
+            $this->assertSame([2, ''], [$code, $out]);
+        }
+    }
+
+    public function testMoreThanOneFetchedTimeIsAUsageMistake(): void
+    {
+        $t = (string) time();
+        foreach (['check', 'sort'] as $verb) {
+            [$code, $out, $err] = self::command($verb, '', $t, $t);
+            $this->assertSame([2, ''], [$code, $out]);
+            $this->assertStringContainsString('usage:', $err);
+        }
     }
 
     public function testAnUnknownVerbIsAUsageMistake(): void

@@ -3,17 +3,21 @@
  * A submission to a site's pigeonhole (a comment a visitor's browser encrypted), once it has been opened on the Mac:
  * checked, and sorted. Both happen here, outside the WordPress container, before WordPress is handed anything.
  *
- * Usage: php lib/pigeonhole.php check    the opened submission on stdin (a comment or canary, or a form). Exit 0: the submission as one line of JSON on
- *                                        stdout. Exit 1: nothing on stdout, and why on stderr, in one line.
- *        php lib/pigeonhole.php sort     a checked submission (check's line) on stdin. Exit 0: "hold", or "spam", a
- *                                        tab and why, on stdout. Exit 2: it was not a checked submission.
+ * Usage: php lib/pigeonhole.php check [FETCHED]   the opened submission on stdin (a comment or canary, or a form).
+ *                                        Exit 0: the submission as one line of JSON on stdout. Exit 1: nothing on
+ *                                        stdout, and why on stderr, in one line.
+ *        php lib/pigeonhole.php sort [FETCHED]    a checked submission (check's line) on stdin. Exit 0: "hold", or
+ *                                        "spam", a tab and why, on stdout. Exit 2: it was not a checked submission.
+ *        FETCHED: when the Mac fetched it (its spool file's time), in whole seconds, digits only; its 30 days are
+ *        counted from then. Anything else is no time, and they are counted from now. bin/collect gives each command the
+ *        same time, so that what the check passed the sorter passes too.
  *
  * What is opened is whatever a stranger sent, so nothing in it is trusted: it must be exactly the size a submission
  * has, one JSON object with exactly the keys of its kind, each of its type and within its length, with no control
- * character, not sent long ago (and one from a clock that runs ahead is dated now), and no longer written out than it
- * was sent (so that what reads the line next, with the same limit, never meets one it can't take). A reason is one of the fixed
- * texts below and never repeats anything that was sent: reasons go to a terminal and to a file beside the kept
- * submission. No WordPress function is used, so this is unit-tested (tests/php/PigeonholeTest.php).
+ * character, not sent long before the Mac fetched it (and one from a clock that runs ahead is dated now), and no longer
+ * written out than it was sent (so that what reads the line next, with the same limit, never meets one it can't take).
+ * A reason is one of the fixed texts below and never repeats anything that was sent: reasons go to a terminal and to a
+ * file beside the kept submission. No WordPress function is used, so this is unit-tested (tests/php/PigeonholeTest.php).
  */
 
 declare(strict_types=1);
@@ -22,7 +26,10 @@ declare(strict_types=1);
 const OFFPRINT_PIGEONHOLE_PLAIN_BYTES = 8192;
 /** The size of an opened form: a form's values are many, so it has a size of its own. The size is what a submission is told by. */
 const OFFPRINT_PIGEONHOLE_FORM_BYTES = 32768;
-/** A submission older than this is refused: its sender has long stopped waiting, and its date would mislead. */
+/**
+ * A submission sent longer than this before the Mac fetched it is refused: its sender has long stopped waiting, and
+ * its date would mislead (offprint_pigeonhole_check says why the days are counted from the fetch).
+ */
 const OFFPRINT_PIGEONHOLE_MAX_AGE = 30 * 86400;
 /**
  * How far ahead of this Mac's clock a sender's may be before its time is taken for wrong. A comment is dated from it,
@@ -35,11 +42,11 @@ const OFFPRINT_PIGEONHOLE_MIN_SECONDS = 3;
 const OFFPRINT_PIGEONHOLE_MAX_INT = 2147483647;
 
 /**
- * The opened bytes of one submission, checked.
+ * The opened bytes of one submission, checked. $fetched is when the Mac fetched it (its spool file's time), or null.
  *
  * @return array{ok:true,kind:string,json:string}|array{ok:false,why:string}
  */
-function offprint_pigeonhole_check(string $plain, int $now): array
+function offprint_pigeonhole_check(string $plain, int $now, ?int $fetched = null): array
 {
     $no = fn (string $why): array => ['ok' => false, 'why' => $why];
     // The size says which kinds are possible, before anything is decoded: a form is the one kind of the larger size.
@@ -96,7 +103,17 @@ function offprint_pigeonhole_check(string $plain, int $now): array
     if (!is_int($d['ts'])) {
         return $no('its time is not a whole number');
     }
-    if ($d['ts'] < $now - OFFPRINT_PIGEONHOLE_MAX_AGE) {
+    // The 30 days stop a submission sent long ago and held back before it reached the Mac (kept somewhere, or posted
+    // again long after): its sender has long stopped waiting, and its date would mislead. They are counted from when
+    // the Mac fetched it, not from now. Every collection checks again what waits in the spool, and what waits there
+    // waits on the owner (a form whose plugin is inactive waits as unhandled), not on its sender: counted from now, it
+    // would be refused on its sender's thirtieth day while it waited (the owner's decision, 4 December 2026). The
+    // fetch's time is the honest one: the fetch writes the spool file by this Mac's own clock and nothing after changes
+    // it (bin/collect reads it), where a sender's clock and the store's keeping are not the Mac's to vouch for. A time
+    // ahead of now is no time a fetch set, so the days are then counted from now. (A clock ahead is still judged
+    // against now, below.)
+    $from = $fetched !== null && $fetched <= $now ? $fetched : $now;
+    if ($d['ts'] < $from - OFFPRINT_PIGEONHOLE_MAX_AGE) {
         return $no('it was sent more than 30 days ago');
     }
     if ($d['ts'] > $now + OFFPRINT_PIGEONHOLE_MAX_AHEAD) {
@@ -342,11 +359,13 @@ function offprint_pigeonhole_sort(array $d): array
 // ---- as a command (not when a test has loaded this file for its functions) ------------------------------------------
 if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
     ini_set('display_errors', 'stderr');
-    $verb = $argc === 2 ? $argv[1] : '';
+    $verb = $argc === 2 || $argc === 3 ? $argv[1] : '';
+    // FETCHED, digits only (up to ten: a time in seconds); anything else is no time, and the days are counted from now
+    $fetched = $argc === 3 && preg_match('/\A[0-9]{1,10}\z/D', $argv[2]) === 1 ? (int) $argv[2] : null;
     if ($verb === 'check') {
         // one byte more than the largest submission, and no more: its size is decided before any of it is looked at
         $plain = stream_get_contents(STDIN, OFFPRINT_PIGEONHOLE_FORM_BYTES + 1);
-        $r = offprint_pigeonhole_check($plain === false ? '' : $plain, time());
+        $r = offprint_pigeonhole_check($plain === false ? '' : $plain, time(), $fetched);
         if (!$r['ok']) {
             fwrite(STDERR, $r['why'] . "\n");
             exit(1);
@@ -360,7 +379,7 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
         // what check printed, checked again as it was: nothing else is sorted. Padded to the size of the kind the line
         // says it is (check's lines start the same way every time); a line of another kind than its start says fails there.
         $size = str_starts_with($line, '{"v":1,"kind":"form",') ? OFFPRINT_PIGEONHOLE_FORM_BYTES : OFFPRINT_PIGEONHOLE_PLAIN_BYTES;
-        $r = offprint_pigeonhole_check(str_pad($line, $size, ' '), time());
+        $r = offprint_pigeonhole_check(str_pad($line, $size, ' '), time(), $fetched);
         if (!$r['ok'] || $r['json'] !== $line) {
             fwrite(STDERR, "not a checked submission\n");
             exit(2);
@@ -369,6 +388,6 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
         echo $verdict, $why === '' ? '' : "\t$why", "\n";
         exit(0);
     }
-    fwrite(STDERR, "usage: php pigeonhole.php check | sort\n");
+    fwrite(STDERR, "usage: php pigeonhole.php check [FETCHED] | sort [FETCHED]\n");
     exit(2);
 }

@@ -355,6 +355,8 @@ EOT
       rm -f "$f"; FETCH_DAMAGED=$((FETCH_DAMAGED + 1))
       continue
     fi
+    # (A rename, which keeps the file's time: the time it was written here, by this Mac's clock, is its fetch's, and
+    # bin/collect counts its 30 days from it. Nothing after changes it.)
     mv -f -- "$f" "$SPOOL/$name" 2> /dev/null || { rm -f "$f"; FETCH_LEFT=$((FETCH_LEFT + 1)); continue; }
     FETCHED=$((FETCHED + 1))
     # Only now, held whole under its own name, is it removed from the store. Should that fail, the next fetch sees the

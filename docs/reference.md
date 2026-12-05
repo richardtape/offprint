@@ -386,11 +386,12 @@ The spool is `~/Library/Application Support/Offprint/pigeonhole/NAME/spool/` (`O
 `~/Library/Application Support/Offprint`), never in the site folder. Beside it, `done/` holds what WordPress took
 (emptied of files over 30 days old) and `rejected/` what was refused, each with a `.why` file saying why in one line.
 Nothing is ever dropped. A submission WordPress doesn't answer for stays in the spool and the run goes on to the next;
-after two such in a row the run stops, and the next run tries again. But every run opens and checks what waits again,
-and a submission sent more than 30 days before (by its sender's clock) is refused then: one left in the spool that
-long, a comment never opened or a form waiting as `unhandled` or for an answer, goes to `rejected/` ("it was sent more
-than 30 days ago") on the first collection after, kept, encrypted, and no longer taken. Nothing the tool says while it
-waits names that deadline.
+after two such in a row the run stops, and the next run tries again. A submission sent more than 30 days (by its
+sender's clock) before the Mac fetched it goes to `rejected/` ("it was sent more than 30 days ago"), kept, encrypted,
+and no longer taken. The 30 days are counted from the fetch (the spool file's time, which the fetch sets and nothing
+after changes), not from the collection: what waits in the spool, a comment never opened or a form waiting as
+`unhandled` or for an answer, is not refused for the days it waits there, and waits until it is taken or you move it
+out.
 
 ### What the Mac tells WordPress, and you
 
@@ -404,7 +405,7 @@ two), and a file of neither size is in neither count.
   what waits `waiting_comments` and `waiting_forms`; and `reason`, one word for why it failed.
 - `var/pigeonhole.json`, after each collection: `collected_at`; for comments `imported` and `spam`; for forms `forms`
   (taken, held), `forms_spam`, `forms_problem` (kept, though they did not pass the form's own checks) and `unhandled`
-  (left in the spool, for 30 days from its sending: no active plugin answers for the form); for either `already`,
+  (left in the spool: no active plugin answers for the form); for either `already`,
   `canaries`, `rejected`, `damaged` and `failed`; and `waiting`, `waiting_comments` and `waiting_forms`. A file an older
   Offprint wrote, without the newer counts, is read with each of them 0.
 - The admin bar: "Comments: 3 have arrived on the Mac and wait to be checked." when only comments wait, and
@@ -715,9 +716,9 @@ check writes with its keys in this order, whatever order they came in (so a line
 ```
 
 - `id`: 32 hex digits, made at random in the browser. The same id twice is one submission.
-- `ts`: when it was sent, in whole seconds. One sent more than 30 days before it is opened is refused (at every
-  collection, so this holds for one waiting in the spool too); one more than
-  5 minutes ahead of the Mac's clock is dated when it was checked.
+- `ts`: when it was sent, in whole seconds. One sent more than 30 days before the Mac fetched it is refused (the days
+  are counted from the fetch, so one waiting in the spool is not refused for its wait there); one more than 5 minutes
+  ahead of the Mac's clock is dated when it was checked.
 - `page`: the path of the page it was sent from: a slash and not two, no control character, at most 500 bytes (else
   the browser sends `/`).
 - `handler` and `form`: the description's, by the same patterns.
@@ -755,8 +756,8 @@ and no others, each of its type (a `ref` is an integer of 0 or more, never a num
 | the same, `'state' => 'problem'` | `imported REF problem` | to `done/`: kept, though it did not pass the form's own checks. Said on that run, with what to do, and the run ends `problem:` |
 | `['result' => 'already', 'ref' => REF]` | `already REF` | to `done/` (the plugin has this `id` already) |
 | `['result' => 'refused', 'why' => WHY]` | `refused WHY` | to `rejected/`, with `wordpress refused it: WHY` beside it |
-| `null`: nobody answered (the filter's own default) | `unhandled` | stays in the spool (for 30 days from its sending: then it is refused for its age, and goes to `rejected/`), counted on its own; the run goes on, and ends `problem:`, saying to activate the plugin that makes the form and collect again. It never stops a run |
-| anything else; or the integration throws, or ends the import's output buffer | `no answer`, last, and why on standard error (exit 1) | stays in the spool (for 30 days from its sending), as a failure, and the run goes on to the next file; after two such in a row, WordPress is taken to be the trouble and the run stops |
+| `null`: nobody answered (the filter's own default) | `unhandled` | stays in the spool (until it is taken: its days there do not count against its 30), counted on its own; the run goes on, and ends `problem:`, saying to activate the plugin that makes the form and collect again. It never stops a run |
+| anything else; or the integration throws, or ends the import's output buffer | `no answer`, last, and why on standard error (exit 1) | stays in the spool, as a failure, and the run goes on to the next file; after two such in a row, WordPress is taken to be the trouble and the run stops |
 | the integration exits while it is asked | `no answer`, last (printed as the process ends); nothing on standard error, and the process ends with the integration's own status | the same |
 
 `WHY` is 1 to 120 of `a` to `z`, `0` to `9`, space and `, : _ -`; anything else is no answer (it is not cleaned, as a

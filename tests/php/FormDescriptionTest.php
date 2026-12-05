@@ -87,6 +87,18 @@ final class FormDescriptionTest extends TestCase
         $this->assertArrayNotHasKey('marks', Form_Description::checked($d));
     }
 
+    /**
+     * A mark is 1 to 4 class names, one space apart: a forms plugin's theme may style a message only when it has two
+     * (Gravity Forms colours one that is both gfield_description and gfield_validation_message).
+     */
+    public function testAMarkMayBeUpToFourClassNamesOneSpaceApart(): void
+    {
+        $two = self::with(['marks'], ['field_error' => 'gfield_error has-error', 'message' => 'gfield_description gfield_validation_message']);
+        $this->assertSame($two, Form_Description::checked($two));
+        $four = self::with(['marks', 'message'], 'a b-c _d ' . str_repeat('e', 61));
+        $this->assertSame($four, Form_Description::checked($four));
+    }
+
     public function testEveryTypeOfFieldPasses(): void
     {
         $d = self::with(['fields'], [
@@ -173,7 +185,7 @@ final class FormDescriptionTest extends TestCase
             'says that lack one' => [self::with(['says', 'failed'], self::GONE), 'its says are not exactly required, email, url, number, long, choice, mismatch, sending and failed'],
             'a says that is empty' => [self::with(['says', 'failed'], ''), 'one of its says is not one line of 1 to 300 bytes'],
             'marks that lack one' => [self::with(['marks', 'message'], self::GONE), 'its marks are not a field_error and a message'],
-            'a mark that is not a class name' => [self::with(['marks', 'message'], 'my forms'), 'one of its marks is not a class name'],
+            'a mark that is not a class name' => [self::with(['marks', 'message'], 'my.forms'), 'one of its marks is not 1 to 4 class names, one space apart'],
             'a confirmation of another type' => [self::with(['confirmation'], ['type' => 'page']), 'its confirmation is not a message or a redirect'],
             'a redirect to another site' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => 'https://example.com/']), "its confirmation's path is not a path on the site"],
             'more inputs in all than a submission takes' => [self::with_inputs(201), 'it names more than 200 inputs in all'],
@@ -252,8 +264,21 @@ final class FormDescriptionTest extends TestCase
             'a says of two lines' => [self::with(['says', 'failed'], "It failed.\nTry again."), 'one of its says is not one line of 1 to 300 bytes'],
             'a says that is a number' => [self::with(['says', 'failed'], 404), 'one of its says is not one line of 1 to 300 bytes'],
             'marks with one more' => [self::with(['marks', 'form_error'], 'x'), 'its marks are not a field_error and a message'],
-            'a mark that starts with a digit' => [self::with(['marks', 'field_error'], '1-error'), 'one of its marks is not a class name'],
-            'a mark too long' => [self::with(['marks', 'field_error'], str_repeat('a', 62)), 'one of its marks is not a class name'],
+            'a mark that starts with a digit' => [self::with(['marks', 'field_error'], '1-error'), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark too long' => [self::with(['marks', 'field_error'], str_repeat('a', 62)), 'one of its marks is not 1 to 4 class names, one space apart'],
+            // 1 to 4 class names, each as one is, with one space between each and nothing before or after
+            'a mark of five class names' => [self::with(['marks', 'message'], 'a b c d e'), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark with two spaces between' => [self::with(['marks', 'message'], 'a  b'), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark that starts with a space' => [self::with(['marks', 'message'], ' a b'), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark that ends with a space' => [self::with(['marks', 'message'], 'a b '), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark of two split by a tab' => [self::with(['marks', 'field_error'], "a\tb"), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark of two split by a line end' => [self::with(['marks', 'field_error'], "a\nb"), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark that ends with a line end' => [self::with(['marks', 'field_error'], "a\n"), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark that is empty' => [self::with(['marks', 'field_error'], ''), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark that is a space' => [self::with(['marks', 'field_error'], ' '), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark whose second class is too long' => [self::with(['marks', 'message'], 'a ' . str_repeat('b', 62)), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark whose second class starts with a digit' => [self::with(['marks', 'message'], 'a 1b'), 'one of its marks is not 1 to 4 class names, one space apart'],
+            'a mark that is a list of class names' => [self::with(['marks', 'message'], ['a', 'b']), 'one of its marks is not 1 to 4 class names, one space apart'],
             'a message confirmation with an address' => [self::with(['confirmation'], ['type' => 'message', 'to' => '/thanks/']), 'its confirmation is not a message or a redirect'],
             'a redirect with no path' => [self::with(['confirmation'], ['type' => 'redirect']), 'its confirmation is not a message or a redirect'],
             'a redirect with one more key' => [self::with(['confirmation'], ['type' => 'redirect', 'to' => '/thanks/', 'after' => 3]), 'its confirmation is not a message or a redirect'],

@@ -11,9 +11,11 @@ const HANDLER = /^[a-z0-9-]{1,40}$/;
 const FORM = /^[A-Za-z0-9_-]{1,40}$/;
 // An input's name, as a value's name in the envelope (lib/pigeonhole.php): the name it is sent under.
 const NAME = /^[A-Za-z0-9_.-]{1,80}$/;
-// The id of a field's container, and a class name of the marks: each is looked for, or added, as it is and no more.
+// The id of a field's container, and the class names of a mark: each is looked for, or added, as it is and no more.
 const ID = /^[A-Za-z][A-Za-z0-9_:.-]{0,80}$/;
-const CLASS = /^[A-Za-z_][A-Za-z0-9_-]{0,60}$/;
+// A mark is 1 to 4 class names, one space apart and nothing else (a forms plugin's theme may style a message only when
+// it has two): as Form_Description.php holds it, so main.js splits it on the one space and adds each name as it is.
+const MARK = /^[A-Za-z_][A-Za-z0-9_-]{0,60}( [A-Za-z_][A-Za-z0-9_-]{0,60}){0,3}$/;
 const TYPES = ["line", "text", "email", "url", "tel", "number", "one-of", "any-of", "check", "same-as"];
 // The words a description has for each problem, for sending, and for a send that failed.
 const SAYS = ["required", "email", "url", "number", "long", "choice", "mismatch", "sending", "failed"];
@@ -33,8 +35,8 @@ export function inputsOf(field) {
 }
 
 // Whether DESCRIPTION is one the script can use: an object of contract 1, its form named, each field of a type it
-// knows with names that are names, its container an id and its marks class names, the words for every problem, and a
-// confirmation it can show. A choice of several is made of its inputs: the script sends one string a name, so one name
+// knows with names that are names, its container an id and its marks 1 to 4 class names each, the words for every
+// problem, and a confirmation it can show. A choice of several is made of its inputs: the script sends one string a name, so one name
 // for several choices would send only one of them (options are a choice of one's). Form_Description.php holds it to all of this and more, and bin/check-site holds the page to
 // that; a description that is anything else here is not used at all, and the form is not sent.
 export function usable(description) {
@@ -54,7 +56,7 @@ export function usable(description) {
   }
   if (names > MOST_NAMES) return false;
   if (!isObject(d.says) || !SAYS.every((key) => typeof d.says[key] === "string")) return false;
-  if (own(d, "marks") && !(isObject(d.marks) && matches(CLASS, d.marks.field_error) && matches(CLASS, d.marks.message))) return false;
+  if (own(d, "marks") && !(isObject(d.marks) && matches(MARK, d.marks.field_error) && matches(MARK, d.marks.message))) return false;
   const c = d.confirmation;
   return isObject(c) && (c.type === "message" || (c.type === "redirect" && typeof c.to === "string"));
 }

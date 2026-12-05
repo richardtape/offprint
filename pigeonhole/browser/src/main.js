@@ -180,16 +180,20 @@ function sayProblems(form, page, description, problems, named, undo) {
     const elements = container ? inputs : inputs.filter(shown);
     const message = onPage("createElement", page, "div");
     call("setAttribute", message, "id", `offprint-form-message-${++messages}`);
+    // a mark is 1 to 4 class names, one space apart (usable() has matched it): the message is given all of them
     if (description.marks) call("setAttribute", message, "class", description.marks.message);
     message.textContent = description.says[says];
     if (container) {
       const label = field.message_at === "after-label" ? call("querySelector", container, "label, legend") : null;
       if (label) call("after", label, message);
       else call("append", container, message);
-      const mark = description.marks ? description.marks.field_error : "";
-      if (mark && !container.classList.contains(mark)) {
-        container.classList.add(mark);
-        undo.push(() => container.classList.remove(mark));
+      // the container is given each of field_error's class names it doesn't have, and the next press takes away only
+      // those: one the forms plugin printed (its own error class, on a field it checked) stays
+      for (const mark of description.marks ? description.marks.field_error.split(" ") : []) {
+        if (!container.classList.contains(mark)) {
+          container.classList.add(mark);
+          undo.push(() => container.classList.remove(mark));
+        }
       }
     } else {
       call("after", elements[elements.length - 1], message);

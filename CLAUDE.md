@@ -275,9 +275,9 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1021 tests
-node --test tests/*.test.js                 # 109 tests
-bash tests/check-site.test.sh               # 812
+composer install && vendor/bin/phpunit      # 1034 tests
+node --test tests/*.test.js                 # 110 tests
+bash tests/check-site.test.sh               # 814
 bash tests/new.test.sh                      # 381
 bash tests/publish.test.sh                  # 1439 (slow: several minutes)
 bash tests/adapter.test.sh                  # 2281 (slow: several minutes)

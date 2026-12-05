@@ -25,7 +25,7 @@ const RECOVERY = 'age1lcn5lw0px559ch6rctd5wj8t27d7vqasc0xd4wl85f48zlth75nsru089h
 // The built files, as committed. A change to either that nobody looked at fails here: build again
 // (pigeonhole/browser/build.sh), read what changed, run tests/pigeonhole-real.sh, then put the new hashes here.
 const HASHES = {
-	'pigeonhole.js': 'fd32dcc52bf7849555f0c04df970309a9024766bce104c8d7509a2bdd91c641c',
+	'pigeonhole.js': '39f6ce14971efe45639bcc0483b4395b4a667b51130d2edbbb40592f3061a092',
 	'pigeonhole-loader.js': 'cb44c62ae8dc53412693e15d0e14ada272babe46a98a66e63f50cb8bdad6d2e1',
 };
 
@@ -585,13 +585,21 @@ test( 'form: a description the script can use, and a redirect it can follow', as
 		[ 'more than 200 names', { ...DESCRIPTION, fields: Array.from( { length: 101 }, ( _, i ) => ( { inputs: [ `a${ i }`, `b${ i }` ], type: 'any-of' } ) ) } ],
 		[ 'no says', without( DESCRIPTION, 'says' ) ], [ 'a say missing', { ...DESCRIPTION, says: without( SAYS, 'failed' ) } ],
 		[ 'a say that is not text', { ...DESCRIPTION, says: { ...SAYS, long: 5 } } ],
-		[ 'a mark that is not a class name', { ...DESCRIPTION, marks: { field_error: 'a b', message: 'm' } } ],
+		[ 'a mark that is not a class name', { ...DESCRIPTION, marks: { field_error: 'a.b', message: 'm' } } ],
+		// a mark is 1 to 4 class names, one space apart, as Form_Description.php holds it
+		...[ 'a b c d e', 'a  b', ' a b', 'a b ', 'a\tb', 'a\nb', 'a\n', '', ' ', `a ${ 'b'.repeat( 62 ) }`, 'a 1b', [ 'a', 'b' ], null ].map(
+			( mark ) => [ `a mark of ${ JSON.stringify( mark ) }`, { ...DESCRIPTION, marks: { field_error: 'e', message: mark } } ] ),
+		[ 'a field_error of two split by a tab', { ...DESCRIPTION, marks: { field_error: 'a\tb', message: 'm' } } ],
 		[ 'a confirmation of no kind', { ...DESCRIPTION, confirmation: { type: 'popup' } } ],
 		[ 'a redirect with no path', { ...DESCRIPTION, confirmation: { type: 'redirect' } } ],
 	] ) {
 		assert.strictEqual( usable( d ), false, why );
 	}
 	assert.strictEqual( usable( without( DESCRIPTION, 'marks' ) ), true, 'marks may be left out' );
+	// a forms plugin's theme may style a message only when it has two classes (Gravity Forms' does)
+	const marks = { field_error: 'gfield_error has-error', message: 'gfield_description gfield_validation_message' };
+	assert.strictEqual( usable( { ...DESCRIPTION, marks } ), true, 'a mark of two class names' );
+	assert.strictEqual( usable( { ...DESCRIPTION, marks: { field_error: 'e', message: `a b-c _d ${ 'e'.repeat( 61 ) }` } } ), true, 'a mark of four' );
 	const origin = 'https://www.example.com';
 	assert.strictEqual( redirectAddress( '/thanks/', origin ), 'https://www.example.com/thanks/' );
 	assert.strictEqual( redirectAddress( '/thanks/?a=1#b', origin ), 'https://www.example.com/thanks/?a=1#b' );
@@ -674,6 +682,38 @@ test( 'built: a form with problems sends nothing; each is said where the descrip
 	assert.strictEqual( p.named( 'input_1' ).getAttribute( 'aria-invalid' ), null );
 	assert.strictEqual( p.named( 'input_1' ).getAttribute( 'aria-describedby' ), null );
 	assert.strictEqual( p.named( 'input_2' ).getAttribute( 'aria-describedby' ), 'hint_2' );
+} );
+
+// Gravity Forms' theme colours a message only when it is both gfield_description and gfield_validation_message: a mark
+// may be several class names. The container gets each of field_error's it doesn't have, and the next press takes away
+// only those.
+test( 'built: a mark of several class names: a message gets them all, a container those it lacks, and loses only those', async () => {
+	const { submitForm } = await built();
+	const marks = { field_error: 'gfield_error has-error', message: 'gfield_description gfield_validation_message' };
+	const d = { ...DESCRIPTION, marks };
+	const p = contactPage( { name: '' } );
+	p.byId( 'field_3_1' ).setAttribute( 'class', 'gfield gfield_error' );
+	await onPage( p.doc, 204, async ( calls ) => {
+		await submitForm( p.form, d, FORM_CONFIG, Date.now() - 42000 );
+		assert.strictEqual( calls.length, 0 );
+		const name = p.byId( 'field_3_1' );
+		const said = name.childNodes[ name.childNodes.length - 1 ];
+		assert.strictEqual( said.textContent, SAYS.required );
+		assert.ok( said.classList.contains( 'gfield_description' ) );
+		assert.ok( said.classList.contains( 'gfield_validation_message' ) );
+		assert.deepStrictEqual( name.getAttribute( 'class' ).split( ' ' ), [ 'gfield', 'gfield_error', 'has-error' ] );
+		// pressed again, still with the problem: the marks are taken away and put back, and none twice
+		await submitForm( p.form, d, FORM_CONFIG, Date.now() - 42000 );
+		assert.strictEqual( calls.length, 0 );
+		assert.deepStrictEqual( name.getAttribute( 'class' ).split( ' ' ), [ 'gfield', 'gfield_error', 'has-error' ] );
+		assert.strictEqual( p.form.querySelectorAll( '.gfield_validation_message' ).length, 1 );
+		// fixed: only the class the script added goes; the one the forms plugin printed stays
+		p.named( 'input_1' ).value = 'Ada';
+		await submitForm( p.form, d, FORM_CONFIG, Date.now() - 42000 );
+		assert.strictEqual( calls.length, 1 );
+	} );
+	assert.strictEqual( p.byId( 'field_3_1' ).getAttribute( 'class' ), 'gfield gfield_error' );
+	assert.strictEqual( p.doc.querySelectorAll( '.gfield_validation_message' ).length, 0 );
 } );
 
 test( 'built: without a container, a field\'s message follows its input, or the last of its inputs', async () => {

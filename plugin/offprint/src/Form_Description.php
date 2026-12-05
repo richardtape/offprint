@@ -50,6 +50,12 @@ final class Form_Description
     private const SAYS = ['required', 'email', 'url', 'number', 'long', 'choice', 'mismatch', 'sending', 'failed'];
     private const MARKS = ['field_error', 'message'];
     /**
+     * A mark: 1 to 4 class names, one space apart, and no other space (a forms plugin's theme may style a message only
+     * when it has two classes). The script splits it on that one space and adds each name to an element's classes as it
+     * is, so each must be a class name and nothing else.
+     */
+    private const CLASSES = '[A-Za-z_][A-Za-z0-9_-]{0,60}(?: [A-Za-z_][A-Za-z0-9_-]{0,60}){0,3}';
+    /**
      * What a line may not hold, as lib/pigeonhole.php holds a name to one line: no control character, and none of the
      * characters that end a line or turn the direction of the text around it (words that read as others). Bytes that
      * are not UTF-8 are not a line either (the match fails).
@@ -133,10 +139,9 @@ final class Form_Description
             if ($marks === null) {
                 return 'its marks are not a field_error and a message';
             }
-            foreach ($marks as $class) {
-                // one class name each: the script adds it to an element's classes, and nothing else
-                if (!self::matches('[A-Za-z_][A-Za-z0-9_-]{0,60}', $class)) {
-                    return 'one of its marks is not a class name';
+            foreach ($marks as $mark) {
+                if (!self::matches(self::CLASSES, $mark)) {
+                    return 'one of its marks is not 1 to 4 class names, one space apart';
                 }
             }
             $out['marks'] = $marks;

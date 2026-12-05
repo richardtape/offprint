@@ -617,8 +617,10 @@ by `plugin/offprint/src/Form_Description.php`. Nothing in it is trusted, and one
   - `message_at`: `after-label` (after the container's first label or legend) or `end`; only with a `container`.
 - `says`: the forms plugin's own words, exactly these nine: `required`, `email`, `url`, `number`, `long`, `choice`,
   `mismatch` (one for each problem), `sending` and `failed`. Each one line of 1 to 300 bytes.
-- `marks`: exactly `field_error` (the class added to a failing field's container) and `message` (a message's class),
-  each a class name (a letter or `_`, then up to 60 letters, digits, `_` and `-`).
+- `marks`: exactly `field_error` (the classes added to a failing field's container) and `message` (a message's
+  classes), each 1 to 4 class names one space apart (`'gfield_description gfield_validation_message'`: a forms
+  plugin's theme may style a message only when it has two): each class name a letter or `_`, then up to 60 letters,
+  digits, `_` and `-`, and no space before the first, after the last or two together, and no other white space.
 - `confirmation`: `['type' => 'message']` (the words given to `offprint_form_confirmation`), or
   `['type' => 'redirect', 'to' => PATH]`: PATH a path of the site's own, one slash and not two, with no backslash and
   no control character, at most 500 bytes. The browser goes there once the form is sent, and the export must have a
@@ -686,10 +688,11 @@ the form itself). Then:
   two differ). A `line`, a `tel` and a `check` are checked for nothing more. These checks are a courtesy to the
   visitor, never a defence, and they can refuse what the forms plugin would take: an email address `a@b`, a number
   written `1e5` or with a decimal comma, a web address without `https://`.
-- Each problem is said beside its field in the plugin's own words (`says`), with its classes (`marks`): in the
-  container (after its first label or legend, or at its end), or else after the field's last input. Each of its
-  inputs is marked `aria-invalid` and described by the message, and the first is focused. The next press takes them
-  away first.
+- Each problem is said beside its field in the plugin's own words (`says`), with every class of `marks.message`: in
+  the container (after its first label or legend, or at its end), or else after the field's last input. The container
+  is given each class of `marks.field_error` it does not have already. Each of its inputs is marked `aria-invalid` and
+  described by the message, and the first is focused. The next press takes them away first: the messages, the
+  attributes, and only the classes the script added (one the forms plugin printed on the container stays).
 - What is sent: each described input of a shown field that holds something, under its name, as text (a `text`
   field's many lines kept, any other's one line; a checkbox only when it is ticked; a set of radio buttons as the one
   chosen); the field no person sees; and the seconds since the form was first touched. It is padded to 32768 bytes (a

@@ -120,10 +120,17 @@ class FakeElement extends FakeEventTarget {
 	get classList() {
 		const element = this;
 		const list = () => element.className.split( /\s+/ ).filter( Boolean );
+		// as a browser's: add and remove throw for a token that is empty or holds a space (one token is one class)
+		const token = ( c ) => {
+			if ( String( c ) === '' || /[\t\n\f\r ]/.test( String( c ) ) ) {
+				throw new Error( `not one class: ${ JSON.stringify( c ) }` );
+			}
+			return String( c );
+		};
 		return {
-			contains: ( c ) => list().includes( c ),
-			add: ( c ) => list().includes( c ) || element.setAttribute( 'class', [ ...list(), c ].join( ' ' ) ),
-			remove: ( c ) => element.setAttribute( 'class', list().filter( ( x ) => x !== c ).join( ' ' ) ),
+			contains: ( c ) => list().includes( String( c ) ),
+			add: ( c ) => list().includes( token( c ) ) || element.setAttribute( 'class', [ ...list(), token( c ) ].join( ' ' ) ),
+			remove: ( c ) => element.setAttribute( 'class', list().filter( ( x ) => x !== token( c ) ).join( ' ' ) ),
 		};
 	}
 	get textContent() {

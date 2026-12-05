@@ -689,6 +689,13 @@ ph_site "$(fm_page)"; passes "forms: a page with a form made unable to post, its
 ph_site "$(fm_form)$(fm_conf)$(ph_block)$(php -r 'require $argv[1] . "/plugin/offprint/src/Form_Description.php";
   echo Offprint\Form_Description::block(Offprint\Form_Description::checked(json_decode($argv[2], true)));' "$root" "$(fm_json)")"
 passes "forms: ... its description as the plugin prints it (Form_Description::block)"
+# A mark may be 1 to 4 class names, one space apart (a forms plugin's theme may style a message only by two):
+# bin/check-site holds the description through Form_Description.php, so it takes what that takes, and no more.
+fm_marks() { fm_json | sed "s/,\"confirmation\"/,\"marks\":{\"field_error\":\"$1\",\"message\":\"$2\"},\"confirmation\"/"; }
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 "$(fm_marks gfield_error 'gfield_description gfield_validation_message')")"
+passes "forms: a description whose message mark is two class names"
+ph_site "$(fm_form)$(fm_conf)$(ph_block)$(fm_desc my-forms:3 "$(fm_marks gfield_error 'gfield_description  gfield_validation_message')")"
+fails "forms: ... and one with two spaces between them" "$fm_desc_bad one of its marks is not 1 to 4 class names, one space apart."
 ph_site "$ph_form$(fm_form)$(fm_conf)$(fm_form my-forms:7)$(fm_conf my-forms:7)$(ph_block)$(fm_desc)$(fm_desc my-forms:7)"
 passes "forms: two forms and the comment form on one page"
 ph_site "$(fm_form)$(fm_conf)$(fm_form)$(fm_conf)$(ph_block)$(fm_desc)"; passes "forms: the same form twice, with one description"

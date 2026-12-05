@@ -335,6 +335,9 @@ EOT
     fi
     f="$SPOOL/.incoming-$name"
     rm -rf "$f" 2> /dev/null
+    # Written here, by this Mac, from ssh's output: the file's time is the Mac's own at the fetch, and offprint collect
+    # counts a submission's 30 days from it. Never a copy that keeps the server's time (scp -p, rsync -t, cp -p): a store
+    # could then backdate a submission past them. tests/fetch.test.sh holds it.
     rc=0; ( umask 077; pigeonhole_ssh "get $name" | head -c $((PIGEONHOLE_MAX_BYTES + 1)) > "$f"; exit "${PIPESTATUS[0]}" ) || rc=$?
     if [ "$rc" != 0 ]; then
       rm -f "$f"; FETCH_LEFT=$((FETCH_LEFT + 1)); failures=$((failures + 1))
@@ -355,8 +358,7 @@ EOT
       rm -f "$f"; FETCH_DAMAGED=$((FETCH_DAMAGED + 1))
       continue
     fi
-    # (A rename, which keeps the file's time: the time it was written here, by this Mac's clock, is its fetch's, and
-    # bin/collect counts its 30 days from it. Nothing after changes it.)
+    # (A rename, which keeps the file's time, the fetch's: see above. Nothing after changes it.)
     mv -f -- "$f" "$SPOOL/$name" 2> /dev/null || { rm -f "$f"; FETCH_LEFT=$((FETCH_LEFT + 1)); continue; }
     FETCHED=$((FETCHED + 1))
     # Only now, held whole under its own name, is it removed from the store. Should that fail, the next fetch sees the

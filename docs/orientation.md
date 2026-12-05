@@ -266,9 +266,12 @@ Check each is still true before relying on it or fixing it.
   while it waited. The fetch's time is the spool file's modification time: the fetch writes the file and renames it
   into the spool, by the Mac's own clock, and nothing after changes it (a move to `done/` or `rejected/` keeps it).
   `bin/collect` hands it to the check and the sorter (`check FETCHED`, `sort FETCHED`: digits only, else counted from
-  now; a time ahead of now is counted from now). So a file whose time is changed by hand is counted from that time,
-  and one copied into the spool by hand, from the copy. A file taken after a long wait is removed from `done/` at the
-  next collection (that is emptied by the same time, at 30 days).
+  now; a time ahead of now is counted from now). A `ts` more than 5 minutes after that time is dated at it (nothing is
+  sent after the Mac holds it). `tests/fetch.test.sh` holds that the spool file's time is the fetch's, not the store's:
+  a copy that kept the server's time would let a store backdate a submission past the 30 days. So a file whose time
+  is changed by hand is counted from that time, and one copied into the spool by hand, from the copy. A file taken
+  after a long wait is removed from `done/` at the next collection (that is emptied of files fetched more than 30
+  days ago).
 - Pigeonhole: the import loads the site's plugins and theme (the owner's decision: a post type a plugin registers
   must take comments). So a plugin that sends new comments to a service of its own is handed imported ones too, and
   nothing warns the owner of it yet. `offprint setup-wp` names the plugins WordPress's image adds (one such service's

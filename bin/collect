@@ -18,7 +18,7 @@
 # the spool is read. The spool and the two folders beside it are this user's own, under OFFPRINT_HOME
 # (~/Library/Application Support/Offprint unless set), never in the site folder, whose var/ WordPress can read:
 #   OFFPRINT_HOME/pigeonhole/SITE_NAME/spool/      what is fetched and waiting to be opened
-#   OFFPRINT_HOME/pigeonhole/SITE_NAME/done/       what WordPress has taken; emptied of files over 30 days old
+#   OFFPRINT_HOME/pigeonhole/SITE_NAME/done/       what WordPress has taken; emptied of files fetched over 30 days ago
 #   OFFPRINT_HOME/pigeonhole/SITE_NAME/rejected/   what was refused, each beside a NAME.age.why saying why, in one line
 # A fetch that fails is said, and what is in the spool already is opened all the same.
 #
@@ -184,7 +184,8 @@ status() {
   rm -f "$SITE/var/pigeonhole.json.$$" 2> /dev/null
 }
 
-# What was taken more than 30 days ago is removed: it is in WordPress, and in the site's backup.
+# What was taken and fetched more than 30 days ago is removed (a file's time is its fetch's: a move keeps it): it is in
+# WordPress, and in the site's backup.
 find "$DONE" -maxdepth 1 -type f -name '*.age' -mtime +30 -exec rm -f {} + 2> /dev/null
 
 any=0

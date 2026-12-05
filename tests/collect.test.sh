@@ -401,6 +401,13 @@ t="a comment sent 25 days ago whose file's time is 10 days ahead"
 check "$t: exits 0" 0 "$code"
 check "$t: it is taken: counted from now, not from its file's time" "ok: 1 comment is waiting for you in WordPress's moderation queue." "$out"
 
+# Nothing is sent after the Mac fetched it: a time more than five minutes after its fetch is dated at its fetch.
+newcase; TS_AGO=$DAY comment; fetched_ago "$SP/$blob" $((2 * DAY)); when="$(mtime "$SP/$blob")"; collect
+t="a comment dated a day after its file was fetched"
+check "$t: exits 0" 0 "$code"
+check "$t: it is taken" "ok: 1 comment is waiting for you in WordPress's moderation queue." "$out"
+check "$t: WordPress was handed it dated at its fetch" "$when" "$(php -r 'echo json_decode(file_get_contents($argv[1]), true)["ts"];' "$S/import.1")"
+
 # Unhandled is WordPress answering as the import does: it never stops a run, and counts as no failure in a row.
 newcase; form; form; form; echo unhandled > "$S/answer.1"; echo unhandled > "$S/answer.2"; collect; t="two forms in a row no plugin answers for, then a third"
 check "$t: exits 1" 1 "$code"

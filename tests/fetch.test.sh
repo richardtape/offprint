@@ -149,6 +149,19 @@ check "$t: the owner's own agent is never offered: SSH_AUTH_SOCK is unset for ss
 has "$t: the key went to ssh-add on standard input, for this run's agent, with no prompt possible" "-q -t 900 - | sock $TMPDIR/offprint-collect." "$(cat "$S/sshadd.calls")"
 has "$t: ... (askpass never)" "askpass never" "$(cat "$S/sshadd.calls")"
 
+# A spool file's time is the Mac's own, when it fetched the file: offprint collect counts a submission's 30 days from
+# it (lib/pigeonhole.php). A copy that kept the store's time (scp -p, rsync -t, cp -p) would let a store backdate a
+# submission past them, or keep one alive long after; so the store's copy here is from 2000, and the spool's must not be.
+newcase; held; one="$blob"; heldform; two="$blob"; touch -t 200001010000 "$R/$one" "$R/$two"
+start="$(date +%s)"; collect --fetch-only; end="$(date +%s)"; t="a fetch of files the store dates from 2000"
+check "$t: exits 0" 0 "$code"
+for f in "$one" "$two"; do
+  m="$(php -r 'echo filemtime($argv[1]);' "$SP/$f" 2>/dev/null)"
+  if [[ "$m" =~ ^[0-9]+$ ]] && [ "$m" -ge "$start" ] && [ "$m" -le "$end" ]; then ok "$t: the spool file's time is the fetch's ($f)"
+  else bad "$t: the spool file's time is the fetch's ($f): wanted $start to $end, got '$m'"; fi
+done
+clean "$t"
+
 newcase; collect --fetch-only; t="--fetch-only, nothing on the store"
 check "$t: exits 0" 0 "$code"
 check "$t: says so" "ok: Nothing new on the pigeonhole. 0 are waiting to be opened (offprint collect)." "$out"

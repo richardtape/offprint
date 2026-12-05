@@ -384,7 +384,7 @@ to a spam service, say) is handed these too.
 
 The spool is `~/Library/Application Support/Offprint/pigeonhole/NAME/spool/` (`OFFPRINT_HOME` moves
 `~/Library/Application Support/Offprint`), never in the site folder. Beside it, `done/` holds what WordPress took
-(emptied of files over 30 days old) and `rejected/` what was refused, each with a `.why` file saying why in one line.
+(emptied of files fetched more than 30 days ago) and `rejected/` what was refused, each with a `.why` file saying why in one line.
 Nothing is ever dropped. A submission WordPress doesn't answer for stays in the spool and the run goes on to the next;
 after two such in a row the run stops, and the next run tries again. A submission sent more than 30 days (by its
 sender's clock) before the Mac fetched it goes to `rejected/` ("it was sent more than 30 days ago"), kept, encrypted,
@@ -718,7 +718,8 @@ check writes with its keys in this order, whatever order they came in (so a line
 - `id`: 32 hex digits, made at random in the browser. The same id twice is one submission.
 - `ts`: when it was sent, in whole seconds. One sent more than 30 days before the Mac fetched it is refused (the days
   are counted from the fetch, so one waiting in the spool is not refused for its wait there); one more than 5 minutes
-  ahead of the Mac's clock is dated when it was checked.
+  after the Mac fetched it (or ahead of the Mac's clock, if that is earlier) is dated at that time: nothing is sent
+  after the Mac holds it.
 - `page`: the path of the page it was sent from: a slash and not two, no control character, at most 500 bytes (else
   the browser sends `/`).
 - `handler` and `form`: the description's, by the same patterns.

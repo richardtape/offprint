@@ -277,17 +277,46 @@ final class PigeonholeTest extends TestCase
         }
     }
 
-    public function testAClockThatRunsAheadIsStillMeasuredAtNowNotAtTheFetch(): void
+    public function testAClockThatRunsAheadIsMeasuredAtTheFetchAndDatedThen(): void
     {
+        // A submission can wait in the spool for as long as its plugin is inactive, so "ahead" is judged against the
+        // earlier of now and its fetch: no submission was sent after the Mac held it. More than five minutes after its
+        // fetch: dated at its fetch.
         $fetched = self::NOW - 10 * 86400;
-        // more than five minutes ahead of now: dated now (not the fetch's time)
-        $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW + 301])), self::NOW, $fetched);
-        $this->assertSame(self::NOW, json_decode($r['json'], true)['ts']);
-        // after its fetch but not ahead of now: its own time is kept
-        $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => $fetched + 3600])), self::NOW, $fetched);
-        $this->assertSame($fetched + 3600, json_decode($r['json'], true)['ts']);
-        $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW + 300])), self::NOW, $fetched);
-        $this->assertSame(self::NOW + 300, json_decode($r['json'], true)['ts']);
+        foreach ([$fetched + 301, $fetched + 3600, self::NOW, self::NOW + 301, 2147483647] as $ts) {
+            $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => $ts])), self::NOW, $fetched);
+            $this->assertTrue($r['ok'], $r['why'] ?? '');
+            $this->assertSame($fetched, json_decode($r['json'], true)['ts'], "ts $ts");
+        }
+        // within the five minutes two clocks may differ by, of its fetch: its own time is kept
+        foreach ([$fetched + 300, $fetched, $fetched - 86400] as $ts) {
+            $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => $ts])), self::NOW, $fetched);
+            $this->assertSame($ts, json_decode($r['json'], true)['ts']);
+        }
+        // a form the same
+        $r = offprint_pigeonhole_check(self::formSubmission(['ts' => $fetched + 3600]), self::NOW, $fetched);
+        $this->assertSame($fetched, json_decode($r['json'], true)['ts']);
+    }
+
+    public function testAFetchedTimeLaterThanNowMeasuresAheadAtNow(): void
+    {
+        // no time a fetch set: "ahead" is judged against now, and a time ahead is dated now
+        foreach ([self::NOW + 1, self::NOW + 86400] as $fetched) {
+            $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW + 301])), self::NOW, $fetched);
+            $this->assertSame(self::NOW, json_decode($r['json'], true)['ts']);
+            $r = offprint_pigeonhole_check(self::padded(self::envelope(['ts' => self::NOW + 300])), self::NOW, $fetched);
+            $this->assertSame(self::NOW + 300, json_decode($r['json'], true)['ts']);
+        }
+    }
+
+    public function testWhatTheCheckDatedAtItsFetchTheSorterTakesWithTheSameTime(): void
+    {
+        $fetched = time() - 10 * 86400;
+        [$code, $out, $err] = self::command('check', self::padded(self::envelope(['ts' => time()])), (string) $fetched);
+        $this->assertSame(0, $code, $err);
+        $this->assertSame($fetched, json_decode(rtrim($out, "\n"), true)['ts']);
+        [$code, $sorted] = self::command('sort', $out, (string) $fetched);
+        $this->assertSame([0, "hold\n"], [$code, $sorted]);
     }
 
     public function testALineIsNeverLongerThanWhatWasSent(): void

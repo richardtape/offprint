@@ -14,7 +14,8 @@
  *
  * What is opened is whatever a stranger sent, so nothing in it is trusted: it must be exactly the size a submission
  * has, one JSON object with exactly the keys of its kind, each of its type and within its length, with no control
- * character, not sent long before the Mac fetched it (and one from a clock that runs ahead is dated now), and no longer
+ * character, not sent long before the Mac fetched it (and one from a clock that runs ahead is dated when it was fetched,
+ * or now), and no longer
  * written out than it was sent (so that what reads the line next, with the same limit, never meets one it can't take).
  * A reason is one of the fixed texts below and never repeats anything that was sent: reasons go to a terminal and to a
  * file beside the kept submission. No WordPress function is used, so this is unit-tested (tests/php/PigeonholeTest.php).
@@ -33,8 +34,9 @@ const OFFPRINT_PIGEONHOLE_FORM_BYTES = 32768;
 const OFFPRINT_PIGEONHOLE_MAX_AGE = 30 * 86400;
 /**
  * How far ahead of this Mac's clock a sender's may be before its time is taken for wrong. A comment is dated from it,
- * so it must not be post-dated: one from further ahead is dated now, when it was checked. It is not refused: the
- * visitor was told it was sent, and a clock that runs fast is no reason to lose what they wrote.
+ * so it must not be post-dated: one from further ahead is dated when the Mac fetched it (or now, with no fetch's time),
+ * since nothing was sent after the Mac held it. It is not refused: the visitor was told it was sent, and a clock that
+ * runs fast is no reason to lose what they wrote.
  */
 const OFFPRINT_PIGEONHOLE_MAX_AHEAD = 300;
 /** Under this many seconds between the form being touched and its sending, the sorter says spam. */
@@ -110,14 +112,16 @@ function offprint_pigeonhole_check(string $plain, int $now, ?int $fetched = null
     // would be refused on its sender's thirtieth day while it waited (the owner's decision, 4 December 2026). The
     // fetch's time is the honest one: the fetch writes the spool file by this Mac's own clock and nothing after changes
     // it (bin/collect reads it), where a sender's clock and the store's keeping are not the Mac's to vouch for. A time
-    // ahead of now is no time a fetch set, so the days are then counted from now. (A clock ahead is still judged
-    // against now, below.)
+    // ahead of now is no time a fetch set, so the days are then counted from now.
     $from = $fetched !== null && $fetched <= $now ? $fetched : $now;
     if ($d['ts'] < $from - OFFPRINT_PIGEONHOLE_MAX_AGE) {
         return $no('it was sent more than 30 days ago');
     }
-    if ($d['ts'] > $now + OFFPRINT_PIGEONHOLE_MAX_AHEAD) {
-        $d['ts'] = $now;
+    // A clock ahead is judged against the same time: nothing was sent after the Mac held it, and a submission may now
+    // wait in the spool for as long as its plugin is inactive, so one dated after its fetch is dated at its fetch. The
+    // check and the sorter are given the same time, so what this writes the sorter takes as it is.
+    if ($d['ts'] > $from + OFFPRINT_PIGEONHOLE_MAX_AHEAD) {
+        $d['ts'] = $from;
     }
     // one slash, then anything printable: a path of the site's own, never another origin (//host) or a whole address
     if (!is_string($d['page']) || strlen($d['page']) > 500 || preg_match('/\A\/(?!\/)[^\p{Cc}]*\z/Du', $d['page']) !== 1) {

@@ -81,7 +81,9 @@ This is the part people ask about, and the part most likely to be extended.
   That last one is how a plugin that replaces WordPress's sitemaps is handled, without the tool knowing any
   plugin's name.
 - **`Rules.php` decides what may be fetched.** Never WordPress's own machinery, and never a page address with a
-  query string.
+  query string. A file's address may carry a cache-buster, `?ver=` or one bare token (`?gxy8zs`, as an icon-font
+  generator writes it into its CSS), and nothing else: the file is saved at its path, which a static host serves
+  whatever the query.
 - **Every address ends as a saved file, an error or a warning** (`Report.php`). An error fails the publish.
 
 Its limits are real and should not be hidden: every publish crawls the whole site again; a page that is in no

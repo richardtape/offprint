@@ -25,6 +25,10 @@ final class RulesTest extends TestCase
             "$o/category/x/feed/atom/",
             // index.php's name deeper down, or wp-json after a first segment that isn't index.php.
             "$o/tag/index.php/wp-json/", "$o/about/index.php", "$o/index.php/about/",
+            // A file's cache-buster that is one bare token, as an icon-font generator writes it into the CSS it makes
+            // (url(fonts/icons.woff2?gxy8zs)): the file is saved at its path, and a static host serves it for any query.
+            "$o/wp-content/plugins/p/fonts/icons.woff2?gxy8zs", "$o/fonts/icons.svg?gxy8zs#icons", "$o/f.ttf?A-b_9",
+            "$o/f.woff?" . str_repeat('a', 64), "$o/x.css?ver",
         ]);
     }
 
@@ -46,6 +50,12 @@ final class RulesTest extends TestCase
             "$o/wp-mail.php", "$o/wp-links-opml.php", "$o/index.php/wp-mail.php",
             "$o/?s=x", "$o/?p=12", "$o/about/?replytocom=3",
             "$o/x.css?ver=1&b=2", "$o/x.css?b=2", "$o/about/?ver=6.9",
+            // A bare token only on a file's path, and only one: no name=value, no second parameter, nothing encoded,
+            // no other separator, and no longer than 64.
+            "$o/?gxy8zs", "$o/about/?gxy8zs", "$o/about?gxy8zs", "$o/fonts/?gxy8zs", "$o/f.woff?gxy8zs=",
+            "$o/f.woff?gxy8zs=1", "$o/f.woff?a&b", "$o/f.woff?ver=1&gxy8zs", "$o/f.woff?gxy8zs&ver=1", "$o/f.woff?a%20b",
+            "$o/f.woff?a%3Db", "$o/f.woff?a%26b", "$o/f.woff?a.b", "$o/f.woff?a;b", "$o/f.woff?a+b", "$o/f.woff?a[]",
+            "$o/f.woff?a/b", "$o/f.woff?a?b", "$o/f.woff??a", "$o/f.woff?" . str_repeat('a', 65),
             "https://example.com/", "https://blog.example.com.evil.test/",
             "http://blog.example.com/", "mailto:a@b.c", "data:image/png;base64,AAAA", "#top", "",
         ]);

@@ -435,6 +435,38 @@ final class ExporterTest extends TestCase
         $this->assertSame(1, count(array_filter($this->fetcher->asked, fn ($u) => str_contains($u, 's.css'))));
     }
 
+    public function test_a_font_a_stylesheet_names_with_a_bare_cache_buster_is_exported_at_its_path_without_a_warning(): void
+    {
+        // As an icon-font generator writes the CSS it makes: each font's address ends in one bare token (?gxy8zs). The
+        // file is saved at its path, which a static host serves whatever the query.
+        $report = $this->export([
+            '/' => self::page('<link rel="stylesheet" href="/p/s.css?ver=1">'),
+            '/p/s.css?ver=1' => self::page("@font-face{src:url('fonts/i.woff2?gxy8zs') format('woff2'),"
+                . "url('fonts/i.svg?gxy8zs#icons') format('svg')}", 'text/css'),
+            '/p/fonts/i.woff2?gxy8zs' => self::page("wOF2\0font", 'font/woff2'),
+            '/p/fonts/i.svg?gxy8zs' => self::page('<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml'),
+        ]);
+        $this->assertSame([], $report->errors);
+        $this->assertSame([], $report->warnings);
+        $this->assertSame("wOF2\0font", file_get_contents("$this->out/p/fonts/i.woff2"));
+        $this->assertFileExists("$this->out/p/fonts/i.svg");
+        $this->assertTrue($this->asked_for('/p/fonts/i.woff2?gxy8zs'));
+    }
+
+    public function test_a_bare_query_on_an_address_with_no_file_name_is_still_not_exported(): void
+    {
+        $report = $this->export([
+            '/' => self::page('<a href="/about/?gxy8zs">a</a><a href="/about?gxy8zs">b</a><img src="/i.png?a&b">'),
+        ]);
+        $this->assertSame([
+            self::O . '/ links to ' . self::O . '/about/?gxy8zs, which is not exported.',
+            self::O . '/ links to ' . self::O . '/about?gxy8zs, which is not exported.',
+            self::O . '/ links to ' . self::O . '/i.png?a&b, which is not exported.',
+        ], self::sorted($report->warnings));
+        $this->assertFalse($this->asked_for('/about/?gxy8zs'));
+        $this->assertFalse($this->asked_for('/i.png?a&b'));
+    }
+
     private static function sorted(array $lines): array
     {
         sort($lines);

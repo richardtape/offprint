@@ -83,9 +83,14 @@ final class Rules
             if (str_ends_with($path, '/') || pathinfo($last, PATHINFO_EXTENSION) === '') {
                 return false;
             }
-            parse_str($u['query'], $params);
-            if (array_keys($params) !== ['ver']) {
-                return false;
+            // A file's address with a cache-buster: ?ver= (WordPress's), or one bare token (?gxy8zs, as an icon-font
+            // generator writes it into the CSS it makes). The file is saved at its path (Exporter::key), and a static
+            // host serves that file whatever the query, so either names the same file. Any other query is refused.
+            if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $u['query']) !== 1) {
+                parse_str($u['query'], $params);
+                if (array_keys($params) !== ['ver']) {
+                    return false;
+                }
             }
         }
 

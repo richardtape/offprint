@@ -84,11 +84,19 @@ This is the part people ask about, and the part most likely to be extended.
   query string. A file's address may carry a cache-buster, `?ver=` or one bare token (`?gxy8zs`, as an icon-font
   generator writes it into its CSS), and nothing else: the file is saved at its path, which a static host serves
   whatever the query.
+- **It saves each page of a core Query Loop's pagination at a plain path** (`Query_Pages.php`, `Export_Mode.php`).
+  WordPress core pages a loop that doesn't inherit the main query with `?query-N-page=M`. Export mode answers
+  `/loops/query-1-page/2/` as WordPress would answer that query, and prints a loop's links as these paths, so the
+  exporter follows them as ordinary pages: "never a page address with a query string" stays true, since a version's
+  path form has none. This is the one place the tool knows a format by name, because it is core's own, as
+  `/page/2/` is. At most 100 versions of one page, and a path that is also a real object of WordPress's is an
+  error (the reference says what the owner does).
 - **Every address ends as a saved file, an error or a warning** (`Report.php`). An error fails the publish.
 
 Its limits are real and should not be hidden: every publish crawls the whole site again; a page that is in no
 sitemap and linked from nowhere is missed silently; a reference that exists only in JavaScript is not followed;
-only the main feed is exported.
+only the main feed is exported; and of pagination, only core's Query Loop is known (a plugin's own pagination, a page
+builder's lists, search and filters are not), and an old `?query-...` address on the live site shows page 1.
 
 Two rules shape any change here. The exporter, the plugin and the checks **know no theme, block or plugin by
 name**: solve the general case (a standard, a WordPress API) or do not solve it. And the exporter's classes are

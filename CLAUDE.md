@@ -83,7 +83,9 @@ plugin/                       the WordPress plugin: offprint.php, offprint/{admi
                               src/Forms.php is the forms contract, the hooks a forms plugin's integration calls (its
                               form's tag made unable to post, its description, its confirmation, a form it can't
                               show), and src/Form_Description.php a form's description held to its contract (no
-                              WordPress function); src/Seeds.php's offprint_export_addresses takes a plugin's own files;
+                              WordPress function); src/Query_Pages.php is WordPress core's Query Loop pagination format and the path
+                              each page is saved at (no WordPress function); src/Seeds.php's offprint_export_addresses
+                              takes a plugin's own files;
                               src/Comments_View.php is what the admin bar says of comments and forms (counts of each
                               kind, and times);
                               offprint/pigeonhole.js and pigeonhole-loader.js are the scripts that page loads, built
@@ -128,8 +130,9 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               tests/e2e.sh and tests/rehearsal.sh;
                               tests/fixtures/age-standin is the stand-in age every suite that publishes puts first on
                               the PATH, and tests/backup-real.sh runs the real age the same ways (not in CI);
-                              tests/e2e-setup.sh is the throwaway WordPress (compose project offprint-e2e) that e2e.sh and
-                              compat-seo.sh (an SEO plugin's sitemaps, by its wordpress.org slug) both source
+                              tests/e2e-setup.sh is the throwaway WordPress (compose project offprint-e2e) that e2e.sh,
+                              compat-seo.sh (an SEO plugin's sitemaps, by its wordpress.org slug) and compat-pagination.sh
+                              (paginated Query Loops under a theme and a WordPress version) all source
 .github/workflows/ci.yml      CI
 .github/ci-php.sh             CI's PHP: 8.5 from ppa:ondrej/php (Ubuntu's own reads HTML by an older standard), and the
                               checks' own test of its parser
@@ -304,7 +307,8 @@ bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the r
 bash tests/collect-real.sh                  # 31; needs the real age; not in CI
 bash tests/pigeonhole-real.sh               # 25; needs node, npm, the real age and the network; not in CI
 bash tests/rehearsal.sh                     # 152; needs Docker, node, the real age and ssh, and the network; not in CI;
-                                            # never beside e2e.sh or compat-seo.sh
+                                            # never beside e2e.sh, compat-seo.sh or
+                                            # compat-pagination.sh
 bash tests/site.test.sh SITE_DIR            # needs a real, running site; not in CI
 ```
 
@@ -362,7 +366,7 @@ the `plutil` and `install-agent` cases) are never run in CI. So run `check-site`
   its own (compose project `offprint-rehearsal`, on a private network, the web server's two ports on 127.0.0.1
   only), with keys it makes for the run, a stand-in Keychain, a `HOME` of its own (nothing of the owner's ssh is
   read) and a stand-in `osascript`. It also uses the throwaway WordPress (`offprint-e2e`), so never beside
-  `tests/e2e.sh` or `tests/compat-seo.sh`; it refuses to start while either project has anything, and removes both.
+  `tests/e2e.sh`, `tests/compat-seo.sh` or `tests/compat-pagination.sh`; it refuses to start while either project has anything, and removes both.
   Run it on the Mac before merging any change to the fetch, the keys, `pigeonhole/server/`, what `print-server`
   prints, the agent's part in comments, or the import.
 - `offprint backup restore` replaces a WordPress's whole database. Run it only against a stand-in `docker`

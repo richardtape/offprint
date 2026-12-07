@@ -34,6 +34,11 @@ final class Exporter
     private const FEED_TYPES = ['application/rss+xml', 'application/atom+xml', 'application/rdf+xml'];
     /** The referrer named for an address WordPress itself gave. */
     private const SEED = 'WordPress';
+    /**
+     * The most versions of one page (its paginated Query Loops' pages) the export keeps. Each version is a page to
+     * fetch and save, and a page's number of loops times their pages is the stranger's (or a theme's) to choose.
+     */
+    private const MAX_PAGE_VERSIONS = 100;
     /** The referrer named for a sitemap the site's robots.txt names. */
     private const ROBOTS = 'robots.txt';
     /**
@@ -79,6 +84,13 @@ final class Exporter
     /** Whether any address in $robots was saved. */
     private bool $robots_saved = false;
     private int $requests = 0;
+    /**
+     * @var array<string, int> Page path => how many of its versions (the addresses a paginated Query Loop's pages are
+     *      saved at, see Query_Pages) have been queued.
+     */
+    private array $versions = [];
+    /** @var array<string, string> Page path => the page that first linked to a version past the limit. */
+    private array $too_many = [];
 
     /**
      * @param string $local_host   The host WordPress really answers to (the site's local host).
@@ -111,6 +123,7 @@ final class Exporter
         $this->robots = $this->robots_failed = [];
         $this->robots_saved = false;
         $this->requests = 0;
+        $this->versions = $this->too_many = [];
         foreach ($seeds->warnings as $warning) {
             $this->report->warning($warning);
         }
@@ -202,6 +215,14 @@ final class Exporter
                 $this->refused[$address] ??= [self::ROBOTS, 1];
             }
         }
+        // One error for each page whose versions went past the limit, naming the page that first linked past it.
+        foreach ($this->too_many as $path => $page) {
+            $this->report->error(sprintf(
+                '%s%s has more than %d versions of its paginated Query Loops (first seen on %s). A static site needs a file '
+                . 'for each; show fewer paginated loops on that page, or more posts per page in them.',
+                $this->public_origin, $path, self::MAX_PAGE_VERSIONS, $page
+            ));
+        }
         foreach ($this->refused as $address => [$page, $pages]) {
             $this->report->warning("$page links to $address, which is not exported" . ($pages > 1 ? " ($pages pages in all)." : '.'));
         }
@@ -271,6 +292,17 @@ final class Exporter
         $what = $current === $url ? $url : "$url (redirected to $current)";
         if ($response['status'] !== 200) {
             fclose($response['body']);
+            // A version of a paginated loop and an address of WordPress's own are the same path, and WordPress says
+            // so with a 409. Without this it would read as any failure, and the owner couldn't tell what to change.
+            $versions = $response['status'] === 409 ? Query_Pages::from_path((string) parse_url($url, PHP_URL_PATH)) : null;
+            if ($versions !== null) {
+                $this->accounted[self::key($url)] = true;
+                $this->report->error(sprintf(
+                    "%s is both a page of a paginated Query Loop on %s%s and an address of WordPress's own; rename one (linked from %s).",
+                    $url, $this->public_origin, $versions['path'], $from
+                ));
+                return;
+            }
             $this->fail($url, $what, "answered {$response['status']}", $from);
             return;
         }
@@ -438,6 +470,19 @@ final class Exporter
             return false;
         }
         $this->seen[$key] = true;
+        // Stops a page with endless versions (many loops, each with many pages) from filling the crawl: past the
+        // limit nothing more of that page's versions is queued, and the address has its outcome here, so the end of
+        // the run doesn't also warn that a page links to something not exported.
+        $versions = Query_Pages::from_path((string) parse_url($url, PHP_URL_PATH));
+        if ($versions !== null) {
+            $page = $versions['path'];
+            $this->versions[$page] = ($this->versions[$page] ?? 0) + 1;
+            if ($this->versions[$page] > self::MAX_PAGE_VERSIONS) {
+                $this->too_many[$page] ??= $from;
+                $this->accounted[$key] = true;
+                return false;
+            }
+        }
         $this->queue->enqueue([$url, $from]);
         return true;
     }

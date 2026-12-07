@@ -717,6 +717,83 @@ final class ExporterTest extends TestCase
         $this->assertSame([self::O . '/gone/ answered 500 (linked from ' . self::O . '/).'], $report->errors);
     }
 
+    /** @return array<string, array> A page at $path linking to /loops/query-1-page/K/ for each K in $ks, each answering 200. */
+    private static function loop_versions(string $path, string $slug, array $ks): array
+    {
+        $routes = [$path => self::page(implode('', array_map(fn ($k) => "<a href=\"{$path}{$slug}/$k/\">$k</a>", $ks)))];
+        foreach ($ks as $k) {
+            $routes["{$path}{$slug}/$k/"] = self::page("<p>page $k</p>");
+        }
+        return $routes;
+    }
+
+    public function test_a_page_with_100_versions_exports_them_all(): void
+    {
+        $report = $this->export(self::loop_versions('/loops/', 'query-1-page', range(2, 101)) + ['/' => self::page('<a href="/loops/">l</a>')]);
+        $this->assertSame([], $report->errors);
+        $this->assertCount(100, array_filter($this->fetcher->asked, fn ($u) => str_contains($u, '/loops/query-1-page/')));
+        $this->assertFileExists("$this->out/loops/query-1-page/101/index.html");
+    }
+
+    public function test_a_page_with_more_than_100_versions_is_one_error_and_no_more_are_fetched(): void
+    {
+        $report = $this->export(self::loop_versions('/loops/', 'query-1-page', range(2, 151)) + ['/' => self::page('<a href="/loops/">l</a>')]);
+        $this->assertCount(1, $report->errors);
+        $this->assertStringContainsString(self::O . '/loops/', $report->errors[0]);
+        $this->assertStringContainsString('more than 100', $report->errors[0]);
+        $this->assertStringContainsString('posts per page', $report->errors[0]);
+        $this->assertLessThanOrEqual(100, count(array_filter($this->fetcher->asked, fn ($u) => str_contains($u, '/loops/query-1-page/'))));
+        $this->assertFileExists("$this->out/loops/index.html");
+        $this->assertSame([], array_filter($report->warnings, fn ($w) => str_contains($w, 'not exported')));
+    }
+
+    public function test_the_limit_is_per_page(): void
+    {
+        $report = $this->export(
+            self::loop_versions('/a/', 'query-1-page', range(2, 81)) + self::loop_versions('/b/', 'query-1-page', range(2, 81))
+            + ['/' => self::page('<a href="/a/">a</a><a href="/b/">b</a>')]
+        );
+        $this->assertSame([], $report->errors);
+        $this->assertCount(160, array_filter($this->fetcher->asked, fn ($u) => str_contains($u, '/query-1-page/')));
+    }
+
+    public function test_versions_linked_from_other_versions_count_once(): void
+    {
+        $routes = self::loop_versions('/loops/', 'query-1-page', range(2, 60));
+        $back = implode('', array_map(fn ($k) => "<a href=\"/loops/query-1-page/$k/\">$k</a>", range(2, 60)));
+        foreach (range(2, 60) as $k) {
+            $routes["/loops/query-1-page/$k/"] = self::page($back);
+        }
+        $report = $this->export($routes + ['/' => self::page('<a href="/loops/">l</a>')]);
+        $this->assertSame([], $report->errors);
+        $asked = array_filter($this->fetcher->asked, fn ($u) => str_contains($u, '/loops/query-1-page/'));
+        $this->assertCount(59, $asked);
+        $this->assertSame(array_values($asked), array_values(array_unique($asked)));
+    }
+
+    public function test_a_version_answering_409_is_an_error_naming_the_clash(): void
+    {
+        $report = $this->export([
+            '/' => self::page('<a href="/loops/">l</a>'),
+            '/loops/' => self::page('<a href="/loops/query-1-page/2/">2</a>'),
+            '/loops/query-1-page/2/' => ['status' => 409, 'body' => 'clash'],
+        ]);
+        $this->assertCount(1, $report->errors);
+        $this->assertStringContainsString(self::O . '/loops/query-1-page/2/', $report->errors[0]);
+        $this->assertStringContainsString('paginated Query Loop', $report->errors[0]);
+        $this->assertStringContainsString('rename', $report->errors[0]);
+        $this->assertStringNotContainsString('answered 409', $report->errors[0]);
+    }
+
+    public function test_a_409_on_an_ordinary_address_is_the_usual_error(): void
+    {
+        $report = $this->export([
+            '/' => self::page('<a href="/about/">a</a>'),
+            '/about/' => ['status' => 409, 'body' => 'x'],
+        ]);
+        $this->assertSame([self::O . '/about/ answered 409 (linked from ' . self::O . '/).'], $report->errors);
+    }
+
     public function test_the_request_ceiling_stops_the_crawl_with_an_error(): void
     {
         $links = implode('', array_map(fn ($i) => "<a href=\"/$i/\">$i</a>", range(1, 9)));

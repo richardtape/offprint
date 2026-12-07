@@ -143,12 +143,23 @@ page_links() {
 }
 # links_to FILE HREF CLASS_RE: the page has a link to exactly HREF whose class matches CLASS_RE
 links_to() { page_links "$1" | awk -F'\t' -v h="$2" -v c="$3" '$1 == h && $2 ~ c { f = 1 } END { exit !f }'; }
-# no_query_links FILE: no link on the page holds a pagination query or core's filler, read or as written
-no_query_links() { ! page_links "$1" | cut -f1 | grep -Eq '\?query-|[?&]cst' && ! grep -q '&#038;cst' "$1"; }
+# no_query_links FILE: no link on the page holds a pagination query or core's filler, read or as written; and a page
+# whose links can't be read, or that has none, fails. The links are read first and grep is given them on a here-string,
+# never on a pipe: under pipefail, grep -q leaving at its first match kills the writer (SIGPIPE), the pipeline fails,
+# and the ! would turn exactly the case it looks for into a pass.
+no_query_links() {
+  local links
+  links=$(page_links "$1" | cut -f1) && [ -n "$links" ] || return 1
+  ! grep -Eq '\?query-|[?&]cst' <<<"$links" && ! grep -q '&#038;cst' "$1"
+}
 # ql_none DIR: no HTML file in DIR holds ?query-, once core/router's url (the page's own query address, in the
-# interactivity router's state, which no link reads) is set aside, as tests/e2e.sh does
+# interactivity router's state, which no link reads) is set aside, as tests/e2e.sh does; it fails when DIR holds no HTML
+# file, or when find or perl fails, so an export that wrote nothing, or a read that didn't happen, can't pass it
 ql_none() {
-  [ -d "$1" ] && [ -z "$(find "$1" -name '*.html' -print0 | xargs -0 perl -ne 's|"core/router":\{"url":"[^"]*"||g; if (/\?query-/) { print "$ARGV\n"; exit }')" ]
+  local hits
+  [ -d "$1" ] && [ -n "$(find "$1" -name '*.html' -print)" ] || return 1
+  hits=$(find "$1" -name '*.html' -print0 | xargs -0 perl -ne 's|"core/router":\{"url":"[^"]*"||g; if (/\?query-/) { print "$ARGV\n"; close ARGV }') || return 1
+  [ -z "$hits" ]
 }
 
 # --- the export -------------------------------------------------------------------------------------

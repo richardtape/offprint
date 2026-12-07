@@ -712,9 +712,14 @@ page_links() {
 links_to() { printf '%s' "$1" | page_links | awk -F'\t' -v h="$2" -v c="$3" '$1 == h && $2 ~ c { f = 1 } END { exit !f }'; }
 # number_link PAGE HREF N: PAGE has the page-number link N to exactly HREF
 number_link() { printf '%s' "$1" | page_links | awk -F'\t' -v h="$2" -v n="$3" '$1 == h && $2 ~ /page-numbers/ && $3 == n { f = 1 } END { exit !f }'; }
-# no_query_links PAGE: no link on PAGE holds a pagination query or core's filler, read or as written
+# no_query_links PAGE: no link on PAGE holds a pagination query or core's filler, read or as written; and a page whose
+# links can't be read, or that has none, fails. The links are read first and grep is given them on a here-string, never
+# on a pipe: under pipefail, grep -q leaving at its first match kills the writer (SIGPIPE), the pipeline fails, and the
+# ! would turn exactly the case it looks for into a pass.
 no_query_links() {
-  ! printf '%s' "$1" | page_links | cut -f1 | grep -Eq '\?query-|[?&]cst' && ! printf '%s' "$1" | grep -q '&#038;cst'
+  local links
+  links=$(printf '%s' "$1" | page_links | cut -f1) && [ -n "$links" ] || return 1
+  ! grep -Eq '\?query-|[?&]cst' <<<"$links" && ! grep -q '&#038;cst' <<<"$1"
 }
 titles_of() { printf '%s' "$2" | loop_titles "$1"; }
 
@@ -812,9 +817,13 @@ check "paginated loops: ... and $((QL_P0 - 1)) of /one-loop/" \
 # state (core/router's url, from get_self_link(), which reads REQUEST_URI) on a page with in-place loading. No link and
 # nothing the exporter follows; the router sets it to the address it navigates to, and no core code reads it besides.
 # So that one is set aside here, and named by the check after, so a change in core shows.
-# ql_none DIR: no HTML file in DIR holds ?query-, once core/router's url is set aside
+# ql_none DIR: no HTML file in DIR holds ?query-, once core/router's url is set aside; it fails when DIR holds no HTML
+# file, or when find or perl fails, so an export that wrote nothing, or a read that didn't happen, can't pass it
 ql_none() {
-  [ -d "$1" ] && [ -z "$(find "$1" -name '*.html' -print0 | xargs -0 perl -ne 's|"core/router":\{"url":"[^"]*"||g; if (/\?query-/) { print "$ARGV\n"; exit }')" ]
+  local hits
+  [ -d "$1" ] && [ -n "$(find "$1" -name '*.html' -print)" ] || return 1
+  hits=$(find "$1" -name '*.html' -print0 | xargs -0 perl -ne 's|"core/router":\{"url":"[^"]*"||g; if (/\?query-/) { print "$ARGV\n"; close ARGV }') || return 1
+  [ -z "$hits" ]
 }
 check "paginated loops: no exported HTML file holds ?query- (but the router's state, below)" ql_none "$QL_OUT"
 check "paginated loops: ... where a version's page holds its query address, as core's router state" \

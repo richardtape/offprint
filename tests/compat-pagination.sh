@@ -155,6 +155,10 @@ ql_none() {
 run_export compat
 OUT="$E2E_EXPORT/compat"
 printf '%s\n' "$EXPORT_OUT" | grep -E '^(Error|Warning)|query-' | head -20 | sed 's/^/    /'
+# PHP's own notices (an older WordPress on this PHP, say): shown, never a failure. Counted, so a run says "0" when none.
+NOTICES=$(printf '%s\n%s\n' "$EXPORT_OUT" "$EXPORT_ERR" | grep -E 'Deprecated|Notice' | sort | uniq -c | sort -rn)
+echo "# PHP deprecation or notice lines in the export's output: $(printf '%s' "$NOTICES" | grep -c .) kinds"
+[ -z "$NOTICES" ] || printf '%s\n' "$NOTICES" | head -10 | sed 's/^/    notice: /'
 [ -z "$EXPORT_ERR" ] || printf '%s\n' "$EXPORT_ERR" | sort | uniq -c | sort -rn | head -10 | sed 's/^/    stderr: /'
 
 check "the export ended without errors" equals "$EXPORT_STATUS" 0
@@ -192,6 +196,10 @@ check "control: the first page's links were read" \
   test "$( [ -f "$OUT/loops/index.html" ] && page_links "$OUT/loops/index.html" | grep -c "^$PUBLIC/loops/query-1-page/")" -ge 1
 check "from /loops/query-1-page/2/, next is $PUBLIC/loops/query-1-page/3/" \
   links_to "$OUT/loops/query-1-page/2/index.html" "$PUBLIC/loops/query-1-page/3/" 'wp-block-query-pagination-next'
+check "from /loops/query-2-page/2/, loop 2's next is $PUBLIC/loops/query-2-page/3/" \
+  links_to "$OUT/loops/query-2-page/2/index.html" "$PUBLIC/loops/query-2-page/3/" 'wp-block-query-pagination-next'
+check "from /loops/query-1-page/2/, loop 2's page 2 keeps loop 1's: $PUBLIC/loops/query-1-page/2/query-2-page/2/" \
+  links_to "$OUT/loops/query-1-page/2/index.html" "$PUBLIC/loops/query-1-page/2/query-2-page/2/" 'page-numbers'
 check "from /one-loop/query-0-page/2/, next is $PUBLIC/one-loop/query-0-page/3/" \
   links_to "$OUT/one-loop/query-0-page/2/index.html" "$PUBLIC/one-loop/query-0-page/3/" 'wp-block-query-pagination-next'
 check "no file in the export holds $LOCAL" never_says "$OUT" "$LOCAL_RE"

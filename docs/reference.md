@@ -991,22 +991,21 @@ nothing else.
 | Theme | Version | WordPress | Permalinks | Tested | Result |
 | --- | --- | --- | --- | --- | --- |
 | Twenty Twenty-Five (`twentytwentyfive`) | 1.5 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
-| Twenty Twenty-Five (`twentytwentyfive`) | 1.5 | 7.1.5 | `/%category%/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
-| Twenty Twenty-Three (`twentytwentythree`) | 1.7 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
-| Twenty Twenty-One (`twentytwentyone`) | 2.9 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
-| Twenty Twenty (`twentytwenty`) | 3.3 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
-| Astra (`astra`) | 4.14.3 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
-| GeneratePress (`generatepress`) | 3.6.1 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
-| Kadence (`kadence`) | 1.6.0.2 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty-Five (`twentytwentyfive`) | 1.5 | 7.1.5 | `/%category%/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Twenty Twenty-Three (`twentytwentythree`) | 1.7 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Twenty Twenty-One (`twentytwentyone`) | 2.9 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Twenty Twenty (`twentytwenty`) | 3.3 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Astra (`astra`) | 4.14.3 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| GeneratePress (`generatepress`) | 3.6.1 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Kadence (`kadence`) | 1.6.0.2 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.7 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.4 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.3 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.2 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.3 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.2 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
 
-The script has 12 checks. The rows that say 10 ran before its two checks of the second loop's links were added (loop 2's
-next link, and its page-2 link from a page of loop 1's second page), and have not been run again.
+Every row is from the script's 12 checks.
 
 What was run: `twentytwentyfour` on WordPress 6.2, 6.3, 6.4, 6.7 and 7.1.5, and `twentytwentyfive` on 7.1.5 under both
 permalink structures; the other themes on 7.1.5 only. Nothing was run between 6.7 and 7.1.5, or on 6.5, 6.6 and 6.8 to
@@ -1015,8 +1014,8 @@ the export relies on, read from core's source at the release tags (the `query-N-
 page-number links, 5.9; `WP_HTML_Tag_Processor`, 6.2; a Query block's `enhancedPagination`, 6.4), and the export's
 part of pagination (the key, the filler, the block's links) needs nothing core added after 6.4, which the versions run
 are evidence of, not a proof. The suite also passed on 6.3 and 6.2, where there is no in-place loading, so those are
-not claimed. On the official image's PHP 8.3 the runs on 6.4 and 6.7 (and 7.1.5, `twentytwentyfive`) printed no
-`Deprecated` or `Notice` line (the script shows any it sees); the earlier runs did not look for one.
+not claimed. On the official image's PHP 8.3 every run printed no
+`Deprecated` or `Notice` line (the script shows any it sees).
 
 ## Tests
 

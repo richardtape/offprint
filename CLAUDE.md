@@ -106,7 +106,8 @@ docs/reference.md             site.json, the backup and restore, every command (
                               help`), the hosts, the privileged step, sitemap plugins, the tests
 docs/security.md              the table of what could go wrong and what stops it
 docs/orientation.md           the picture for an agent new to the project: read it before a first change
-tests/                        every suite (tests/php, tests/fixtures, *.test.sh, *.test.js, e2e.sh, compat-seo.sh);
+tests/                        every suite (tests/php, tests/fixtures, *.test.sh, *.test.js, e2e.sh, compat-seo.sh,
+                              compat-pagination.sh);
                               tests/php/HtmlTest.php tests lib/html.php;
                               tests/collect-real.sh runs offprint collect with the real age, a comment and a form
                               (not in CI);
@@ -296,6 +297,8 @@ bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
 bash tests/e2e.sh                           # 586; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
+bash tests/compat-pagination.sh twentytwentyfive  # 10; needs Docker and the network; not in CI; never beside e2e.sh,
+                                            # compat-seo.sh or rehearsal.sh
 bash tests/backup-real.sh                   # 15; needs the real age (brew install age); not in CI
 bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the real age; not in CI
 bash tests/collect-real.sh                  # 31; needs the real age; not in CI
@@ -333,7 +336,7 @@ the `plutil` and `install-agent` cases) are never run in CI. So run `check-site`
   on the `PATH`. Never run the real `npm ci`, wrangler or `security` from a test.
 - Never run the real `security` command in any form that can write (add, delete, set, `-i`, a keychain's settings),
   outside a step the owner attends; experiments use a stand-in only (one such experiment once left stray items in a login Keychain).
-- `tests/e2e.sh` and `tests/compat-seo.sh` use the compose project `offprint-e2e` (`tests/e2e-setup.sh`) and remove
+- `tests/e2e.sh`, `tests/compat-seo.sh` and `tests/compat-pagination.sh` use the compose project `offprint-e2e` (`tests/e2e-setup.sh`) and remove
   it; they share it, so never run both at once (each refuses to start while it exists). Never point a test at a real
   site's compose project, folder, address or port.
 - `tests/site.test.sh` needs a real site and is not in CI.

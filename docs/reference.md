@@ -973,6 +973,42 @@ names; it has every published post, page, category, tag and author archive WordP
 there, and no other page links to it (the control); no file holds the local hostname; and `bin/check-site` passes on
 it. Its last line is the table's row. It needs Docker and the network (the plugin comes from wordpress.org).
 
+### Paginated Query Loops under themes and WordPress versions
+
+A core Query Loop that doesn't inherit the main query pages with `?query-N-page=M`, which a static site can't answer;
+the export saves each page at a plain path (`/loops/query-1-page/2/`) and links to it there. `bash tests/compat-pagination.sh THEME_SLUG [WP_VERSION]`
+tests that under a theme from wordpress.org and, when a version is given, a WordPress of that version (installed
+first). It uses the throwaway WordPress as `tests/e2e.sh` does, with 13 posts, a page with two loops (three posts a
+page by date, and four a page by title with in-place loading) and a page with one, a way in from the front (a block
+theme's navigation, or a classic theme's menu in its first location), and checks: the export has no errors; every
+combination of the loops' pages, counted from the posts, is a file; no exported file holds `?query-` (but core's
+interactivity router's own record of the page's address, which no link reads); no link on a loop's page holds it or
+core's `cst`; from a version's page, the next link is the next path; no file holds the local hostname; and
+`bin/check-site` passes. Its last line is the table's row. It needs Docker and the network.
+`COMPAT_PERMALINKS` sets the permalink structure: `/%postname%/` (the default) or `/%category%/%postname%/`, and
+nothing else.
+
+| Theme | Version | WordPress | Permalinks | Tested | Result |
+| --- | --- | --- | --- | --- | --- |
+| Twenty Twenty-Five (`twentytwentyfive`) | 1.5 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty-Five (`twentytwentyfive`) | 1.5 | 7.1.5 | `/%category%/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty-Three (`twentytwentythree`) | 1.7 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty-One (`twentytwentyone`) | 2.9 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty (`twentytwenty`) | 3.3 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Astra (`astra`) | 4.14.3 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| GeneratePress (`generatepress`) | 3.6.1 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Kadence (`kadence`) | 1.6.0.2 | 7.1.5 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.4 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.3 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.2 | `/%postname%/` | 6 December 2026 | 10 ok, 0 FAIL |
+
+Query Loop pagination works on WordPress 6.4 and newer. 6.4 is the oldest WordPress that has all four things the
+export relies on, read from core's source at the release tags: the `query-N-page` key (5.8), the `cst` filler of the
+page-number links (5.9), `WP_HTML_Tag_Processor` (6.2) and a Query block's `enhancedPagination` (6.4). The suite also
+passed on 6.3 and 6.2, where there is no in-place loading, so those are not claimed. It ran on the official image's
+PHP 8.3 with no deprecation notice. The loops sit in page content, so the five classic themes are held to the same checks as the block ones.
+
 ## Tests
 
 | Suite | Command | Needs Docker | In CI |
@@ -998,6 +1034,7 @@ it. Its last line is the table's row. It needs Docker and the network (the plugi
 | Names that must not be in the tool | `bash tests/names.test.sh` | no | yes |
 | End to end | `bash tests/e2e.sh` | yes | no |
 | A plugin that replaces WordPress's sitemaps | `bash tests/compat-seo.sh SLUG` | yes, and the network | no |
+| Paginated Query Loops, under a theme and a WordPress version | `bash tests/compat-pagination.sh THEME_SLUG [WP_VERSION]` | yes, and the network | no |
 | The backup, with the real `age` | `bash tests/backup-real.sh` | no (but `age`, installed) | no |
 | A restore, with the real tools | `bash tests/restore-real.sh` | yes, and `age` and `mkcert` | no |
 | `offprint collect`, with the real `age` | `bash tests/collect-real.sh` | no (but `age`, installed) | no |
@@ -1010,6 +1047,6 @@ The first nineteen need only bash, git, PHP (8.4 or newer), Perl and Node. The s
 change to the backup is merged. `tests/restore-real.sh` makes a real, throwaway site folder (`offprint new`,
 `offprint setup-wp`, a publish with `--no-push`) in the compose project `offprint-restore-real`, restores into it
 three ways, and removes it; it never runs the host set-up or `sudo`. `tests/e2e.sh` builds a throwaway WordPress in the compose
-project `offprint-e2e` and removes it afterwards; `tests/compat-seo.sh` builds the same one (`tests/e2e-setup.sh` is
-their shared set-up), so the two never run at the same time: each refuses to start while that project exists.
+project `offprint-e2e` and removes it afterwards; `tests/compat-seo.sh` and `tests/compat-pagination.sh` build the same one (`tests/e2e-setup.sh` is
+their shared set-up), so they never run at the same time: each refuses to start while that project exists.
 `tests/site.test.sh` reads a real, running site and changes nothing.

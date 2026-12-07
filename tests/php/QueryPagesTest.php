@@ -40,9 +40,21 @@ final class QueryPagesTest extends TestCase
         $this->assertSame(['query-2-page' => 2], Query_Pages::from_query('query-1-page=1&query-2-page=2'));
     }
 
+    public function test_from_query_of_the_filler_alone_is_page_one(): void
+    {
+        $this->assertSame([], Query_Pages::from_query('cst'));
+        $this->assertSame([], Query_Pages::from_query('cst&query-2-page=1'));
+    }
+
+    public function test_rewrite_href_of_the_filler_alone_is_the_page_itself(): void
+    {
+        $o = self::ORIGIN;
+        $this->assertSame("$o/loops/", Query_Pages::rewrite_href('?cst', "$o/loops/?query-1-page=2", $o));
+    }
+
     public static function not_pagination_queries(): array
     {
-        $all = ['', 'cst', 'query-1-page=2&x=1', 'query-1-page=2&query-1-page=3', 'query-1-page=2&cst=1',
+        $all = ['', 'query-1-page=2&x=1', 'query-1-page=2&query-1-page=3', 'query-1-page=2&cst=1',
             'query-1-page=2&cst&cst', 'query-01-page=2', 'query-1-page=02', 'query-1-page=0', 'query-1-page=',
             'query-1-page', 'query-1234567-page=2', 'query-1-page=1234567', 'query-1-page=2.5', 'query-1-page=-2',
             'query%2D1-page=2', 'query-1-page=%32', 'query-x-page=2', 'Query-1-page=2', 'query-1-page=2&',

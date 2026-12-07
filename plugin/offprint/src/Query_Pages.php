@@ -13,7 +13,8 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  *
  * Core pages a Query Loop with a query string: ?query-page=N for a loop with no id, ?query-ID-page=N for one with
  * an id, and a filler "cst" that core adds to the first link (wp-includes/blocks/query-pagination-numbers.php,
- * trac #53868; it changes nothing). A static file can't answer a query string, so each such page is saved at a
+ * trac #53868; it changes nothing). Core's page-1 number link carries only that filler (and the other loops' keys,
+ * when they are in the address), so a query of the filler alone is page 1, the page itself. A static file can't answer a query string, so each such page is saved at a
  * folder of its own: /loops/ + query-1-page/2/ for ?query-1-page=2.
  *
  * This is the one place the tool knows core's format (the owner accepted that bend of "no block by name": the
@@ -57,9 +58,6 @@ final class Query_Pages
                 return null;
             }
             $pages[$key] = (int) $value;
-        }
-        if ($pages === []) {
-            return null;
         }
         // Page 1 has no query in core's own first-page link, so it is no part of a page's address.
         $pages = array_filter($pages, static fn(int $n): bool => $n !== 1);

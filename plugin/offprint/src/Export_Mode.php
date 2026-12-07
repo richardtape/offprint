@@ -26,6 +26,10 @@ final class Export_Mode
     private static string $public = '';
     /** @var string[] The origins WordPress is really served from (home and siteurl). */
     private static array $local = array();
+    /** @var string The address WordPress is asked for (a version's query address), which links are read against. */
+    private static string $page_uri = '/';
+    /** @var string The plain path a version was asked for at, or '' (answer_version()). */
+    private static string $version_path = '';
 
     /** The shared secret. Made on first call and kept out of the autoloaded options. */
     public static function secret(): string
@@ -62,6 +66,10 @@ final class Export_Mode
             return;
         }
         self::$public = rtrim((string) OFFPRINT_PUBLIC_ORIGIN, '/');
+        self::answer_version();
+        // Kept now, as WordPress is asked for it: a plugin that changes REQUEST_URI later changes nothing here.
+        $uri = $_SERVER['REQUEST_URI'] ?? '/';
+        self::$page_uri = is_string($uri) ? $uri : '/';
         // Read before the filters below exist, so these are the real addresses.
         foreach (array('home', 'siteurl') as $name) {
             $origin = self::origin_of((string) get_option($name));
@@ -239,6 +247,11 @@ final class Export_Mode
             self::rewrite_headers(array('Location', 'Link'));
         }
         $fixed = self::to_public($body);
+        // After the origins are public, so a link to a loop's page reads as this site's. HTML only: a feed or a
+        // script is never read as markup.
+        if (self::is_html()) {
+            $fixed = self::version_links($fixed);
+        }
         // A length set earlier (a file served through PHP) is stale once the body changed. On an
         // early flush the headers go now, before the rest of the body is seen, so drop it anyway.
         $early = ($phase & PHP_OUTPUT_HANDLER_FINAL) === 0;
@@ -246,6 +259,121 @@ final class Export_Mode
             header_remove('Content-Length');
         }
         return $fixed;
+    }
+
+    /**
+     * A page of a paginated Query Loop, asked for at its plain path (/loops/query-1-page/2/, Query_Pages), is answered
+     * as the query address it stands for (/loops/?query-1-page=2), so the exporter can save it as a file a static host
+     * serves. Called from boot(), before WordPress parses the request. Only the canonical path form is a version: any
+     * other spelling (a padded number, pairs out of order, a percent-encoded segment) is left alone, and WordPress
+     * answers it 404, as it does for any broken link. So is a path form with a query string of its own: a version's
+     * address is the path alone, and nothing from the request's query reaches the one WordPress is asked for.
+     */
+    private static function answer_version(): void
+    {
+        $uri = $_SERVER['REQUEST_URI'] ?? null;
+        if (!is_string($uri) || str_contains($uri, '?')) {
+            return;
+        }
+        $version = Query_Pages::from_path($uri);
+        if ($version === null) {
+            return;
+        }
+        // All three, as WordPress would have them for the query address. Core's next and previous links are built
+        // from REQUEST_URI (add_query_arg with no address), and its page numbers carry the other loops' pages
+        // through get_pagenum_link(), which reads it too; the blocks read each loop's page from $_GET. With $_GET
+        // alone the next link would be /loops/query-1-page/2/?query-1-page=3, and the other loops' pages lost. Each
+        // holds only core's keys and the page numbers Query_Pages parsed, never the request's own text.
+        $query = Query_Pages::to_query($version['pages']);
+        $_SERVER['REQUEST_URI'] = $version['path'] . '?' . $query;
+        $_SERVER['QUERY_STRING'] = $query;
+        foreach ($version['pages'] as $key => $n) {
+            $_GET[$key] = (string) $n;
+        }
+        self::$version_path = $uri;
+        // After WordPress's own main query (so its rewrite rules are all in), before anything is printed.
+        add_action('wp', array(self::class, 'refuse_clash'), PHP_INT_MIN);
+    }
+
+    /**
+     * wp, for a version: when the plain path is also an address of WordPress's own (a nested category whose slug is a
+     * number, a route a plugin added), the exporter would queue the one address once and save the loop page there,
+     * silently in place of the object. So WordPress is asked, its own way, whether the path as it stands resolves to
+     * anything: a second request parse, then the query it makes. If it does, the answer is 409, which the exporter
+     * reports as this clash, naming the address, and the owner renames one.
+     */
+    public static function refuse_clash(): void
+    {
+        $saved = array($_SERVER['REQUEST_URI'] ?? null, $_SERVER['QUERY_STRING'] ?? null, $_GET);
+        $_SERVER['REQUEST_URI'] = self::$version_path;
+        $_SERVER['QUERY_STRING'] = '';
+        $_GET = array();
+        try {
+            $wp = new \WP();
+            $parsed = $wp->parse_request();
+            $vars = $wp->query_vars;
+        } finally {
+            // Put back for the rest of the request: the blocks and links read these as the query address.
+            list($_SERVER['REQUEST_URI'], $_SERVER['QUERY_STRING'], $_GET) = $saved;
+        }
+        if ($parsed !== false) {
+            // No rule matched: WordPress answers the path 404 itself, so it is no address of its own.
+            if (isset($vars['error'])) {
+                return;
+            }
+            $query = new \WP_Query($vars);
+            if ($query->post_count === 0 && $query->get_queried_object() === null) {
+                return;
+            }
+        }
+        // Found something, or a plugin took over parsing the request (do_parse_request), so WordPress can't be asked:
+        // refused rather than guessed.
+        status_header(409);
+        nocache_headers();
+        header('Content-Type: text/plain; charset=UTF-8');
+        echo "This address is both a page of a paginated Query Loop and an address of WordPress's own.\n";
+        exit;
+    }
+
+    /**
+     * Each link to a page of a paginated Query Loop on this page, as its plain path on the public origin
+     * (Query_Pages::rewrite_href), so the exporter finds an ordinary link and the static site a file. A link is read
+     * against the page's real address, with the query (a version's query address, never its path form): core's
+     * relative ?query-1-page=3, printed on /loops/query-1-page/2/, is /loops/query-1-page/3/, never
+     * /loops/query-1-page/2/?query-1-page=3. Read with WordPress's own HTML tag processor, not by hand, and only the
+     * href of an a element changes. Without the processor (WordPress before 6.2) the page is left as printed, and the
+     * exporter warns of each query link, as it does of any link it can't export.
+     */
+    private static function version_links(string $html): string
+    {
+        if (!class_exists('WP_HTML_Tag_Processor')) {
+            return $html;
+        }
+        $page_url = self::$public . self::$page_uri;
+        $tags = new \WP_HTML_Tag_Processor($html);
+        while ($tags->next_tag(array('tag_name' => 'a'))) {
+            $href = $tags->get_attribute('href');
+            if (!is_string($href)) {
+                continue;
+            }
+            $path = Query_Pages::rewrite_href($href, $page_url, self::$public);
+            if ($path !== null) {
+                $tags->set_attribute('href', $path);
+            }
+        }
+        return $tags->get_updated_html();
+    }
+
+    /** Whether the response is HTML, by the Content-Type WordPress set (the last one, as PHP sends it). */
+    private static function is_html(): bool
+    {
+        $type = '';
+        foreach (headers_list() as $line) {
+            if (stripos($line, 'Content-Type:') === 0) {
+                $type = trim(substr($line, strlen('Content-Type:')));
+            }
+        }
+        return preg_match('#^text/html\s*(;|$)#i', $type) === 1;
     }
 
     /** Rewrites the named response headers, keeping repeated ones (Link often is). */

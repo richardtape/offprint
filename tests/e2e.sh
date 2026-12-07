@@ -69,12 +69,20 @@ PRIVATE_ID=$(wp post create --post_title='Private post' --post_status=private --
 #   /e2e-length sets a Content-Length for its unrewritten body, then sends part of it early.
 #   /e2e-gzip sends a compressed body.
 #   /e2e-touch-post?id=N changes post N, as any request might.
+#   /loops/query-1-page/3/ is the page whose id the option e2e_clash_page holds, while it holds one (a rewrite
+#   rule, once flushed): an address of WordPress's own that is also a page of a paginated Query Loop.
 # It also notes each publish request WordPress writes in /tmp/e2e-requests (in the container), so a
 # test can count them. @LOCAL@ is the local host.
 sed "s/@LOCAL@/$LOCAL/g" >"$E2E_WP_CONTENT/mu-plugins/zz-e2e-routes.php" <<'PHP'
 <?php
 add_action( 'offprint_requested', function ( $reason ) {
 	file_put_contents( '/tmp/e2e-requests', $reason . "\n", FILE_APPEND );
+} );
+add_action( 'init', function () {
+	$id = (int) get_option( 'e2e_clash_page' );
+	if ( $id > 0 ) {
+		add_rewrite_rule( '^loops/query-1-page/3/?$', 'index.php?page_id=' . $id, 'top' );
+	}
 } );
 if ( isset( $_SERVER['REQUEST_URI'] ) && 0 === strpos( $_SERVER['REQUEST_URI'], '/e2e-touch-post' ) ) {
 	add_action( 'wp_loaded', function () {
@@ -637,6 +645,184 @@ check "cloudflare-workers: a real export, its _headers and _redirects in place, 
   equals "$CF_STATUS" 0
 check "cloudflare-workers: its _redirects is in the copy" grep -qx '/feed/ /feed/index.xml 200' "$CF_COPY/_redirects"
 check "cloudflare-workers: its _headers is in the copy"  grep -q 'Cache-Control: no-store' "$CF_COPY/_headers"
+
+# --- paginated Query Loops: every page at a plain path -----------------------------------------------------------
+# A core Query Loop that doesn't inherit the main query pages with ?query-N-page=M, which a static file can't answer.
+# In export mode WordPress answers a plain path (/loops/query-1-page/2/) as the query address it stands for, and prints
+# each pagination link as such a path, so the exporter sees only ordinary links. The page "loops" holds two loops (the
+# spike's: loop 1 three posts a page by date, loop 2 four a page by title, with in-place loading), "one-loop" one loop
+# numbered 0. The posts are the suite's own (the twelve generated above among them), counted. About stands at one
+# version's address (the test-only mu-plugin's rewrite rule), so that version must be an error, never the loop page.
+QL_LOOPS='<!-- wp:paragraph --><p>Two loops on one page.</p><!-- /wp:paragraph -->
+<!-- wp:query {"queryId":1,"query":{"perPage":3,"pages":0,"offset":0,"postType":"post","order":"desc","orderBy":"date","inherit":false}} -->
+<div class="wp-block-query"><!-- wp:post-template -->
+<!-- wp:post-title {"isLink":true} /-->
+<!-- wp:post-excerpt /-->
+<!-- /wp:post-template -->
+<!-- wp:query-pagination -->
+<!-- wp:query-pagination-previous /-->
+<!-- wp:query-pagination-numbers /-->
+<!-- wp:query-pagination-next /-->
+<!-- /wp:query-pagination --></div>
+<!-- /wp:query -->
+<!-- wp:query {"queryId":2,"query":{"perPage":4,"pages":0,"offset":0,"postType":"post","order":"asc","orderBy":"title","inherit":false},"enhancedPagination":true} -->
+<div class="wp-block-query"><!-- wp:post-template -->
+<!-- wp:post-title {"isLink":true} /-->
+<!-- /wp:post-template -->
+<!-- wp:query-pagination -->
+<!-- wp:query-pagination-previous /-->
+<!-- wp:query-pagination-numbers /-->
+<!-- wp:query-pagination-next /-->
+<!-- /wp:query-pagination --></div>
+<!-- /wp:query -->'
+QL_ONE='<!-- wp:query {"queryId":0,"query":{"perPage":5,"pages":0,"offset":0,"postType":"post","order":"asc","orderBy":"title","inherit":false}} -->
+<div class="wp-block-query"><!-- wp:post-template -->
+<!-- wp:post-title {"isLink":true} /-->
+<!-- /wp:post-template -->
+<!-- wp:query-pagination -->
+<!-- wp:query-pagination-previous /-->
+<!-- wp:query-pagination-numbers /-->
+<!-- wp:query-pagination-next /-->
+<!-- /wp:query-pagination --></div>
+<!-- /wp:query -->'
+QL_IDS="$(wp post create --user=e2e-admin --post_type=page --post_title=Loops --post_name=loops --post_status=publish --post_content="$QL_LOOPS" --porcelain)"
+QL_IDS="$QL_IDS $(wp post create --user=e2e-admin --post_type=page --post_title='One loop' --post_name=one-loop --post_status=publish --post_content="$QL_ONE" --porcelain)"
+QL_ABOUT=$(wp post create --post_type=page --post_title=About --post_name=about --post_status=publish --post_author=1 --post_content='<!-- wp:paragraph --><p>ABOUT-PAGE</p><!-- /wp:paragraph -->' --porcelain)
+wp option update e2e_clash_page "$QL_ABOUT" >/dev/null
+wp rewrite flush >/dev/null
+QL_N=$(wp post list --post_type=post --post_status=publish --format=count)
+QL_P1=$(( (QL_N + 2) / 3 )); QL_P2=$(( (QL_N + 3) / 4 )); QL_P0=$(( (QL_N + 4) / 5 ))
+echo "# paginated Query Loops: $QL_N posts, so loop 1 has $QL_P1 pages, loop 2 $QL_P2, the one loop $QL_P0"
+# loop_titles N: the post titles in the Nth Query Loop of the page on stdin, in order, joined by |
+loop_titles() {
+  php -r '$d = Dom\HTMLDocument::createFromString(stream_get_contents(STDIN), LIBXML_NOERROR);
+    $l = $d->querySelectorAll(".wp-block-query")->item((int) $argv[1] - 1);
+    if ($l === null) exit(1);
+    $t = [];
+    foreach ($l->querySelectorAll(".wp-block-post-title") as $h) $t[] = trim($h->textContent);
+    echo implode("|", $t);' "$1"
+}
+# page_links: each link on the page on stdin, as a browser reads it: its href, a tab, its class, a tab, its words
+page_links() {
+  php -r '$d = Dom\HTMLDocument::createFromString(stream_get_contents(STDIN), LIBXML_NOERROR);
+    foreach ($d->querySelectorAll("a[href]") as $a)
+      echo $a->getAttribute("href"), "\t", $a->getAttribute("class") ?? "", "\t", trim(preg_replace("/\s+/", " ", $a->textContent)), "\n";'
+}
+# links_to PAGE HREF CLASS_RE: PAGE has a link to exactly HREF whose class matches CLASS_RE
+links_to() { printf '%s' "$1" | page_links | awk -F'\t' -v h="$2" -v c="$3" '$1 == h && $2 ~ c { f = 1 } END { exit !f }'; }
+# number_link PAGE HREF N: PAGE has the page-number link N to exactly HREF
+number_link() { printf '%s' "$1" | page_links | awk -F'\t' -v h="$2" -v n="$3" '$1 == h && $2 ~ /page-numbers/ && $3 == n { f = 1 } END { exit !f }'; }
+# no_query_links PAGE: no link on PAGE holds a pagination query or core's filler, read or as written
+no_query_links() {
+  ! printf '%s' "$1" | page_links | cut -f1 | grep -Eq '\?query-|[?&]cst' && ! printf '%s' "$1" | grep -q '&#038;cst'
+}
+titles_of() { printf '%s' "$2" | loop_titles "$1"; }
+
+check "paginated loops: control: enough posts for a third page of loop 1 ($QL_N)" test "$QL_N" -ge 7
+check "paginated loops: control: without the export header, /loops/query-1-page/3/ is About (the rule is in place)" \
+  contains "$(fetch_with "" /loops/query-1-page/3/)" ABOUT-PAGE
+QL_Q0=$(fetch_with "" /loops/)
+QL_Q1=$(fetch_with "" '/loops/?query-1-page=2')
+QL_Q2=$(fetch_with "" '/loops/?query-2-page=2')
+QL_O1=$(fetch_with "" /one-loop/)
+QL_O2=$(fetch_with "" '/one-loop/?query-0-page=2')
+check "paginated loops: control: WordPress shows loop 1's page 2 at its query address" \
+  test -n "$(titles_of 1 "$QL_Q1")" -a "$(titles_of 1 "$QL_Q1")" != "$(titles_of 1 "$QL_Q0")"
+check "paginated loops: control: and loop 2's page 2" \
+  test -n "$(titles_of 2 "$QL_Q2")" -a "$(titles_of 2 "$QL_Q2")" != "$(titles_of 2 "$QL_Q0")"
+check "paginated loops: control: and the one loop's page 2" \
+  test -n "$(titles_of 1 "$QL_O2")" -a "$(titles_of 1 "$QL_O2")" != "$(titles_of 1 "$QL_O1")"
+
+QL_A=$(fetch /loops/query-1-page/2/)
+QL_B=$(fetch /loops/query-1-page/2/query-2-page/2/)
+QL_C=$(fetch /one-loop/query-0-page/2/)
+check "paginated loops: export mode answers /loops/query-1-page/2/ with 200" equals "$(status_of "$SECRET" /loops/query-1-page/2/)" 200
+check "paginated loops: ... loop 1 on its page 2" equals "$(titles_of 1 "$QL_A")" "$(titles_of 1 "$QL_Q1")"
+check "paginated loops: ... loop 2 on its page 1" equals "$(titles_of 2 "$QL_A")" "$(titles_of 2 "$QL_Q0")"
+check "paginated loops: export mode answers /loops/query-1-page/2/query-2-page/2/ with 200" \
+  equals "$(status_of "$SECRET" /loops/query-1-page/2/query-2-page/2/)" 200
+check "paginated loops: ... loop 1 on its page 2" equals "$(titles_of 1 "$QL_B")" "$(titles_of 1 "$QL_Q1")"
+check "paginated loops: ... loop 2 on its page 2" equals "$(titles_of 2 "$QL_B")" "$(titles_of 2 "$QL_Q2")"
+check "paginated loops: export mode answers /one-loop/query-0-page/2/ with 200" equals "$(status_of "$SECRET" /one-loop/query-0-page/2/)" 200
+check "paginated loops: ... its loop on page 2" equals "$(titles_of 1 "$QL_C")" "$(titles_of 1 "$QL_O2")"
+check "paginated loops: no link on /loops/query-1-page/2/ holds ?query- or cst" no_query_links "$QL_A"
+check "paginated loops: ... nor on /loops/query-1-page/2/query-2-page/2/" no_query_links "$QL_B"
+check "paginated loops: ... nor on /one-loop/query-0-page/2/" no_query_links "$QL_C"
+check "paginated loops: control: the page's links were read" test "$(printf '%s' "$QL_A" | page_links | grep -c "^$PUBLIC/loops/")" -ge 4
+check "paginated loops: from /loops/query-1-page/2/, next is $PUBLIC/loops/query-1-page/3/ (core's relative ?query-1-page=3, read against the query address)" \
+  links_to "$QL_A" "$PUBLIC/loops/query-1-page/3/" 'wp-block-query-pagination-next'
+check "paginated loops: ... loop 2's page 2 keeps loop 1's: $PUBLIC/loops/query-1-page/2/query-2-page/2/" \
+  number_link "$QL_A" "$PUBLIC/loops/query-1-page/2/query-2-page/2/" 2
+check "paginated loops: ... previous, back to page 1, is $PUBLIC/loops/" \
+  links_to "$QL_A" "$PUBLIC/loops/" 'wp-block-query-pagination-previous'
+check "paginated loops: ... and the number 1, with core's filler, is the same address" number_link "$QL_A" "$PUBLIC/loops/" 1
+check "paginated loops: from both page 2s, loop 2's previous keeps loop 1's page: $PUBLIC/loops/query-1-page/2/" \
+  links_to "$QL_B" "$PUBLIC/loops/query-1-page/2/" 'wp-block-query-pagination-previous'
+check "paginated loops: from /one-loop/query-0-page/2/, the number 1 (core's filler alone) is $PUBLIC/one-loop/" \
+  number_link "$QL_C" "$PUBLIC/one-loop/" 1
+check "paginated loops: the version that is also About's address answers 409" equals "$(status_of "$SECRET" /loops/query-1-page/3/)" 409
+check "paginated loops: ... and is not About" lacks "$(fetch /loops/query-1-page/3/)" ABOUT-PAGE
+for path in '/loops/query-1-page/2/?x=1' /loops/query-1-page/02/ /loops/query-2-page/2/query-1-page/2/ /loops/query-1-page/%32/ \
+  /loops/query-1-page/1/; do
+  check "paginated loops: $path is no version: 404" equals "$(status_of "$SECRET" "$path")" 404
+done
+check "paginated loops: without the export header, /loops/query-1-page/2/ is 404" equals "$(status_of "" /loops/query-1-page/2/)" 404
+check "paginated loops: ... and /loops/ prints WordPress's own ?query-1-page=2" contains "$QL_Q0" '?query-1-page=2'
+
+run_export loops-clash
+check "paginated loops: the export fails while a version is also an address of WordPress's own" equals "$EXPORT_STATUS" 1
+check "paginated loops: ... saying which, and what to do" \
+  contains "$EXPORT_OUT" "Error: $PUBLIC/loops/query-1-page/3/ is both a page of a paginated Query Loop on $PUBLIC/loops/ and an address of WordPress's own; rename one"
+check "paginated loops: ... and About's content is not saved there" \
+  sh -c "! grep -q ABOUT-PAGE '$E2E_EXPORT/loops-clash/loops/query-1-page/3/index.html' 2>/dev/null"
+wp option delete e2e_clash_page >/dev/null
+wp rewrite flush >/dev/null
+run_export loops
+QL_OUT="$E2E_EXPORT/loops"
+printf '%s\n' "$EXPORT_OUT" | grep -E '^Error: |query-' | head -20 | sed 's/^/    /'
+check "paginated loops: with the rule gone, the export succeeds" equals "$EXPORT_STATUS" 0
+check "paginated loops: ... with no error"                  lacks "$EXPORT_OUT" "Error: "
+check "paginated loops: ... and no warning of a link with a pagination query" lacks "$EXPORT_OUT" "?query-"
+QL_MISSING=""
+i=1
+while [ "$i" -le "$QL_P1" ]; do
+  j=1
+  while [ "$j" -le "$QL_P2" ]; do
+    f=loops/
+    [ "$i" -gt 1 ] && f="${f}query-1-page/$i/"
+    [ "$j" -gt 1 ] && f="${f}query-2-page/$j/"
+    [ -s "$QL_OUT/${f}index.html" ] || QL_MISSING="$QL_MISSING $f"
+    j=$((j + 1))
+  done
+  i=$((i + 1))
+done
+k=2
+while [ "$k" -le "$QL_P0" ]; do
+  [ -s "$QL_OUT/one-loop/query-0-page/$k/index.html" ] || QL_MISSING="$QL_MISSING one-loop/query-0-page/$k/"
+  k=$((k + 1))
+done
+[ -z "$QL_MISSING" ] || echo "    missing:$QL_MISSING"
+check "paginated loops: every one of the $((QL_P1 * QL_P2)) pairs of /loops/ and the $QL_P0 pages of /one-loop/ is a file" \
+  equals "$QL_MISSING" ""
+check "paginated loops: ... and no more: $((QL_P1 * QL_P2 - 1)) versions of /loops/" \
+  equals "$(find "$QL_OUT/loops" -name index.html | grep -c query-)" "$((QL_P1 * QL_P2 - 1))"
+check "paginated loops: ... and $((QL_P0 - 1)) of /one-loop/" \
+  equals "$(find "$QL_OUT/one-loop" -name index.html | grep -c query-)" "$((QL_P0 - 1))"
+# Besides links, core writes a version's query address into one place of the page: the interactivity router's own
+# state (core/router's url, from get_self_link(), which reads REQUEST_URI) on a page with in-place loading. No link and
+# nothing the exporter follows; the router sets it to the address it navigates to, and no core code reads it besides.
+# So that one is set aside here, and named by the check after, so a change in core shows.
+# ql_none DIR: no HTML file in DIR holds ?query-, once core/router's url is set aside
+ql_none() {
+  [ -d "$1" ] && [ -z "$(find "$1" -name '*.html' -print0 | xargs -0 perl -ne 's|"core/router":\{"url":"[^"]*"||g; if (/\?query-/) { print "$ARGV\n"; exit }')" ]
+}
+check "paginated loops: no exported HTML file holds ?query- (but the router's state, below)" ql_none "$QL_OUT"
+check "paginated loops: ... where a version's page holds its query address, as core's router state" \
+  grep -q "\"core/router\":{\"url\":\"$PUBLIC/loops/?query-1-page=2&query-2-page=2\"" "$QL_OUT/loops/query-1-page/2/query-2-page/2/index.html"
+check "paginated loops: control: the exported page 2 holds loop 1's page 2" \
+  equals "$(loop_titles 1 <"$QL_OUT/loops/query-1-page/2/index.html")" "$(titles_of 1 "$QL_Q1")"
+# shellcheck disable=SC2086 # three IDs
+wp post delete $QL_IDS "$QL_ABOUT" --force >/dev/null
 
 # --- offprint_own_project, against a real compose project -----------------------------------------
 # lib/site.sh's own question (the one a publish asks before any compose call), put to Docker about the throwaway project:

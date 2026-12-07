@@ -91,6 +91,8 @@ final class Exporter
     private array $versions = [];
     /** @var array<string, string> Page path => the page that first linked to a version past the limit. */
     private array $too_many = [];
+    /** @var array<string, int> Page path => how many of its versions were saved. */
+    private array $saved_versions = [];
 
     /**
      * @param string $local_host   The host WordPress really answers to (the site's local host).
@@ -123,7 +125,7 @@ final class Exporter
         $this->robots = $this->robots_failed = [];
         $this->robots_saved = false;
         $this->requests = 0;
-        $this->versions = $this->too_many = [];
+        $this->versions = $this->too_many = $this->saved_versions = [];
         foreach ($seeds->warnings as $warning) {
             $this->report->warning($warning);
         }
@@ -152,9 +154,10 @@ final class Exporter
         while (!$this->queue->isEmpty()) {
             if ($this->requests >= $this->max_requests) {
                 $this->report->error(sprintf(
-                    'Stopped at %d requests, the most one export makes, with %d addresses still to fetch.',
+                    'Stopped at %d requests, the most one export makes, with %d addresses still to fetch.%s',
                     $this->max_requests,
-                    count($this->queue)
+                    count($this->queue),
+                    $this->versions_queued()
                 ));
                 break;
             }
@@ -226,7 +229,41 @@ final class Exporter
         foreach ($this->refused as $address => [$page, $pages]) {
             $this->report->warning("$page links to $address, which is not exported" . ($pages > 1 ? " ($pages pages in all)." : '.'));
         }
+        // How many files the paginated loops made, so the owner sees it: one loop in a template every post uses gives
+        // every post its versions, which multiplies the site, and the 100-per-page limit never says so. A warning, as
+        // the publish shows warnings (the summary line only goes to its log).
+        if ($this->saved_versions !== []) {
+            $this->report->warning(sprintf(
+                '%s saved as versions of paginated Query Loops, on %s.',
+                self::count_of(array_sum($this->saved_versions), 'page'),
+                self::count_of(count($this->saved_versions), 'page')
+            ));
+        }
         return $this->report;
+    }
+
+    /**
+     * For the request cap's error: how many of the addresses queued were versions of paginated loops, and of how many
+     * pages, when any were, as a loop in a template every post uses is the likeliest way to reach the cap.
+     */
+    private function versions_queued(): string
+    {
+        if ($this->versions === []) {
+            return '';
+        }
+        $queued = array_sum(array_map(fn (int $n) => min($n, self::MAX_PAGE_VERSIONS), $this->versions));
+        return sprintf(
+            ' %s queued were versions of paginated Query Loops, on %s: a loop in a template every post uses gives every'
+            . ' post its own.',
+            self::count_of($queued, 'address', 'addresses'),
+            self::count_of(count($this->versions), 'page')
+        );
+    }
+
+    /** "1 page", "2 pages". */
+    private static function count_of(int $n, string $one, string $many = ''): string
+    {
+        return $n . ' ' . ($n === 1 ? $one : ($many === '' ? $one . 's' : $many));
     }
 
     /** An address that doesn't exist: its body becomes 404.html, and its links are followed. */
@@ -325,8 +362,13 @@ final class Exporter
         // robots.txt (that path exactly, whatever its type) is read for its Sitemap: lines, as what is saved there.
         $read = self::key($current) === self::key($url);
         $robots = (string) parse_url($url, PHP_URL_PATH) === '/robots.txt';
-        if ($this->save($file, $response, $current, $url, $read, $robots) && isset($this->robots[self::key($url)])) {
+        $saved = $this->save($file, $response, $current, $url, $read, $robots);
+        if ($saved && isset($this->robots[self::key($url)])) {
             $this->robots_saved = true;
+        }
+        $version = $saved ? Query_Pages::from_path((string) parse_url($url, PHP_URL_PATH)) : null;
+        if ($version !== null) {
+            $this->saved_versions[$version['path']] = ($this->saved_versions[$version['path']] ?? 0) + 1;
         }
         $this->accounted[self::key($url)] = true;
         if (!$read) {

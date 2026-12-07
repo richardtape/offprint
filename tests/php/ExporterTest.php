@@ -742,9 +742,100 @@ final class ExporterTest extends TestCase
         $this->assertStringContainsString(self::O . '/loops/', $report->errors[0]);
         $this->assertStringContainsString('more than 100', $report->errors[0]);
         $this->assertStringContainsString('posts per page', $report->errors[0]);
-        $this->assertLessThanOrEqual(100, count(array_filter($this->fetcher->asked, fn ($u) => str_contains($u, '/loops/query-1-page/'))));
+        $this->assertStringContainsString('(first seen on ' . self::O . '/loops/)', $report->errors[0]);
+        // Exactly the first 100, in the order linked: the limit stops the queue, not the fetching of what it let in.
+        $asked = array_values(array_filter($this->fetcher->asked, fn ($u) => str_contains($u, '/loops/query-1-page/')));
+        $this->assertSame(array_map(fn ($k) => self::O . "/loops/query-1-page/$k/", range(2, 101)), $asked);
         $this->assertFileExists("$this->out/loops/index.html");
+        $this->assertFileDoesNotExist("$this->out/loops/query-1-page/102/index.html");
         $this->assertSame([], array_filter($report->warnings, fn ($w) => str_contains($w, 'not exported')));
+    }
+
+    public function test_the_limit_error_names_the_page_where_it_was_first_passed(): void
+    {
+        // /loops/ links to 99 versions; its page 100 links to the 100th (101) and the 101st (102), past the limit.
+        $routes = self::loop_versions('/loops/', 'query-1-page', range(2, 100));
+        $routes['/loops/query-1-page/100/'] = self::page('<a href="/loops/query-1-page/101/">101</a><a href="/loops/query-1-page/102/">102</a>');
+        $routes['/loops/query-1-page/101/'] = self::page('<p>page 101</p>');
+        $routes['/loops/query-1-page/102/'] = self::page('<p>page 102</p>');
+        $report = $this->export($routes + ['/' => self::page('<a href="/loops/">l</a>')]);
+        $this->assertCount(1, $report->errors);
+        $this->assertStringStartsWith(self::O . '/loops/ has more than 100 versions', $report->errors[0]);
+        $this->assertStringContainsString('(first seen on ' . self::O . '/loops/query-1-page/100/)', $report->errors[0]);
+        $this->assertTrue($this->asked_for('/loops/query-1-page/101/'));
+        $this->assertFalse($this->asked_for('/loops/query-1-page/102/'));
+    }
+
+    public function test_the_versions_saved_are_counted_in_one_warning(): void
+    {
+        $report = $this->export(
+            self::loop_versions('/a/', 'query-1-page', range(2, 5)) + self::loop_versions('/b/', 'query-2-page', range(2, 3))
+            + ['/' => self::page('<a href="/a/">a</a><a href="/b/">b</a>')]
+        );
+        $this->assertSame([], $report->errors);
+        $this->assertSame(['6 pages saved as versions of paginated Query Loops, on 2 pages.'], $report->warnings);
+    }
+
+    public function test_one_version_on_one_page_is_counted_in_the_singular(): void
+    {
+        $report = $this->export(self::loop_versions('/a/', 'query-1-page', [2]) + ['/' => self::page('<a href="/a/">a</a>')]);
+        $this->assertSame(['1 page saved as versions of paginated Query Loops, on 1 page.'], $report->warnings);
+    }
+
+    public function test_a_version_not_saved_is_not_counted(): void
+    {
+        $report = $this->export([
+            '/' => self::page('<a href="/a/">a</a>'),
+            '/a/' => self::page('<a href="/a/query-1-page/2/">2</a><a href="/a/query-1-page/3/">3</a>'),
+            '/a/query-1-page/2/' => self::page('<p>2</p>'),
+            '/a/query-1-page/3/' => ['status' => 404, 'body' => 'gone'],
+        ]);
+        $this->assertCount(1, $report->errors);
+        $this->assertSame(['1 page saved as versions of paginated Query Loops, on 1 page.'], $report->warnings);
+    }
+
+    public function test_a_site_with_no_versions_has_no_count(): void
+    {
+        $report = $this->export(['/' => self::page('<a href="/a/">a</a>'), '/a/' => self::page('a')]);
+        $this->assertSame([], $report->warnings);
+    }
+
+    public function test_the_request_ceiling_counts_the_versions_queued(): void
+    {
+        // A loop on every post's template: each post has its own versions, and the crawl reaches the cap.
+        $routes = ['/' => self::page(implode('', array_map(fn ($i) => "<a href=\"/p$i/\">$i</a>", range(1, 5))))];
+        foreach (range(1, 5) as $i) {
+            $routes += self::loop_versions("/p$i/", 'query-1-page', range(2, 4));
+        }
+        $report = $this->export($routes, ['/'], 10);
+        $this->assertCount(1, $report->errors);
+        $this->assertStringStartsWith('Stopped at 10 requests, the most one export makes, with ', $report->errors[0]);
+        $this->assertMatchesRegularExpression(
+            '/ \d+ addresses queued were versions of paginated Query Loops, on \d+ pages: a loop in a template every post uses gives every post its own\.$/',
+            $report->errors[0]
+        );
+    }
+
+    public function test_the_request_ceiling_counts_them_exactly(): void
+    {
+        // /a/ and /b/ queue 3 versions each before the cap (404 probe, /, /a/, /b/, then the versions).
+        $report = $this->export(
+            self::loop_versions('/a/', 'query-1-page', range(2, 4)) + self::loop_versions('/b/', 'query-1-page', range(2, 4))
+            + ['/' => self::page('<a href="/a/">a</a><a href="/b/">b</a>')],
+            ['/'],
+            5
+        );
+        $this->assertStringEndsWith(
+            ' 6 addresses queued were versions of paginated Query Loops, on 2 pages: a loop in a template every post uses gives every post its own.',
+            $report->errors[0]
+        );
+    }
+
+    public function test_the_request_ceiling_without_versions_says_nothing_of_them(): void
+    {
+        $links = implode('', array_map(fn ($i) => "<a href=\"/$i/\">$i</a>", range(1, 9)));
+        $report = $this->export(['/' => self::page($links)], ['/'], 4);
+        $this->assertStringNotContainsString('Query Loop', implode("\n", $report->errors));
     }
 
     public function test_the_limit_is_per_page(): void

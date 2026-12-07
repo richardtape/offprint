@@ -248,7 +248,9 @@ final class Export_Mode
         }
         $fixed = self::to_public($body);
         // After the origins are public, so a link to a loop's page reads as this site's. HTML only: a feed or a
-        // script is never read as markup.
+        // script is never read as markup. On an early flush this is one chunk of the page, which the tag processor
+        // reads from its start with no context (a chunk that begins inside a tag or a script reads wrongly); a link
+        // it misses there keeps its ?query- address, and the exporter warns of it as of any link not exported.
         if (self::is_html()) {
             $fixed = self::version_links($fixed);
         }
@@ -287,6 +289,9 @@ final class Export_Mode
         $query = Query_Pages::to_query($version['pages']);
         $_SERVER['REQUEST_URI'] = $version['path'] . '?' . $query;
         $_SERVER['QUERY_STRING'] = $query;
+        // Replaced, not added to: the request had no query string of its own, so $_GET should be empty already, but
+        // this way it holds core's keys and the page numbers and nothing else by construction, whatever ran first.
+        $_GET = array();
         foreach ($version['pages'] as $key => $n) {
             $_GET[$key] = (string) $n;
         }
@@ -301,6 +306,11 @@ final class Export_Mode
      * silently in place of the object. So WordPress is asked, its own way, whether the path as it stands resolves to
      * anything: a second request parse, then the query it makes. If it does, the answer is 409, which the exporter
      * reports as this clash, naming the address, and the owner renames one.
+     *
+     * The second parse is WordPress's own, so it runs the parse_request and request hooks a second time, as any parse
+     * does. What it can't catch: a plugin that answers a path itself and exits before WordPress parses the request
+     * (on init, say) never reaches here, so a route of that kind at a path form's address is served in place of the
+     * loop page, and the exporter saves whatever it printed.
      */
     public static function refuse_clash(): void
     {

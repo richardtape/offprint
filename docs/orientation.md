@@ -88,9 +88,10 @@ This is the part people ask about, and the part most likely to be extended.
   WordPress core pages a loop that doesn't inherit the main query with `?query-N-page=M`. Export mode answers
   `/loops/query-1-page/2/` as WordPress would answer that query, and prints a loop's links as these paths, so the
   exporter follows them as ordinary pages: "never a page address with a query string" stays true, since a version's
-  path form has none. This is the one place the tool knows a format by name, because it is core's own, as
-  `/page/2/` is. At most 100 versions of one page, and a path that is also a real object of WordPress's is an
-  error (the reference says what the owner does).
+  path form has none. It knows that format by name because it is a core format, like `/page/2/`: the rule that the
+  tool knows no theme, block or plugin by name is about the ones the owner chose, and WordPress core's own Query Loop
+  pagination is its one stated exception (`CLAUDE.md`). At most 100 versions of one page, and a path that is also a
+  real object of WordPress's is an error (the reference says what the owner does).
 - **Every address ends as a saved file, an error or a warning** (`Report.php`). An error fails the publish.
 
 Its limits are real and should not be hidden: every publish crawls the whole site again; a page that is in no

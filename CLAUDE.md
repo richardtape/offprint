@@ -154,9 +154,10 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   (`docs/security.md`).
   Every defence in `bin/publish` and `bin/check-site` has a test and a comment saying why. Do not weaken, skip or make
   one optional; if a change needs that, stop and ask.
-- The exporter, the plugin and the checks know no theme, block or plugin by name. `bin/publish`, `bin/check-site`,
-  `bin/check-site-addresses.php` and `lib/` name no host, comments included: what a host needs is in its adapter
-  (`tests/names.test.sh` checks).
+- The exporter, the plugin and the checks know no theme, block or plugin by name, but for WordPress core's own Query
+  Loop pagination format (`Query_Pages.php`; approach B, accepted by the owner on 6 December 2026). `bin/publish`,
+  `bin/check-site`, `bin/check-site-addresses.php` and `lib/` name no host, comments included: what a host needs is in
+  its adapter (`tests/names.test.sh` checks).
 - Adapter code is the tool's own (`adapters/NAME`) or the owner's committed code (`SITE/adapters/NAME`, every file
   tracked and unchanged); nothing from a folder WordPress can write is ever sourced. `lib/adapter.sh`'s header is the
   contract.
@@ -282,7 +283,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1140 tests
+composer install && vendor/bin/phpunit      # 1148 tests
 node --test tests/*.test.js                 # 111 tests
 bash tests/check-site.test.sh               # 815
 bash tests/new.test.sh                      # 381
@@ -298,7 +299,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 586; needs Docker; not in CI
+bash tests/e2e.sh                           # 616; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh or rehearsal.sh
@@ -307,8 +308,7 @@ bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the r
 bash tests/collect-real.sh                  # 31; needs the real age; not in CI
 bash tests/pigeonhole-real.sh               # 25; needs node, npm, the real age and the network; not in CI
 bash tests/rehearsal.sh                     # 152; needs Docker, node, the real age and ssh, and the network; not in CI;
-                                            # never beside e2e.sh, compat-seo.sh or
-                                            # compat-pagination.sh
+                                            # never beside e2e.sh, compat-seo.sh or compat-pagination.sh
 bash tests/site.test.sh SITE_DIR            # needs a real, running site; not in CI
 ```
 
@@ -340,9 +340,9 @@ the `plutil` and `install-agent` cases) are never run in CI. So run `check-site`
   on the `PATH`. Never run the real `npm ci`, wrangler or `security` from a test.
 - Never run the real `security` command in any form that can write (add, delete, set, `-i`, a keychain's settings),
   outside a step the owner attends; experiments use a stand-in only (one such experiment once left stray items in a login Keychain).
-- `tests/e2e.sh`, `tests/compat-seo.sh` and `tests/compat-pagination.sh` use the compose project `offprint-e2e` (`tests/e2e-setup.sh`) and remove
-  it; they share it, so never run both at once (each refuses to start while it exists). Never point a test at a real
-  site's compose project, folder, address or port.
+- `tests/e2e.sh`, `tests/compat-seo.sh` and `tests/compat-pagination.sh` use the compose project `offprint-e2e`
+  (`tests/e2e-setup.sh`) and remove it; they share it, so never run two at once (each refuses to start while it
+  exists). Never point a test at a real site's compose project, folder, address or port.
 - `tests/site.test.sh` needs a real site and is not in CI.
 - No test runs the real `age` but `tests/backup-real.sh`, which makes its keys in shell variables only and touches no
   site. Every other suite that reaches a publish or `offprint backup verify` has `tests/fixtures/age-standin` first on
@@ -366,7 +366,8 @@ the `plutil` and `install-agent` cases) are never run in CI. So run `check-site`
   its own (compose project `offprint-rehearsal`, on a private network, the web server's two ports on 127.0.0.1
   only), with keys it makes for the run, a stand-in Keychain, a `HOME` of its own (nothing of the owner's ssh is
   read) and a stand-in `osascript`. It also uses the throwaway WordPress (`offprint-e2e`), so never beside
-  `tests/e2e.sh`, `tests/compat-seo.sh` or `tests/compat-pagination.sh`; it refuses to start while either project has anything, and removes both.
+  `tests/e2e.sh`, `tests/compat-seo.sh` or `tests/compat-pagination.sh`; it refuses to start while either project has
+  anything, and removes both.
   Run it on the Mac before merging any change to the fetch, the keys, `pigeonhole/server/`, what `print-server`
   prints, the agent's part in comments, or the import.
 - `offprint backup restore` replaces a WordPress's whole database. Run it only against a stand-in `docker`

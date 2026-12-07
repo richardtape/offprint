@@ -990,36 +990,48 @@ the lists a page builder makes, are not covered. The site builder Offprint is fo
   page: "has more than 100 versions of its paginated Query Loops (first seen on PAGE) ... show fewer paginated loops
   on that page, or more posts per page in them." The exporter finds versions only by fetching them, so it can't say
   how many there are. Fix it in WordPress (fewer loops on that page, or more posts to a page), then publish again.
+- **A paginated loop in a template** (a single post's, say) gives every page that uses the template versions of its
+  own: 500 posts, each with a loop of three pages, are 1,000 more pages to export. The publish's warnings say how many
+  pages were saved as versions of paginated Query Loops, and on how many pages; an export stops at 20,000 requests,
+  and its error then says how many of the addresses queued were versions. Put such a loop on one page instead, take
+  its Pagination block away, or show more posts to a page.
 - **A path form that is also something of WordPress's own** (a category whose slug is a page number, a page slugged
   `query-1-page`, a custom post type's route) fails the publish: "ADDRESS is both a page of a paginated Query Loop on
   PAGE and an address of WordPress's own; rename one". Rename the object or the loop's page. It is never silently one
   standing in for the other.
 - **A version is served one level deeper than its page.** A relative link written as `foo/` or `../x/` (WordPress
-  almost never prints one) would point somewhere else on the static site than it did on the page. The export reports
-  such a link as a broken link, an error or a warning as for any link; it is never silent.
+  almost never prints one) would point somewhere else on the static site than it did on the page. The export follows
+  it where the static site would, so a page that isn't there is a broken link, an error or a warning as for any link.
 - **Old `?query-...` addresses on the live site** (bookmarks, search engines) show page 1: a static host ignores the
   query. They are not redirected.
-- **A link a script builds** is not rewritten, and is warned about as any link to an address not exported.
+- **A pagination link the rewrite doesn't change** in the HTML WordPress serves (one that isn't an `<a href>`, or one
+  to another page's path) is warned about, as any link to an address not exported. One a script builds in the
+  visitor's browser is not seen at all (the export reads the served HTML only), and on the live site it shows page 1.
+  One such case comes from WordPress itself: on a version of a page that also has the main query's pagination (an
+  archive showing a post whose content holds a paginated loop, or a template with both), WordPress carries the loop's
+  page into the main query's links, `/category/news/page/2/?query-4-page=2`. The export warns of each; on the live
+  site such a link shows that archive page, with the loop on its page 1.
 - **It changes the plugin**, so a site replaces its plugin copy before its next publish (the publish says how:
   [Upgrading Offprint](#upgrading-offprint)).
 
 It has run in WordPress and in the suites below, with core's blocks; no real site's publish has been checked in a
-browser yet. Describe it as no more than that.
+browser yet.
 
 ## Paginated Query Loops under themes and WordPress versions
 
 A core Query Loop that doesn't inherit the main query pages with `?query-N-page=M`, which a static site can't answer;
-the export saves each page at a plain path (`/loops/query-1-page/2/`) and links to it there. `bash tests/compat-pagination.sh THEME_SLUG [WP_VERSION]`
-tests that under a theme from wordpress.org and, when a version is given, a WordPress of that version (installed
-first). It uses the throwaway WordPress as `tests/e2e.sh` does, with 13 posts, a page with two loops (three posts a
-page by date, and four a page by title with in-place loading) and a page with one, a way in from the front (a block
-theme's navigation, or a classic theme's menu in its first location), and checks: the export has no errors; every
-combination of the loops' pages, counted from the posts, is a file; no exported file holds `?query-` (but core's
-interactivity router's own record of the page's address, which no link reads); no link on a loop's page holds it or
-core's `cst`; from a version's page, the next link is the next path (loop 1's from its page 2, loop 2's from its page 2, and the
-single loop's); loop 2's links from loop 1's page 2 keep loop 1's page; no file holds the local hostname; and
-`bin/check-site` passes. Its last line is the table's row. It needs Docker, the network and the host's PHP 8.4 or newer
-(`bin/check-site` is run on the export, as everywhere). `COMPAT_PERMALINKS` sets the permalink structure: `/%postname%/` (the default) or `/%category%/%postname%/`, and
+the export saves each page at a plain path (`/loops/query-1-page/2/`) and links to it there.
+`bash tests/compat-pagination.sh THEME_SLUG [WP_VERSION]` tests that under a theme from wordpress.org and, when a
+version is given, a WordPress of that version (installed first). It uses the throwaway WordPress as `tests/e2e.sh`
+does, with 13 posts, a page with two loops (three posts a page by date, and four a page by title with in-place loading)
+and a page with one, a way in from the front (a block theme's navigation, or a classic theme's menu in its first
+location), and checks: the export has no errors; every combination of the loops' pages, counted from the posts, is a
+file; no exported file holds `?query-` (but core's interactivity router's own record of the page's address, which no
+link reads); no link on a loop's page holds it or core's `cst`; from a version's page, the next link is the next path
+(loop 1's from its page 2, loop 2's from its page 2, and the single loop's); loop 2's links from loop 1's page 2 keep
+loop 1's page; no file holds the local hostname; and `bin/check-site` passes. Its last line is the table's row. It
+needs Docker, the network and the host's PHP 8.4 or newer (`bin/check-site` is run on the export, as everywhere).
+`COMPAT_PERMALINKS` sets the permalink structure: `/%postname%/` (the default) or `/%category%/%postname%/`, and
 nothing else.
 
 | Theme | Version | WordPress | Permalinks | Tested | Result |
@@ -1033,22 +1045,27 @@ nothing else.
 | Astra (`astra`) | 4.14.3 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
 | GeneratePress (`generatepress`) | 3.6.1 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
 | Kadence (`kadence`) | 1.6.0.2 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 7.1.5 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Twenty Twenty-Five (`twentytwentyfive`) | 1.5 | 6.9 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.7 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.6 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.4 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.3 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.6 | 6.2 | `/%postname%/` | 6 December 2026 | 12 ok, 0 FAIL |
 
 Every row is from the script's 12 checks.
 
-What was run: `twentytwentyfour` on WordPress 6.2, 6.3, 6.4, 6.7 and 7.1.5, and `twentytwentyfive` on 7.1.5 under both
-permalink structures; the other themes on 7.1.5 only. Nothing was run on 6.5, 6.6 or between 6.7 and 7.1.5 (6.8 to 7.0). Query Loop pagination works on WordPress 6.4 and newer: 6.4 is the oldest WordPress that has all four things
-the export relies on, read from core's source at the release tags (the `query-N-page` key, 5.8; the `cst` filler of the
-page-number links, 5.9; `WP_HTML_Tag_Processor`, 6.2; a Query block's `enhancedPagination`, 6.4), and the export's
-part of pagination (the key, the filler, the block's links) needs nothing core added after 6.4, which the versions run
-are evidence of, not a proof. The suite also passed on 6.3 and 6.2, where there is no in-place loading, so those are
-not claimed. On the official image's PHP 8.3 every run printed no
-`Deprecated` or `Notice` line (the script shows any it sees).
+What was run: `twentytwentyfour` on WordPress 6.4, 6.6, 6.7 and 7.1.5; `twentytwentyfive` on 6.9, and on 7.1.5 under
+both permalink structures; the other themes on 7.1.5 only. Nothing was run on 6.5, 6.8, 7.0 or 7.1 before 7.1.5.
+Twenty Twenty-Four 1.6 requires WordPress 6.4, and Twenty Twenty-Five 1.5 requires 6.7 (each theme's `Requires at
+least`), so neither was run on a WordPress older than that.
+
+With ordinary links, Query Loop pagination is tested on the versions the table shows, and expected to work on 6.4 and
+newer: 6.4 is the oldest WordPress that has all four things the export relies on, read from core's source at the release
+tags (the `query-N-page` key, 5.8; the `cst` filler of the page-number links, 5.9; `WP_HTML_Tag_Processor`, 6.2; a Query
+block's `enhancedPagination`, 6.4), and the export's part of pagination (the key, the filler, the block's links) needs
+nothing core added after 6.4, which the versions run are evidence of, not a proof. In-place loading needs 6.4 or newer
+too, but the script checks links and files only, not what a browser does with them: in-place loading on such files has
+been seen in a browser once, on 7.1.5, in the spike before this was built (on a static copy made by hand as the export
+makes it), and on no other version; a browser check of a real publish is still to come. On the official image's PHP 8.3
+every run printed no `Deprecated` or `Notice` line (the script shows any it sees).
 
 ## Tests
 

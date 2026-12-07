@@ -788,6 +788,8 @@ printf '%s\n' "$EXPORT_OUT" | grep -E '^Error: |query-' | head -20 | sed 's/^/  
 check "paginated loops: with the rule gone, the export succeeds" equals "$EXPORT_STATUS" 0
 check "paginated loops: ... with no error"                  lacks "$EXPORT_OUT" "Error: "
 check "paginated loops: ... and no warning of a link with a pagination query" lacks "$EXPORT_OUT" "?query-"
+check "paginated loops: ... and the count of versions saved, and of the pages they are of" \
+  contains "$EXPORT_OUT" "Warning: $((QL_P1 * QL_P2 - 1 + QL_P0 - 1)) pages saved as versions of paginated Query Loops, on 2 pages."
 QL_MISSING=""
 i=1
 while [ "$i" -le "$QL_P1" ]; do
@@ -832,6 +834,106 @@ check "paginated loops: control: the exported page 2 holds loop 1's page 2" \
   equals "$(loop_titles 1 <"$QL_OUT/loops/query-1-page/2/index.html")" "$(titles_of 1 "$QL_Q1")"
 # shellcheck disable=SC2086 # three IDs
 wp post delete $QL_IDS "$QL_ABOUT" --force >/dev/null
+
+# --- paginated Query Loops at the front page and in a post --------------------------------------------------------
+# The same, where a version's path has no page folder of its own: a static front page whose content holds a loop (its
+# versions at the root, /query-3-page/2/), and a post holding one (/loop-post/query-4-page/2/, where WordPress's own
+# rules read the path as a post's or a page's page 2, which the clash check must not mistake for an object). The front
+# page is put back to the latest posts afterwards. The post's content, loop and all, is also on the archives that show
+# it (the theme shows whole posts there), and there WordPress carries the loop's page into the main query's own
+# pagination: from /category/uncategorized/query-4-page/2/, its next page is
+# /category/uncategorized/page/2/?query-4-page=2. That is another page's path, which the rewrite leaves alone (only a
+# link to the page itself is a version of it), so the export warns of each such link, as of any link not exported;
+# checked below, so a change shows.
+ql_loop() {   # ql_loop ID: one loop numbered ID, three posts a page by title, with its pagination
+  printf '%s' '<!-- wp:query {"queryId":'"$1"',"query":{"perPage":3,"pages":0,"offset":0,"postType":"post","order":"asc","orderBy":"title","inherit":false}} -->
+<div class="wp-block-query"><!-- wp:post-template -->
+<!-- wp:post-title {"isLink":true} /-->
+<!-- /wp:post-template -->
+<!-- wp:query-pagination -->
+<!-- wp:query-pagination-previous /-->
+<!-- wp:query-pagination-numbers /-->
+<!-- wp:query-pagination-next /-->
+<!-- /wp:query-pagination --></div>
+<!-- /wp:query -->'
+}
+QP_FRONT=$(wp post create --user=e2e-admin --post_type=page --post_title=Front --post_name=front --post_status=publish --post_content="$(ql_loop 3)" --porcelain)
+QP_POST=$(wp post create --user=e2e-admin --post_title='Loop post' --post_name=loop-post --post_status=publish --post_content="$(ql_loop 4)" --porcelain)
+QP_SHOW=$(wp option get show_on_front)
+wp option update show_on_front page >/dev/null
+wp option update page_on_front "$QP_FRONT" >/dev/null
+wp rewrite flush >/dev/null
+QP_N=$(wp post list --post_type=post --post_status=publish --format=count)
+QP_P=$(( (QP_N + 2) / 3 ))
+echo "# a loop at the front page and in a post: $QP_N posts, so $QP_P pages each"
+QP_F1=$(fetch_with "" /)
+QP_F2=$(fetch_with "" '/?query-3-page=2')
+QP_S1=$(fetch_with "" /loop-post/)
+QP_S2=$(fetch_with "" '/loop-post/?query-4-page=2')
+check "paginated loops, placements: control: enough posts for a third page ($QP_N)" test "$QP_N" -ge 7
+check "paginated loops, placements: control: the front page is Front, with its loop" contains "$QP_F1" 'query-3-page=2'
+check "paginated loops, placements: control: WordPress shows the front page's loop on page 2 at its query address" \
+  test -n "$(titles_of 1 "$QP_F2")" -a "$(titles_of 1 "$QP_F2")" != "$(titles_of 1 "$QP_F1")"
+check "paginated loops, placements: control: and the post's loop on page 2" \
+  test -n "$(titles_of 1 "$QP_S2")" -a "$(titles_of 1 "$QP_S2")" != "$(titles_of 1 "$QP_S1")"
+QP_FA=$(fetch /query-3-page/2/)
+QP_SA=$(fetch /loop-post/query-4-page/2/)
+check "paginated loops, placements: export mode answers /query-3-page/2/ with 200" equals "$(status_of "$SECRET" /query-3-page/2/)" 200
+check "paginated loops, placements: ... the front page's loop on its page 2" equals "$(titles_of 1 "$QP_FA")" "$(titles_of 1 "$QP_F2")"
+check "paginated loops, placements: ... no link on it holds ?query- or cst" no_query_links "$QP_FA"
+check "paginated loops, placements: ... next is $PUBLIC/query-3-page/3/" \
+  links_to "$QP_FA" "$PUBLIC/query-3-page/3/" 'wp-block-query-pagination-next'
+check "paginated loops, placements: ... previous, back to page 1, is $PUBLIC/" \
+  links_to "$QP_FA" "$PUBLIC/" 'wp-block-query-pagination-previous'
+check "paginated loops, placements: ... and the number 1 is the same address" number_link "$QP_FA" "$PUBLIC/" 1
+check "paginated loops, placements: export mode answers /loop-post/query-4-page/2/ with 200" \
+  equals "$(status_of "$SECRET" /loop-post/query-4-page/2/)" 200
+check "paginated loops, placements: ... the post's loop on its page 2" equals "$(titles_of 1 "$QP_SA")" "$(titles_of 1 "$QP_S2")"
+check "paginated loops, placements: ... no link on it holds ?query- or cst" no_query_links "$QP_SA"
+check "paginated loops, placements: ... next is $PUBLIC/loop-post/query-4-page/3/" \
+  links_to "$QP_SA" "$PUBLIC/loop-post/query-4-page/3/" 'wp-block-query-pagination-next'
+check "paginated loops, placements: ... previous, back to page 1, is $PUBLIC/loop-post/" \
+  links_to "$QP_SA" "$PUBLIC/loop-post/" 'wp-block-query-pagination-previous'
+run_export placements
+QP_OUT="$E2E_EXPORT/placements"
+# Every warning of a pagination query but the archives' main-query links (above), and the first of those, shown.
+QP_WARN=$(printf '%s\n' "$EXPORT_OUT" | grep '^Warning: ' | grep -F -- '?query-' | grep -Ev '/page/[0-9]+/\?query-4-page=[0-9]+, which is not exported\.$')
+printf '%s\n' "$EXPORT_OUT" | grep -E '^Error: ' | head -20 | sed 's/^/    /'
+[ -z "$QP_WARN" ] || printf '%s\n' "$QP_WARN" | head -20 | sed 's/^/    /'
+printf '%s\n' "$EXPORT_OUT" | grep -F -- '?query-' | head -1 | sed 's/^/    the first: /'
+check "paginated loops, placements: the export succeeds" equals "$EXPORT_STATUS" 0
+check "paginated loops, placements: ... with no error (no version taken for an address of WordPress's own)" lacks "$EXPORT_OUT" "Error: "
+check "paginated loops, placements: ... and no warning of a link with a pagination query but an archive's main pagination" \
+  equals "$QP_WARN" ""
+check "paginated loops, placements: an archive's main next page, from its version, carries the loop's page and is warned about" \
+  contains "$EXPORT_OUT" "Warning: $PUBLIC/category/uncategorized/query-4-page/2/ links to $PUBLIC/category/uncategorized/page/2/?query-4-page=2, which is not exported."
+check "paginated loops, placements: ... and the archive's own versions are files" \
+  test -s "$QP_OUT/category/uncategorized/query-4-page/2/index.html"
+QP_MISSING=""
+k=2
+while [ "$k" -le "$QP_P" ]; do
+  [ -s "$QP_OUT/query-3-page/$k/index.html" ] || QP_MISSING="$QP_MISSING query-3-page/$k/"
+  [ -s "$QP_OUT/loop-post/query-4-page/$k/index.html" ] || QP_MISSING="$QP_MISSING loop-post/query-4-page/$k/"
+  k=$((k + 1))
+done
+[ -z "$QP_MISSING" ] || echo "    missing:$QP_MISSING"
+check "paginated loops, placements: every one of the $QP_P pages of each loop is a file" equals "$QP_MISSING" ""
+check "paginated loops, placements: ... and no more: $((QP_P - 1)) versions of the front page" \
+  equals "$(find "$QP_OUT/query-3-page" -name index.html 2>/dev/null | grep -c .)" "$((QP_P - 1))"
+check "paginated loops, placements: ... and $((QP_P - 1)) of the post" \
+  equals "$(find "$QP_OUT/loop-post" -path '*query-*' -name index.html 2>/dev/null | grep -c .)" "$((QP_P - 1))"
+check "paginated loops, placements: no exported HTML file of the front page's versions holds ?query-" ql_none "$QP_OUT/query-3-page"
+check "paginated loops, placements: ... nor the front page" sh -c "test -s '$QP_OUT/index.html' && ! grep -q '?query-' '$QP_OUT/index.html'"
+check "paginated loops, placements: ... nor any of the post's" ql_none "$QP_OUT/loop-post"
+check "paginated loops, placements: the exported front page's page 2 holds its loop's page 2" \
+  equals "$(loop_titles 1 <"$QP_OUT/query-3-page/2/index.html")" "$(titles_of 1 "$QP_F2")"
+check "paginated loops, placements: ... and the post's" \
+  equals "$(loop_titles 1 <"$QP_OUT/loop-post/query-4-page/2/index.html")" "$(titles_of 1 "$QP_S2")"
+wp option update show_on_front "$QP_SHOW" >/dev/null
+wp option update page_on_front 0 >/dev/null
+wp post delete "$QP_FRONT" "$QP_POST" --force >/dev/null
+wp rewrite flush >/dev/null
+check "paginated loops, placements: the front page is the latest posts again" equals "$(wp option get show_on_front)" posts
 
 # --- offprint_own_project, against a real compose project -----------------------------------------
 # lib/site.sh's own question (the one a publish asks before any compose call), put to Docker about the throwaway project:

@@ -252,10 +252,13 @@ final class Exporter
             return '';
         }
         $queued = array_sum(array_map(fn (int $n) => min($n, self::MAX_PAGE_VERSIONS), $this->versions));
+        // "Of the addresses this export queued": the count covers the whole run, so it can be more than the "still to
+        // fetch" beside it in the cap's error, and must not read as a part of that number.
         return sprintf(
-            ' %s queued were versions of paginated Query Loops, on %s: a loop in a template every post uses gives every'
-            . ' post its own.',
-            self::count_of($queued, 'address', 'addresses'),
+            ' Of the addresses this export queued, %d %s of paginated Query Loops, on %s: a loop in a template every'
+            . ' post uses gives every post its own.',
+            $queued,
+            $queued === 1 ? 'was a version' : 'were versions',
             self::count_of(count($this->versions), 'page')
         );
     }

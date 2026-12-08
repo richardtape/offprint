@@ -308,9 +308,11 @@ final class Export_Mode
      * reports as this clash, naming the address, and the owner renames one.
      *
      * The second parse is WordPress's own, so it runs the parse_request and request hooks a second time, as any parse
-     * does. What it can't catch: a plugin that answers a path itself and exits before WordPress parses the request
-     * (on init, say) never reaches here, so a route of that kind at a path form's address is served in place of the
-     * loop page, and the exporter saves whatever it printed.
+     * does. What it can't catch is a plugin that routes requests itself instead of through WordPress's rewrite rules,
+     * if it has a route at a path form's address. One that reads the address on init or later sees the query address
+     * (answer_version() rewrote it as this plugin loaded), so its route doesn't match and the loop page is saved in
+     * its place. One that reads it before this plugin loads (another must-use plugin, say) sees the path form, so its
+     * page is saved in the loop page's place. Either way nothing says so. Both need a route ending query-N-page/M/.
      */
     public static function refuse_clash(): void
     {

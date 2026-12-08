@@ -997,8 +997,9 @@ the lists a page builder makes, are not covered. The site builder Offprint is fo
   its Pagination block away, or show more posts to a page.
 - **A path form that is also something of WordPress's own** (a category whose slug is a page number, a page slugged
   `query-1-page`, a custom post type's route) fails the publish: "ADDRESS is both a page of a paginated Query Loop on
-  PAGE and an address of WordPress's own; rename one". Rename the object or the loop's page. It is never silently one
-  standing in for the other.
+  PAGE and an address of WordPress's own; rename one". Rename the object or the loop's page. The check asks
+  WordPress's own rewrite rules, so a plugin that routes requests itself, with a route ending `query-N-page/M/`, is
+  not caught: one page would be saved in the other's place.
 - **A version is served one level deeper than its page.** A relative link written as `foo/` or `../x/` (WordPress
   almost never prints one) would point somewhere else on the static site than it did on the page. The export follows
   it where the static site would, so a page that isn't there is a broken link, an error or a warning as for any link.

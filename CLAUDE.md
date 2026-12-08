@@ -83,9 +83,9 @@ plugin/                       the WordPress plugin: offprint.php, offprint/{admi
                               src/Forms.php is the forms contract, the hooks a forms plugin's integration calls (its
                               form's tag made unable to post, its description, its confirmation, a form it can't
                               show), and src/Form_Description.php a form's description held to its contract (no
-                              WordPress function); src/Query_Pages.php is WordPress core's Query Loop pagination format and the path
-                              each page is saved at (no WordPress function); src/Seeds.php's offprint_export_addresses
-                              takes a plugin's own files;
+                              WordPress function); src/Query_Pages.php is WordPress core's Query Loop pagination
+                              format and the path each page is saved at (no WordPress function); src/Seeds.php's
+                              offprint_export_addresses takes a plugin's own files;
                               src/Comments_View.php is what the admin bar says of comments and forms (counts of each
                               kind, and times);
                               offprint/pigeonhole.js and pigeonhole-loader.js are the scripts that page loads, built

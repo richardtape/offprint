@@ -811,7 +811,7 @@ final class ExporterTest extends TestCase
         $this->assertCount(1, $report->errors);
         $this->assertStringStartsWith('Stopped at 10 requests, the most one export makes, with ', $report->errors[0]);
         $this->assertMatchesRegularExpression(
-            '/ \d+ addresses queued were versions of paginated Query Loops, on \d+ pages: a loop in a template every post uses gives every post its own\.$/',
+            '/ Of the addresses this export queued, \d+ were versions of paginated Query Loops, on \d+ pages: a loop in a template every post uses gives every post its own\.$/',
             $report->errors[0]
         );
     }
@@ -826,7 +826,7 @@ final class ExporterTest extends TestCase
             5
         );
         $this->assertStringEndsWith(
-            ' 6 addresses queued were versions of paginated Query Loops, on 2 pages: a loop in a template every post uses gives every post its own.',
+            ' Of the addresses this export queued, 6 were versions of paginated Query Loops, on 2 pages: a loop in a template every post uses gives every post its own.',
             $report->errors[0]
         );
     }

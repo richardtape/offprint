@@ -1055,4 +1055,129 @@ final class ExporterTest extends TestCase
         $this->assertErrorContains($report, 'is not empty');
         $this->assertSame([], $this->fetcher->asked);
     }
+    // --- the second pass: the search files, after the crawl (Task 5) ----------------------------------------------
+
+    /**
+     * An export whose $then is asked, once the crawl is done, for more addresses (the search files); it records what it
+     * was given, and gives $more.
+     *
+     * @param array<string, array> $routes
+     */
+    private function export_then(array $routes, array|string $more, array &$given, int $max_requests = 20000): Report
+    {
+        foreach ($routes as $path => $route) {
+            $this->fetcher->routes[self::O . $path] = $route;
+        }
+        $exporter = new Exporter(self::O, $this->fetcher, 'wp.local', self::SECRET, $max_requests);
+        $calls = 0;
+        $report = $exporter->run($this->out, new Seeds([self::O . '/']), function (array $pages) use ($more, &$given, &$calls) {
+            $calls++;
+            $given = $pages;
+            return is_string($more) ? $more : array_map(fn ($p) => str_starts_with($p, 'https://') ? $p : self::O . $p, $more);
+        });
+        $given['calls'] = $calls;
+        return $report;
+    }
+
+    public function test_after_the_crawl_it_is_given_the_pages_saved_and_fetches_what_it_gives_back_following_their_links(): void
+    {
+        $given = [];
+        $report = $this->export_then([
+            '/' => self::page('<a href="/a/">a</a> <a href="/old/">old</a> <a href="/b">b</a> <link rel="stylesheet" href="/s.css">'),
+            '/a/' => self::page('A'),
+            '/old/' => self::redirect('/new/'),
+            '/new/' => self::page('New'),
+            '/b' => self::redirect('/b/'),
+            '/b/' => self::page('B'),
+            '/s.css' => self::page('p{}', 'text/css'),
+            '/search/' => self::page('<a href="/a/">a</a> <a href="/c/">c</a>'),
+            '/search/index.json' => self::page('{"v":1}', 'application/json'),
+            '/c/' => self::page('C'),
+        ], ['/search/', '/search/index.json'], $given);
+        $this->assertSame([], $report->errors);
+        // Each page saved with its own body: never a redirect's copy (old/), the 404 page, or a stylesheet.
+        $this->assertSame([0 => 'index.html', 1 => 'a/index.html', 2 => 'new/index.html', 3 => 'b/index.html', 'calls' => 1], $given);
+        $this->assertSame('{"v":1}', file_get_contents("$this->out/search/index.json"));
+        $this->assertFileExists("$this->out/search/index.html");
+        // Its links are followed as any page's; what the crawl saved already is not asked for again.
+        $this->assertSame('C', file_get_contents("$this->out/c/index.html"));
+        $this->assertSame(1, count(array_keys($this->fetcher->asked, self::O . '/a/', true)));
+        $this->assertSame(10, $report->files);
+    }
+
+    public function test_after_the_crawl_a_page_it_gives_that_was_saved_already_is_not_asked_for_again(): void
+    {
+        $given = [];
+        $report = $this->export_then([
+            '/' => self::page('<a href="/search/">s</a>'),
+            '/search/' => self::page('Search'),
+        ], ['/search/'], $given);
+        $this->assertSame([], $report->errors);
+        $this->assertSame(1, count(array_keys($this->fetcher->asked, self::O . '/search/', true)));
+    }
+
+    public function test_after_the_crawl_what_it_gives_back_that_fails_is_an_error_as_for_any_address(): void
+    {
+        $given = [];
+        $report = $this->export_then(['/' => self::page('Home')], ['/search/batch/1.html'], $given);
+        $this->assertSame([self::O . '/search/batch/1.html answered 404 (linked from WordPress).'], $report->errors);
+    }
+
+    public function test_after_the_crawl_the_search_page_answering_409_is_the_clash(): void
+    {
+        $given = [];
+        $report = $this->export_then(['/' => self::page('Home'), '/search/' => ['status' => 409, 'body' => 'clash']], ['/search/'], $given);
+        $this->assertSame([Exporter::search_clash(self::O) . ' (linked from WordPress).'], $report->errors);
+    }
+
+    public function test_after_the_crawl_an_address_it_may_not_fetch_is_an_error_and_not_asked_for(): void
+    {
+        $given = [];
+        $this->fetcher->routes['https://example.com/search/'] = self::page('elsewhere');
+        $report = $this->export_then(['/' => self::page('Home')], ['https://example.com/search/'], $given);
+        $this->assertSame(['WordPress gave https://example.com/search/ as a starting address, but the export may not fetch it.'], $report->errors);
+        $this->assertNotContains('https://example.com/search/', $this->fetcher->asked);
+    }
+
+    public function test_after_the_crawl_words_instead_of_addresses_are_an_error_and_nothing_more_is_fetched(): void
+    {
+        $given = [];
+        $report = $this->export_then(['/' => self::page('Home')], 'Search: no exported post can stand in for a result.', $given);
+        $this->assertSame(['Search: no exported post can stand in for a result.'], $report->errors);
+        $this->assertSame(1, $given['calls']);
+        $this->assertCount(2, $this->fetcher->asked); // the 404 probe and the home page
+    }
+
+    public function test_after_the_crawl_nothing_is_asked_when_the_crawl_stopped_at_its_request_limit(): void
+    {
+        $given = [];
+        $report = $this->export_then([
+            '/' => self::page('<a href="/a/">a</a><a href="/b/">b</a>'),
+            '/a/' => self::page('A'),
+            '/b/' => self::page('B'),
+        ], ['/search/'], $given, 2);
+        $this->assertSame(0, $given['calls']);
+        $this->assertNotContains(self::O . '/search/', $this->fetcher->asked);
+        $this->assertStringStartsWith('Stopped at 2 requests', $report->errors[0]);
+    }
+
+    public function test_after_the_crawl_the_request_limit_holds_for_both_together(): void
+    {
+        $given = [];
+        $report = $this->export_then([
+            '/' => self::page('Home'),
+            '/search/' => self::page('<a href="/c/">c</a><a href="/d/">d</a>'),
+            '/c/' => self::page('C'),
+            '/d/' => self::page('D'),
+        ], ['/search/'], $given, 4);
+        $this->assertSame(1, $given['calls']);
+        $this->assertSame('Stopped at 4 requests, the most one export makes, with 1 addresses still to fetch.', $report->errors[0]);
+    }
+
+    public function test_with_nothing_to_ask_after_the_crawl_it_is_as_before(): void
+    {
+        $report = $this->export(['/' => self::page('<a href="/a/">a</a>'), '/a/' => self::page('A')]);
+        $this->assertSame([], $report->errors);
+        $this->assertSame(3, $report->files);
+    }
 }

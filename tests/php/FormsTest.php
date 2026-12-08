@@ -149,4 +149,26 @@ final class FormsTest extends TestCase
         $this->assertSame([], Forms::described());
         $this->assertSame('', self::marks());
     }
+    public function testOnAPageThatPrintsNoFormNothingIsKeptMarkedOrConfirmed(): void
+    {
+        // Search's pages (Search::answer()): a form there would be inserted by search's script, past every check a
+        // page's forms get, so none is printed, as in a feed; and nothing is said of one either.
+        Forms::print_none();
+        Forms::describe(self::description('3'));
+        Forms::describe(self::description('5', ['contract' => 2]));
+        Forms::unsupported('my-forms', '4', 'has-a-captcha');
+        $this->assertSame([], Forms::described());
+        $this->assertSame('', self::marks());
+        $this->assertSame('', Forms::confirmation('<p>Thanks.</p>', 'my-forms', '3'));
+        $this->assertSame('', Forms::form_tag('<form method="post">', 'my-forms', '3'));
+    }
+
+    public function testAPageStartsPrintingForms(): void
+    {
+        Forms::print_none();
+        Forms::reset();
+        Forms::describe(self::description('3'));
+        $this->assertSame([self::description('3')], Forms::described());
+        $this->assertSame('<div hidden data-offprint-form-confirmation="my-forms:3"><p>Thanks.</p></div>', Forms::confirmation('<p>Thanks.</p>', 'my-forms', '3'));
+    }
 }

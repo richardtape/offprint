@@ -93,9 +93,14 @@ plugin/                       the WordPress plugin: offprint.php, offprint/{admi
                               src/Search.php is search's WordPress side: the slug search kept free at the top of the
                               addresses, and in export mode, only while a run exists (the option offprint_search_run),
                               /search/ and its versions (shell/NAME.html) rendered as the theme's search page, which
-                              wp offprint search-probe writes for the Mac (lib/search.php) to judge; src/Search_Text.php
-                              its parts with no WordPress function (a page's shown text, the plural table, which
-                              address is which version);
+                              wp offprint search-probe writes for the Mac (lib/search.php) to judge; and for wp offprint
+                              export --search=on (which writes the run before its crawl), the rest of search's files,
+                              asked for after the crawl, from the posts whose own page it exported only: the index
+                              (index.json: each one's words as its page shows them), the batches of their results
+                              (batch/N.html, twenty each) and the button (more.html, a core Button block the plugin
+                              writes); search's pages print no forms plugin's form; src/Search_Text.php its parts with
+                              no WordPress function (a page's shown text, the plural table, which address is which
+                              version, the index's JSON);
                               src/Comments_View.php is what the admin bar says of comments and forms (counts of each
                               kind, and times);
                               offprint/pigeonhole.js and pigeonhole-loader.js are the scripts that page loads, built
@@ -166,7 +171,9 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   Every defence in `bin/publish` and `bin/check-site` has a test and a comment saying why. Do not weaken, skip or make
   one optional; if a change needs that, stop and ask.
 - The exporter, the plugin and the checks know no theme, block or plugin by name, but for WordPress core's own Query
-  Loop pagination format (`Query_Pages.php`; approach B, accepted by the owner on 6 December 2026). `bin/publish`,
+  Loop pagination format (`Query_Pages.php`; approach B, accepted by the owner on 6 December 2026), and the one block
+  the plugin writes, core's Button block, rendered by WordPress for search's "Show more results" (`Search::print_more`;
+  the owner's choice, 8 December 2026): the exporter and the checks still name none. `bin/publish`,
   `bin/check-site`, `bin/check-site-addresses.php` and `lib/` name no host, comments included: what a host needs is in
   its adapter (`tests/names.test.sh` checks).
 - Adapter code is the tool's own (`adapters/NAME`) or the owner's committed code (`SITE/adapters/NAME`, every file
@@ -294,7 +301,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1419 tests
+composer install && vendor/bin/phpunit      # 1467 tests
 node --test tests/*.test.js                 # 160 tests
 bash tests/check-site.test.sh               # 815
 bash tests/new.test.sh                      # 381
@@ -310,7 +317,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 702; needs Docker; not in CI
+bash tests/e2e.sh                           # 782; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh or rehearsal.sh

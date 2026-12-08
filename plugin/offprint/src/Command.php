@@ -21,6 +21,8 @@ final class Command
     /**
      * Exports every public page, and every file those pages use, into an empty folder.
      *
+     * With --search=on, once every page is exported, it also writes the site's search (under /search/: the search page, its versions, the index of the posts whose own page was exported, the batches of their results, and the button that shows more), from those posts only. With --search=off (the default) it writes no file of search's, and first removes any search run an earlier export or probe left.
+     *
      * Prints a line for each warning (something that will not work on a static site), then for each error, then what it wrote, all on standard output. Exits with 1 if there was any error.
      *
      * ## OPTIONS
@@ -31,9 +33,12 @@ final class Command
      * default: /var/www/export
      * ---
      *
+     * [--search=<switch>]
+     * : Whether to write the site's search: on, or off (the default, when it isn't given).
+     *
      * ## EXAMPLES
      *
-     *     wp offprint export --out=/var/www/export
+     *     wp offprint export --out=/var/www/export --search=on
      *
      * @param string[]              $args
      * @param array<string, string> $assoc_args
@@ -47,8 +52,20 @@ final class Command
         $local_host = self::local_host();
         $secret = Export_Mode::secret();
 
+        // Not given a default and options in the synopsis: there YAML would read on and off as true and false.
+        $search = $assoc_args['search'] ?? 'off';
+        if ($search !== 'on' && $search !== 'off') {
+            WP_CLI::error('--search is on or off.');
+        }
+        // A run left behind (by an export or a probe that was killed) would make export mode do search's work during
+        // the crawl (R4): off means none of it, and on starts from a run of its own.
+        delete_option(Search::OPTION);
         $exporter = new Exporter($public, self::fetcher($secret), $local_host, $secret, 20000, Pigeonhole::accepted_post($public));
-        $report = $exporter->run($assoc_args['out'], Seeds::from_wordpress($public));
+        if ($search === 'off') {
+            $report = $exporter->run($assoc_args['out'], Seeds::from_wordpress($public));
+        } else {
+            $report = self::export_with_search($exporter, (string) $assoc_args['out'], $public);
+        }
 
         // One stream, in this order, so a caller reading through `docker compose exec` sees it so.
         foreach ($report->warnings as $warning) {
@@ -59,6 +76,54 @@ final class Command
         }
         WP_CLI::line($report->summary());
         WP_CLI::halt($report->ok() ? 0 : 1);
+    }
+
+    /**
+     * The export with search on (R4): the run is written before the crawl, so export mode does search's work while it
+     * crawls (a fresh token; the stand-in numbers, table and separator as the probe makes them); once every page is
+     * exported, the posts whose own page was (Search::exported()) are added to it, the first two standing in for the
+     * shells' results (R2), and the search files are asked for (Search_Text::search_files()), from those posts only. The
+     * run is deleted however the export ends, by exit() or a fatal error too. When search can't be made for a reason of
+     * the site's (the probe said it could, so something changed since), the export stops before it starts, saying why.
+     */
+    private static function export_with_search(Exporter $exporter, string $out, string $public): Report
+    {
+        $form_of = Search::plural_form_of();
+        $shells = $form_of === null ? null : Search_Text::plural_table($form_of);
+        if ($shells === null) {
+            WP_CLI::line('Error: Search can\'t be made: ' . ($form_of === null ? Search::NO_RULE : Search::ODD_RULE));
+            WP_CLI::halt(1);
+        }
+        $run = array(
+            'token' => Search_Text::token(),
+            'numbers' => $shells['numbers'],
+            'table' => $shells['table'],
+            'thousands' => Search::thousands(),
+            'results' => array(),
+        );
+        // As the probe's: a run left by exit() or a fatal error is removed as the process ends, this run's only.
+        register_shutdown_function(static function () use ($run): void {
+            $left = get_option(Search::OPTION);
+            if (is_array($left) && ($left['token'] ?? null) === $run['token']) {
+                delete_option(Search::OPTION);
+            }
+        });
+        add_option(Search::OPTION, $run, '', false);
+        try {
+            return $exporter->run($out, Seeds::from_wordpress($public), static function (array $pages) use ($run, $public) {
+                $posts = Search::exported($pages);
+                if ($posts['ids'] === array()) {
+                    return 'Search can\'t be made: no post whose own page was exported can be shown as a search result.';
+                }
+                $run['ids'] = $posts['ids'];
+                $run['urls'] = $posts['urls'];
+                $run['results'] = array_slice($posts['ids'], 0, 2);
+                update_option(Search::OPTION, $run, false);
+                return array_map(static fn (string $path) => $public . $path, Search_Text::search_files($run));
+            });
+        } finally {
+            delete_option(Search::OPTION);
+        }
     }
 
     /**

@@ -93,6 +93,8 @@ final class Exporter
     private array $too_many = [];
     /** @var array<string, int> Page path => how many of its versions were saved. */
     private array $saved_versions = [];
+    /** @var list<string> The file of each page saved with its own body (no redirect's copy), in the order saved. */
+    private array $pages = [];
 
     /**
      * @param string $local_host   The host WordPress really answers to (the site's local host).
@@ -127,7 +129,16 @@ final class Exporter
         return rtrim($public_origin, '/') . "/search/ is an address of WordPress's own (a page or a route), and Offprint's search page needs it; rename it";
     }
 
-    public function run(string $out_dir, Seeds $seeds): Report
+    /**
+     * Exports from $seeds, then, if $then is given and the crawl ended within its request limit, gives $then the file of
+     * every page it saved with that page's own body (as Paths::to_file() names it: never a redirect's copy, the 404 page
+     * or anything but a page), and fetches what $then gives back as it fetched the seeds, following its links in turn:
+     * a second pass, for files made from what the first exported (the search's, Command::export()). $then answers a
+     * list of addresses, or words saying why there are none, which are an error.
+     *
+     * @param null|Closure(list<string>): (list<string>|string) $then
+     */
+    public function run(string $out_dir, Seeds $seeds, ?Closure $then = null): Report
     {
         $this->report = new Report();
         $this->queue = new SplQueue();
@@ -136,6 +147,7 @@ final class Exporter
         $this->robots_saved = false;
         $this->requests = 0;
         $this->versions = $this->too_many = $this->saved_versions = [];
+        $this->pages = [];
         foreach ($seeds->warnings as $warning) {
             $this->report->warning($warning);
         }
@@ -161,21 +173,20 @@ final class Exporter
                 $this->report->error("WordPress gave $url as a starting address, but the export may not fetch it.");
             }
         }
-        while (!$this->queue->isEmpty()) {
-            if ($this->requests >= $this->max_requests) {
-                $this->report->error(sprintf(
-                    'Stopped at %d requests, the most one export makes, with %d addresses still to fetch.%s',
-                    $this->max_requests,
-                    count($this->queue),
-                    $this->versions_queued()
-                ));
-                break;
-            }
-            [$url, $from] = $this->queue->dequeue();
-            try {
-                $this->export($url, $from);
-            } catch (Throwable $e) {
-                $this->fail($url, $url, "could not be exported: {$e->getMessage()}", $from);
+        $this->crawl();
+        if ($then !== null && $this->queue->isEmpty()) {
+            $more = $then($this->pages);
+            if (is_string($more)) {
+                $this->report->error($more);
+            } else {
+                foreach ($more as $url) {
+                    if (is_string($url) && Rules::should_fetch($url, $this->public_origin)) {
+                        $this->enqueue($url, self::SEED);
+                    } else {
+                        $this->report->error('WordPress gave ' . (is_string($url) ? $url : 'something') . ' as a starting address, but the export may not fetch it.');
+                    }
+                }
+                $this->crawl();
             }
         }
 
@@ -250,6 +261,28 @@ final class Exporter
             ));
         }
         return $this->report;
+    }
+
+    /** Fetches what is queued, and what that leads to, until nothing is left or the request limit is reached. */
+    private function crawl(): void
+    {
+        while (!$this->queue->isEmpty()) {
+            if ($this->requests >= $this->max_requests) {
+                $this->report->error(sprintf(
+                    'Stopped at %d requests, the most one export makes, with %d addresses still to fetch.%s',
+                    $this->max_requests,
+                    count($this->queue),
+                    $this->versions_queued()
+                ));
+                return;
+            }
+            [$url, $from] = $this->queue->dequeue();
+            try {
+                $this->export($url, $from);
+            } catch (Throwable $e) {
+                $this->fail($url, $url, "could not be exported: {$e->getMessage()}", $from);
+            }
+        }
     }
 
     /**
@@ -383,6 +416,9 @@ final class Exporter
         $read = self::key($current) === self::key($url);
         $robots = (string) parse_url($url, PHP_URL_PATH) === '/robots.txt';
         $saved = $this->save($file, $response, $current, $url, $read, $robots);
+        if ($saved && $read && ($response['type'] === 'text/html' || $response['type'] === 'application/xhtml+xml')) {
+            $this->pages[] = $file;
+        }
         if ($saved && isset($this->robots[self::key($url)])) {
             $this->robots_saved = true;
         }

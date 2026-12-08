@@ -78,6 +78,8 @@ PRIVATE_ID=$(wp post create --post_title='Private post' --post_status=private --
 #   make (as a plugin might), so the site language's plural rule can't be asked of WordPress.
 #   While the option e2e_main_ids is set, a search's main query asks for ids only (as a plugin might).
 #   While the option e2e_probe_exits is set, WP-CLI ends (exit 5) as soon as a search run is written.
+#   While the option e2e_hidden_type is set, the post type e2e_note is registered: public (so searchable), with no
+#   archive, and left out of the sitemaps, so nothing links to its posts.
 # It also notes each publish request WordPress writes in /tmp/e2e-requests (in the container), so a
 # test can count them. @LOCAL@ is the local host.
 sed "s/@LOCAL@/$LOCAL/g" >"$E2E_WP_CONTENT/mu-plugins/zz-e2e-routes.php" <<'PHP'
@@ -119,6 +121,15 @@ if ( get_option( 'e2e_probe_exits' ) && defined( 'WP_CLI' ) ) {
 		if ( 'offprint_search_run' === $name ) {
 			exit( 5 );
 		}
+	} );
+}
+if ( get_option( 'e2e_hidden_type' ) ) {
+	add_action( 'init', function () {
+		register_post_type( 'e2e_note', array( 'public' => true, 'label' => 'Notes', 'rewrite' => array( 'slug' => 'note' ) ) );
+	} );
+	add_filter( 'wp_sitemaps_post_types', function ( $types ) {
+		unset( $types['e2e_note'] );
+		return $types;
 	} );
 }
 if ( get_option( 'e2e_nothing_searchable' ) ) {
@@ -605,6 +616,7 @@ export_block() {
   check "$theme: control: draft-only.png is in uploads"  test -n "$(found_in "$E2E_WP_CONTENT/uploads" draft-only.png)"
   check "$theme: draft-only.png is nowhere in the export" not_found_in "$out" 'draft-only*'
   check "$theme: no file says $LOCAL"                  never_says "$out" "$LOCAL_RE"
+  check "$theme: search is off unless asked for: no file of search's" test ! -e "$out/search"
   check "$theme: warns that /find/ has a form" \
     contains "$EXPORT_OUT" "Warning: a form posting to $PUBLIC/find/results/ is on 1 page, first seen on $PUBLIC/find/; it won't work on the static site"
   check "$theme: the search form, however many pages have it, is one warning" \
@@ -911,6 +923,201 @@ else
   echo "FAIL - search, ru_RU: the language could not be installed and switched to (can the container reach wordpress.org?)"
 fi
 wp site switch-language en_US >/dev/null 2>&1
+
+# --- search: the export's search files (wp offprint export --search=on) -------------------------------------------
+# With --search=on the export writes the run before it crawls (so export mode does search's work while it does), and once
+# every page is exported, the search files, from the posts whose own page was exported only: /search/ and its versions
+# (their stand-in results two of those posts, R2), the index of those posts (each one's title, excerpt and content as its
+# page shows them, R12's keys exactly), each batch of twenty of their results (newest first, then the higher id: R3,
+# R6), and the button. The index passes the Mac's own check (lib/search.php) with the export's pages. A post with a
+# password, a draft, a private post, an attachment, and a published post of a searchable type nothing links to are in
+# neither the index nor a batch. --search=off (the default) makes none of it and removes a run left behind (R4).
+# se_export NAME SWITCH: wp offprint export --search=SWITCH into NAME; sets EXPORT_OUT, EXPORT_STATUS, EXPORT_ERR and SE
+# (the folder, as the Mac sees it).
+se_export() {
+  EXPORT_OUT=$(wp offprint export --out="/var/www/export/$1" --search="$2" 2>"$WORK/export.stderr")
+  EXPORT_STATUS=$?
+  EXPORT_ERR=$(cat "$WORK/export.stderr")
+  SE="$E2E_EXPORT/$1"
+}
+# se_problems DIR: what the Mac's check of the index (offprint_search_index_problems) finds, given the export's pages
+# (each folder of DIR holding an index.html, as a site path).
+se_problems() {
+  php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
+    $dir = $argv[2]; $pages = array();
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $f) {
+      $rel = substr($f->getPathname(), strlen($dir));
+      if (basename($rel) === "index.html") { $pages[] = substr($rel, 0, -strlen("index.html")); }
+    }
+    $json = @file_get_contents("$dir/search/index.json");
+    echo $json === false ? "no index" : implode("; ", offprint_search_index_problems($json, $pages, 50000000));' "$PWD" "$1"
+}
+# se_ids DIR: the index's ids, in order, space-separated; se_batch_ids DIR N: those of batch N.
+se_ids() { sr_json "$1/search/index.json" 'implode(" ", array_column($j["posts"], "id"))'; }
+se_batch_ids() { sr_json "$1/search/index.json" 'implode(" ", array_column(array_filter($j["posts"], fn ($p) => $p["batch"] === '"$2"'), "id"))'; }
+# se_post DIR ID FIELD: the index's FIELD of post ID.
+se_post() { sr_json "$1/search/index.json" 'array_column($j["posts"], null, "id")['"$2"']["'"$3"'"] ?? "(none)"'; }
+# se_none_of IDS MARKS: no id of IDS is among MARKS.
+se_none_of() { for id in $1; do case " $2 " in *" $id "*) return 1 ;; esac; done; }
+# se_count DIR: how many posts the index holds (0 when there is no index to read).
+se_count() { local n; n=$(sr_json "$1/search/index.json" 'count($j["posts"])' 2>/dev/null); case $n in '' | *[!0-9]*) echo 0 ;; *) echo "$n" ;; esac; }
+
+# Twenty-five posts of one date (so their order is their ids', newest first), for a second batch; a post shown other
+# than it is stored (a block's entity, a comment in the markup, a shortcode, the rest after the more tag, a second page),
+# with an excerpt of its own; and the ones never to be found.
+SE_SAME_DATE=$(wp post generate --count=25 --post_status=publish --post_author=1 --post_date='2020-01-01 00:00:00' --format=ids)
+SE_RENDERED=$(wp post create --post_title='Rendered post' --post_excerpt='An excerpt of its own' --post_status=publish --post_author=1 --porcelain \
+  --post_content='<!-- wp:paragraph --><p>Shown words &amp; more</p><!-- /wp:paragraph --><!-- hiddencommentword -->
+[caption id="se-1" width="100"]Caption words[/caption]
+<!--more-->
+<p>After the more tag</p>
+<!--nextpage-->
+<p>Second page words</p>')
+SE_PLAIN=$(wp post create --post_title='Plain post' --post_status=publish --post_author=1 --porcelain \
+  --post_content='<!-- wp:paragraph --><p>Words of a post with no excerpt of its own.</p><!-- /wp:paragraph -->')
+SE_LOCKED=$(wp post create --post_title='Locked' --post_password=secret --post_status=publish --post_author=1 --porcelain)
+wp option update e2e_hidden_type 1 >/dev/null
+wp rewrite flush >/dev/null
+SE_NOTE=$(wp post create --post_type=e2e_note --post_title='Unlinked note' --post_name=unlinked-note --post_status=publish --post_author=1 --porcelain \
+  --post_content='<!-- wp:paragraph --><p>UNLINKED-NOTE</p><!-- /wp:paragraph -->')
+check "search export: control: the unlinked note is a page WordPress serves" contains "$(fetch_with "" /note/unlinked-note/)" UNLINKED-NOTE
+check "search export: control: ... of a type WordPress's search covers" equals "$(wp eval 'echo in_array("e2e_note", get_post_types(array("exclude_from_search" => false)), true) ? "searchable" : "not";')" searchable
+SE_NEVER="$SE_LOCKED $DRAFT_ID $PRIVATE_ID $IN_POST_ID $SE_NOTE"
+
+se_export search-on on
+printf '%s\n' "$EXPORT_OUT" | grep -v '^Warning: a form posting' | sed 's/^/    /'
+check "search export: exits 0"                          equals "$EXPORT_STATUS" 0
+check "search export: warnings, errors, then the summary" in_order "$EXPORT_OUT"
+check "search export: nothing on stderr"                 equals "$EXPORT_ERR" ""
+check "search export: the run is deleted after it"       sr_no_run
+SE_N=$(se_count "$SE")
+SE_B=$(( (SE_N + 19) / 20 ))
+echo "    index: $SE_N posts, $SE_B batches"
+check "search export: two batches at least ($SE_B)"       test "$SE_B" -ge 2
+# (seq counts down on macOS when the end is below the start: so counted here.)
+SE_FILES=""; n=1; while [ "$n" -le "$SE_B" ]; do SE_FILES="$SE_FILES ./batch/$n.html"; n=$((n + 1)); done
+SE_FILES="$SE_FILES ./index.html ./index.json ./more.html ./shell/count-1.html ./shell/form-1.html ./shell/none.html"
+check "search export: the search page, the index, the button, each shell and each batch, and nothing else under search/" \
+  equals "$(cd "$SE/search" 2>/dev/null && find . -type f | sort | paste -sd' ' -)" "$(printf '%s\n' $SE_FILES | sort | paste -sd' ' -)"
+SE_PROBLEMS=$(se_problems "$SE")
+check "search export: the Mac's check of the index finds nothing, with the export's pages ($SE_PROBLEMS)" equals "$SE_PROBLEMS" ""
+check "search export: the index has exactly R12's keys"  equals "$(sr_json "$SE/search/index.json" 'implode(",", array_keys($j))')" "v,token,numbers,thousands,table,pageSize,stopwords,posts"
+check "search export: ... each post exactly its seven"   equals "$(sr_json "$SE/search/index.json" 'implode(",", array_unique(array_map(fn ($p) => implode(",", array_keys($p)), $j["posts"])))')" "id,url,title,excerpt,content,date,batch"
+check "search export: ... English's: none, count-1, then form-1, whose stand-in is 987654321; thousands a comma" \
+  equals "$(sr_json "$SE/search/index.json" 'json_encode([$j["numbers"], array_count_values($j["table"]), $j["thousands"]])')" '[{"form-1":987654321},{"none":1,"count-1":1,"form-1":198},","]'
+check "search export: ... a fresh token"                 sh -c 'printf "%s" "$1" | grep -Eqx "[0-9a-f]{24}" && [ "$1" != "$2" ]' _ "$(sr_json "$SE/search/index.json" '$j["token"]')" "$SR_TOKEN"
+check "search export: ... the page size the Reading setting's" equals "$(sr_json "$SE/search/index.json" '$j["pageSize"]')" "$(wp option get posts_per_page)"
+check "search export: ... WordPress's stopwords"         equals "$(sr_json "$SE/search/index.json" 'implode(",", $j["stopwords"])')" "$(wp eval 'echo _x("about,an,are,as,at,be,by,com,for,from,how,in,is,it,of,on,or,that,the,this,to,was,what,when,where,who,will,with,www", "Comma-separated list of search stopwords in your language");')"
+SE_IDS=$(se_ids "$SE")
+# Every published post of a type WordPress's search covers (post_type any: never an attachment), less the one with a
+# password and the unlinked note.
+SE_WANT=$(wp post list --post_type=any --post_status=publish --field=ID --posts_per_page=-1 | sort -n | paste -sd' ' -)
+SE_WANT=$(for id in $SE_WANT; do case " $SE_LOCKED $SE_NOTE " in (*" $id "*) ;; (*) echo "$id" ;; esac; done | sort -n | paste -sd' ' -)
+check "search export: the index holds every published searchable post whose page was exported" \
+  equals "$(printf '%s\n' $SE_IDS | sort -n | paste -sd' ' -)" "$SE_WANT"
+check "search export: ... and none with a password, no draft, private post, attachment or unlinked post" se_none_of "$SE_NEVER" "$SE_IDS"
+check "search export: ... newest first, then the higher id first" \
+  equals "$(sr_json "$SE/search/index.json" '($f = array_keys(array_filter(array_slice($j["posts"], 1), fn ($p, $i) => $p["date"] > $j["posts"][$i]["date"] || ($p["date"] === $j["posts"][$i]["date"] && $p["id"] > $j["posts"][$i]["id"]), ARRAY_FILTER_USE_BOTH))) ? "not after post " . implode(", ", $f) : "in order"')" "in order"
+check "search export: ... the twenty-five of one date by id, highest first" \
+  equals "$(for id in $SE_IDS; do case " $SE_SAME_DATE " in (*" $id "*) echo "$id" ;; esac; done | paste -sd' ' -)" "$(printf '%s\n' $SE_SAME_DATE | sort -rn | paste -sd' ' -)"
+check "search export: the unlinked note was not exported"  test ! -e "$SE/note/unlinked-note/index.html"
+n=1; while [ "$n" -le "$SE_B" ]; do
+  check "search export: batch $n shows its posts of the index, marked, in order" equals "$(sr_marks "$SE/search/batch/$n.html")" "$(se_batch_ids "$SE" "$n")"
+  check "search export: ... and the line, once, as /search/ has it" equals "$(grep -oF "$SR_NOSCRIPT" "$SE/search/batch/$n.html" | wc -l | tr -d ' ')" 1
+  n=$((n + 1))
+done
+check "search export: no batch past the last"             test ! -e "$SE/search/batch/$((SE_B + 1)).html"
+SE_FIRST2=$(printf '%s\n' $SE_IDS | head -2 | paste -sd' ' -)
+check "search export: the shells' stand-in results are the first two posts the export exported" equals "$(sr_marks "$SE/search/shell/form-1.html")" "$SE_FIRST2"
+check "search export: ... in shell/count-1.html too"      equals "$(sr_marks "$SE/search/shell/count-1.html")" "$SE_FIRST2"
+check "search export: shell/none.html and /search/ show none" sh -c 'test -s "$1/search/shell/none.html" && test -s "$1/search/index.html" && ! grep -q offprint-search-result "$1/search/shell/none.html" "$1/search/index.html"' _ "$SE"
+check "search export: the search page has the line"       grep -qF "$SR_NOSCRIPT" "$SE/search/index.html"
+check "search export: a post's url is its page, site-relative" equals "$(se_post "$SE" "$HELLO_ID" url)" /hello-static/
+check "search export: ... its title as its page shows it" equals "$(se_post "$SE" "$HELLO_ID" title)" "Hello static"
+check "search export: a post with no excerpt of its own has none (not the one WordPress makes of its content)" \
+  sh -c '[ -z "$1" ] && [ "$2" = "Words of a post with no excerpt of its own." ]' _ "$(se_post "$SE" "$SE_PLAIN" excerpt)" "$(se_post "$SE" "$SE_PLAIN" content)"
+check "search export: ... its date, WordPress's, with a T" equals "$(se_post "$SE" "$HELLO_ID" date)" "$(wp post get "$HELLO_ID" --field=post_date | tr ' ' T)"
+SE_TEXT=$(se_post "$SE" "$SE_RENDERED" content)
+echo "    rendered post's content: $SE_TEXT"
+check "search export: content is the page's words, a block's entity decoded" contains "$SE_TEXT" "Shown words & more"
+check "search export: ... a shortcode's words, not the shortcode" sh -c 'case "$1" in *"Caption words"*) case "$1" in *"[caption"*) exit 1 ;; esac ;; *) exit 1 ;; esac' _ "$SE_TEXT"
+check "search export: ... what the page doesn't show, not (a comment in the markup)" lacks "$SE_TEXT" hiddencommentword
+check "search export: ... the rest after the more tag, as its own page shows it" contains "$SE_TEXT" "After the more tag"
+check "search export: ... and its second page"           contains "$SE_TEXT" "Second page words"
+check "search export: ... no tag"                        lacks "$SE_TEXT" "<"
+check "search export: an excerpt of its own, as its page shows it" equals "$(se_post "$SE" "$SE_RENDERED" excerpt)" "An excerpt of its own"
+check "search export: the button: a core Button block, rendered by WordPress, a button with the plugin's words" \
+  grep -qF '<button type="button" class="wp-block-button__link wp-element-button">Show more results</button>' "$SE/search/more.html"
+check "search export: ... in the Buttons block"           grep -q 'class="wp-block-buttons' "$SE/search/more.html"
+check "search export: no file says $LOCAL"              never_says "$SE" "$LOCAL_RE"
+# The probe, as a publish runs it before each export, still works after one.
+sr_probe probe-after-export
+check "search export: the probe still works after it"    equals "$SR_STATUS" 0
+SR_READ=$(sr_readable "$SR_DIR")
+check "search export: ... and the Mac reads it as readable ($SR_READ)" equals "$SR_READ" on
+
+# --search=off, after an export with it on and with a run left behind (as a killed export would leave one): no run, no
+# file of search's.
+sr_run_on
+se_export search-off off
+check "search off: exits 0"                               equals "$EXPORT_STATUS" 0
+check "search off: no file of search's"                   test ! -e "$SE/search"
+check "search off: control: the export is there"          test -s "$SE/hello-static/index.html"
+check "search off: the run left behind is removed"        sr_no_run
+
+# Not asked, search is off; asked anything but on or off, the export refuses before it starts.
+sr_run_on
+run_export search-default
+check "search not asked for: the export exits 0"          equals "$EXPORT_STATUS" 0
+check "search not asked for: no file of search's"         test ! -e "$E2E_EXPORT/search-default/search"
+check "search not asked for: the run left behind is removed" sr_no_run
+se_export search-yes yes
+check "search asked as yes: the export refuses (1)"       equals "$EXPORT_STATUS" 1
+check "search asked as yes: ... saying what it takes"     contains "$EXPORT_ERR" "--search is on or off."
+check "search asked as yes: ... and makes nothing"        test ! -e "$SE"
+
+# An export that ends by exit() (or a fatal error) runs no finally: its run is still removed as the process ends.
+wp option update e2e_probe_exits 1 >/dev/null
+se_export search-exits on
+check "search export: one that exits once its run is written ends so (5)" equals "$EXPORT_STATUS" 5
+check "search export: ... and leaves no run"              sr_no_run
+wp option delete e2e_probe_exits >/dev/null
+
+# A page of WordPress's own at /search/ (written into the database: the reserved slug would make it search-2): the
+# export with search on fails, saying which and what to do.
+SE_CLASH=$(wp post create --post_type=page --post_title='Old search' --post_status=publish --post_author=1 --porcelain)
+wp db query "UPDATE wp_posts SET post_name='search' WHERE ID=$SE_CLASH" >/dev/null
+wp cache flush >/dev/null
+se_export search-clash on
+check "search export: a page at /search/ fails it"        equals "$EXPORT_STATUS" 1
+[ "$EXPORT_STATUS" = 1 ] || printf '%s\n' "$EXPORT_OUT" | tail -3 | sed 's/^/    /'
+# (Linked from the sitemap that lists the page, which the crawl reads before the search files are asked for.)
+check "search export: ... saying which, and what to do" \
+  contains "$EXPORT_OUT" "Error: $PUBLIC/search/ is an address of WordPress's own (a page or a route), and Offprint's search page needs it; rename it (linked from "
+check "search export: ... and leaves no run"              sr_no_run
+wp post delete "$SE_CLASH" --force >/dev/null
+
+# A classic theme: the same files, each batch its posts, marked.
+wp theme activate twentytwentyone >/dev/null
+se_export search-on-classic on
+check "search export, twentytwentyone: exits 0"           equals "$EXPORT_STATUS" 0
+[ "$EXPORT_STATUS" = 0 ] || printf '%s\n' "$EXPORT_OUT" | grep '^Error' | head -8 | sed 's/^/    /'
+SE_PROBLEMS=$(se_problems "$SE")
+check "search export, twentytwentyone: the Mac's check of the index finds nothing ($SE_PROBLEMS)" equals "$SE_PROBLEMS" ""
+SE_B=$(( ($(se_count "$SE") + 19) / 20 ))
+check "search export, twentytwentyone: one batch at least ($SE_B)" test "$SE_B" -ge 1
+n=1; while [ "$n" -le "$SE_B" ]; do
+  check "search export, twentytwentyone: batch $n shows its posts of the index, marked, in order" equals "$(sr_marks "$SE/search/batch/$n.html")" "$(se_batch_ids "$SE" "$n")"
+  n=$((n + 1))
+done
+check "search export, twentytwentyone: the stand-ins are the first two posts exported" \
+  equals "$(sr_marks "$SE/search/shell/form-1.html")" "$(se_ids "$SE" | tr ' ' '\n' | head -2 | paste -sd' ' -)"
+wp theme activate twentytwentyfive >/dev/null
+
+# shellcheck disable=SC2086 # lists of ids
+wp post delete $SE_SAME_DATE "$SE_RENDERED" "$SE_PLAIN" "$SE_LOCKED" "$SE_NOTE" --force >/dev/null
+wp option delete e2e_hidden_type >/dev/null
+wp rewrite flush >/dev/null
 
 # --- paginated Query Loops: every page at a plain path -----------------------------------------------------------
 # A core Query Loop that doesn't inherit the main query pages with ?query-N-page=M, which a static file can't answer.
@@ -1659,6 +1866,24 @@ CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS="$PG_DA
 FM_CHECK=$?; FM_LINES=$(printf '%s\n' "$CHECK_OUT" | grep -v '^warning: \|PATH entries left out')   # (its refusals, not a warning)
 check "forms: the export passes bin/check-site, as a publish checks it" equals "$FM_CHECK" 0
 check "forms: ... with no line refused ($FM_LINES)"           equals "$FM_LINES" ''
+# The same site with search on: a post with the plugin's form (and comments open) is in the index and its batch, marked,
+# but no file of search's holds a form of the plugin's, its description, its words once sent, or the pigeonhole's block:
+# what the script inserts into /search/ never carries a form past the checks a page's forms get, and search's pages
+# print none, as a feed prints none.
+se_export forms-search on
+check "forms, search on: the export succeeds"            equals "$EXPORT_STATUS" 0
+[ "$EXPORT_STATUS" = 0 ] || printf '%s\n' "$EXPORT_OUT" | grep '^Error' | head -8 | sed 's/^/    forms, search on: /'
+check "forms, search on: the post with the form is in the index" contains " $(se_ids "$SE") " " $FM_BOTH "
+FM_BATCH=$(se_post "$SE" "$FM_BOTH" batch)
+check "forms, search on: ... and its batch shows it, marked" contains " $(sr_marks "$SE/search/batch/$FM_BATCH.html") " " $FM_BOTH "
+check "forms, search on: control: its own page has the form" grep -q 'data-offprint-form="my-forms:3"' "$SE/form-and-comments/index.html"
+check "forms, search on: no file of search's has the plugin's form, its description or its words once sent" \
+  sh -c '! grep -rlq "data-offprint-form\|my-forms-3\|class=\"offprint-form\"\|name=\"input_1\"" "$1/search"' _ "$SE"
+check "forms, search on: ... nor the pigeonhole's block or the loader" sh -c '! grep -rlq "offprint-pigeonhole\|pigeonhole-loader" "$1/search"' _ "$SE"
+check "forms, search on: ... nor the plugin's form as it writes it" sh -c '! grep -rq "action=\"/contact/\"" "$1/search"' _ "$SE"
+check "forms, search on: the index has no word of the form" lacks "$(se_post "$SE" "$FM_BOTH" content)" "Leave this field empty"
+SE_PROBLEMS=$(se_problems "$SE")
+check "forms, search on: the Mac's check of the index finds nothing ($SE_PROBLEMS)" equals "$SE_PROBLEMS" ""
 
 # --- a collected form, handed to the plugin that answers for it (wp offprint import-submission) ----------------------
 # What offprint collect hands WordPress for a form: the same import, which asks offprint_import_form (Form_Import), as no

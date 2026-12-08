@@ -24,6 +24,7 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  * (Form_Description) and printed in the footer, once a form, after the pigeonhole's block and the loader.
  *
  * In a feed, which carries a post's content, no form is printed (form_tag() gives ''): no feed reader runs the script.
+ * Nor on search's pages (print_none()).
  *
  * Out of export mode, and on a site with no pigeonhole, none of this is hooked: each filter gives back what it was
  * given and each action does nothing, so an integration shows its forms as the forms plugin always has. WordPress can
@@ -47,6 +48,8 @@ final class Forms
     private static array $described = array();
     /** @var array<string, string> Each form this page did not show, by HANDLER:FORM, and why. */
     private static array $unsupported = array();
+    /** Whether this page prints no form at all (print_none()). */
+    private static bool $none = false;
 
     /** Export mode's hooks, for a site with a pigeonhole. */
     public static function boot_export(): void
@@ -81,7 +84,7 @@ final class Forms
     {
         $settings = Pigeonhole::settings();
         $name = Form_Description::name($handler, $form);
-        if ($settings === null || $name === '' || isset(self::$unsupported[$name]) || self::in_feed()
+        if ($settings === null || $name === '' || isset(self::$unsupported[$name]) || self::in_feed() || self::$none
             || !is_string($tag) || !self::one_form_tag(trim($tag))) {
             return '';
         }
@@ -93,6 +96,17 @@ final class Forms
             $html->set_attribute($attribute, $value);
         }
         return $html->get_updated_html() . Pigeonhole::hidden_field() . self::NOSCRIPT;
+    }
+
+    /**
+     * This page prints no form, as a feed prints none: search's pages (Search::answer()), whose parts search's script
+     * inserts into /search/ as a visitor searches, past every check a page's own forms get. form_tag() and confirmation()
+     * give '', and nothing is kept of a description or of a form not shown (no description is printed, and the export
+     * says nothing of a form it would not have shown here anyway).
+     */
+    public static function print_none(): void
+    {
+        self::$none = true;
     }
 
     /** Whether WordPress is answering a feed (a request for /feed/, as the export makes one). Never, outside WordPress. */
@@ -119,6 +133,9 @@ final class Forms
      */
     public static function describe($description = null): void
     {
+        if (self::$none) {
+            return;
+        }
         $checked = Form_Description::checked($description);
         if (is_array($checked)) {
             $name = $checked['handler'] . ':' . $checked['form'];
@@ -135,10 +152,14 @@ final class Forms
         return array_values(self::$described);
     }
 
-    /** Forgets every form kept: a page starts with none (each is its own request; PHPUnit runs many in one process). */
+    /**
+     * Forgets every form kept, and prints forms again: a page starts with none (each is its own request; PHPUnit runs
+     * many in one process).
+     */
     public static function reset(): void
     {
         self::$described = self::$unsupported = array();
+        self::$none = false;
     }
 
     /**
@@ -150,7 +171,7 @@ final class Forms
     public static function confirmation($html, $handler = '', $form = ''): string
     {
         $name = Form_Description::name($handler, $form);
-        if ($name === '' || self::in_feed() || !is_string($html)) {
+        if ($name === '' || self::in_feed() || self::$none || !is_string($html)) {
             return '';
         }
         return '<div hidden ' . self::CONFIRMATION_MARK . '="' . $name . '">' . $html . '</div>';
@@ -170,7 +191,7 @@ final class Forms
     public static function unsupported($handler = '', $form = '', $why = ''): void
     {
         $name = Form_Description::name($handler, $form);
-        if ($name === '' || isset(self::$described[$name])) {
+        if ($name === '' || self::$none || isset(self::$described[$name])) {
             return;
         }
         self::$unsupported[$name] ??= is_string($why) && preg_match('/\A' . self::WHY . '\z/D', $why) === 1 ? $why : 'unsupported';

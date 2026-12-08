@@ -15,9 +15,12 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  *
  * Export mode does search's work only on a request with the export header (Export_Mode::is_active()) and only while
  * the option offprint_search_run exists (R4): the probe writes it before its requests and deletes it after, whatever
- * happens. It holds the run's stand-in words (token), numbers, table and thousands separator (as probe.json has them),
- * and the posts that stand in for results (results). A request without the header, or with it and no run, is left as
- * it was: WordPress answers /search/ and /search/shell/... as it always has.
+ * happens, and so does an export with search on (wp offprint export --search=on), for its whole crawl. It holds the
+ * run's stand-in words (token), numbers, table and thousands separator (as probe.json has them), and the posts that
+ * stand in for results (results); an export's, once its crawl is done, also the posts it exported, newest first (ids)
+ * and their pages' addresses (urls), for the batches (search/batch/N.html) and the index (search/index.json). A
+ * request without the header, or with it and no run, is left as it was: WordPress answers /search/ and /search/shell/...
+ * as it always has.
  *
  * Needs WordPress, so it is covered by tests/e2e.sh; what needs none is in Search_Text (PHPUnit).
  */
@@ -30,9 +33,14 @@ final class Search
     /** The marks on a result: this, and this plus "-ID". lib/search.php reads them (OFFPRINT_SEARCH_MARK). */
     public const MARK = 'offprint-search-result';
 
-    /** @var array{shell: string, s: string, found: int, results: bool} This request (Search_Text::page_for()). */
-    private static array $page = ['shell' => '', 's' => '', 'found' => 0, 'results' => false];
-    /** @var array<mixed> The run's posts for the results; once the main query asks, those shown (int[]). */
+    /**
+     * @var array{kind: string, shell: string, s: string, found: int, results: list<int>} This request
+     *      (Search_Text::page_for()); kind '' for any request that is none of search's.
+     */
+    private static array $page = ['kind' => '', 'shell' => '', 's' => '', 'found' => 0, 'results' => []];
+    /** @var array<mixed> The run, as this request read it (the index needs its posts). */
+    private static array $run = [];
+    /** @var array<mixed> The posts this page shows as results; once the main query asks, those shown (int[]). */
     private static array $results = [];
     /** Whether the main query's loop is running (between its loop_start and loop_end). */
     private static bool $in_loop = false;
@@ -69,13 +77,19 @@ final class Search
     /**
      * Export mode, before WordPress parses the request (Export_Mode::boot(), as answer_version() for a loop's page):
      * one of search's fixed addresses, while a run exists, is answered as the search it stands for. WordPress is asked
-     * for /?s=WORDS (or /?s= for the search page itself), so it renders its own search template with the theme's own
-     * markup; the main query then shows the run's stand-in posts, or none, with the run's count and one page
-     * (stand_in_posts()). Asked at the path, WordPress would read /search/shell/none.html by its own rule
-     * search/(.+)/?$ as a search for "shell/none.html", and /search/ as a page named search.
+     * for /?s=WORDS (or /?s= for the search page itself and the batches), so it renders its own search template with
+     * the theme's own markup; the main query then shows the posts the page stands for (a shell's stand-ins, a batch's
+     * twenty), or none, with the page's count and one page (stand_in_posts()). Asked at the path, WordPress would read
+     * /search/shell/none.html by its own rule search/(.+)/?$ as a search for "shell/none.html", and /search/ as a page
+     * named search. The index and the button are answered by export mode itself (print_index(), print_more()), once
+     * WordPress has set up the request as for /search/.
      *
      * The words are the run's (24 hex characters, or none), and nothing of the request's own text reaches what
      * WordPress is asked: an address with a query string of its own is not one of search's.
+     *
+     * No form of a forms plugin is printed on any of these (Forms::print_none(), as in a feed): a batch's results and a
+     * shell's region are what search's script inserts into /search/ as a visitor searches, past every check a page's
+     * own forms get, and the search page and its versions must differ only where the results are (R14).
      */
     public static function answer(): void
     {
@@ -90,9 +104,10 @@ final class Search
             return;
         }
         self::$page = $page;
+        self::$run = $run;
         // Held as the run gives them, and checked when the main query asks (stand_in_posts()): post types exist then.
-        $given = is_array($run['results'] ?? null) ? array_values($run['results']) : array();
-        self::$results = $page['results'] ? $given : array();
+        self::$results = $page['results'];
+        Forms::print_none();
         // All three, as for a version (answer_version()): WordPress reads the query from each.
         $_SERVER['REQUEST_URI'] = '/?s=' . $page['s'];
         $_SERVER['QUERY_STRING'] = 's=' . $page['s'];
@@ -101,15 +116,194 @@ final class Search
         add_action('pre_get_posts', array(self::class, 'uncached'), PHP_INT_MAX);
         // Last, so a plugin that answers searches itself (posts_pre_query) is overruled on these addresses only.
         add_filter('posts_pre_query', array(self::class, 'stand_in_posts'), PHP_INT_MAX, 2);
+        if ($page['kind'] === 'index' || $page['kind'] === 'more') {
+            // Last, as WordPress would go on to its template: whatever else a search does first has been done.
+            add_action('template_redirect', array(self::class, $page['kind'] === 'index' ? 'print_index' : 'print_more'), PHP_INT_MAX);
+            return;
+        }
         add_action('loop_start', array(self::class, 'loop_start'));
         add_action('loop_end', array(self::class, 'loop_end'));
         add_filter('post_class', array(self::class, 'mark'), PHP_INT_MAX, 3);
-        // Printed alike on the search page and every version of it (R14), so it is never a difference between them.
+        // Printed alike on the search page and every version of it, the batches too (R14), so it is never a difference
+        // between them.
         add_action('wp_footer', array(self::class, 'noscript'));
-        if ($page['shell'] === '') {
+        if ($page['kind'] === 'page') {
             // After WordPress's own main query (so its rewrite rules are all in), before anything is printed.
             add_action('wp', array(self::class, 'refuse_clash'), PHP_INT_MIN);
         }
+    }
+
+    /**
+     * template_redirect, for /search/index.json: the index (Search_Text::index_json()), each of the run's posts that is
+     * still a searchable post (searchable(): a post made a draft since the crawl is never shown), in the run's order,
+     * with its texts as its own page shows them (texts()); the page size is the Reading setting's, the stopwords
+     * WordPress's own for a search (stopwords()). Then the request ends: nothing of the theme is printed.
+     */
+    public static function print_index(): void
+    {
+        $ids = self::$run['ids'];
+        $urls = self::$run['urls'];
+        $posts = array();
+        foreach ($ids as $i => $id) {
+            if (self::searchable(array($id)) === array()) {
+                continue;
+            }
+            $post = get_post($id);
+            $posts[] = array('id' => $id, 'url' => $urls[$i], 'date' => (string) $post->post_date) + self::texts($post);
+        }
+        $json = Search_Text::index_json(self::$run, max(1, (int) get_option('posts_per_page')), self::stopwords(), $posts);
+        status_header(200);
+        header('Content-Type: application/json; charset=UTF-8');
+        echo $json;
+        exit;
+    }
+
+    /**
+     * The title, the excerpt and the content of $post as its own page shows them, each reduced to its words
+     * (Search_Text::from_html()): rendered through WordPress's own filters (the_title, get_the_excerpt and the_excerpt,
+     * the_content), with the post set up as on its own page (a query for it as the main one, its loop begun, as the
+     * template's loop begins it), in export mode and logged out, as the export renders that page. Never the stored
+     * fields as they are: what a shortcode, a block or a filter shows is what is searched, and what the page doesn't
+     * show (a comment in the markup, a hidden block) is not. Every page of a post split into pages (<!--nextpage-->),
+     * all of which WordPress's search covers. The excerpt only of a post that has one: WordPress's search matches the
+     * stored excerpt, and the one WordPress makes from the content's start is the content's words already. Whatever the
+     * rendering prints is dropped, and the request's own query and post are put back.
+     *
+     * @return array{title: string, excerpt: string, content: string}
+     */
+    private static function texts(\WP_Post $post): array
+    {
+        global $wp_query, $wp_the_query;
+        $saved = array($wp_query, $wp_the_query, $GLOBALS['post'] ?? null);
+        $vars = $post->post_type === 'page'
+            ? array('page_id' => $post->ID)
+            : array('p' => $post->ID, 'post_type' => $post->post_type);
+        // Made before it is the main query, so stand_in_posts() leaves it to WordPress.
+        $query = new \WP_Query($vars + array('ignore_sticky_posts' => true));
+        $texts = array('title' => '', 'excerpt' => '', 'content' => '');
+        ob_start();
+        try {
+            $wp_query = $wp_the_query = $query;
+            if (!$query->have_posts()) {
+                return $texts;
+            }
+            $query->the_post();
+            $texts['title'] = Search_Text::from_html(get_the_title());
+            if ($post->post_excerpt !== '') {
+                $texts['excerpt'] = Search_Text::from_html((string) apply_filters('the_excerpt', get_the_excerpt()));
+            }
+            $parts = array();
+            $pages = max(1, (int) ($GLOBALS['numpages'] ?? 1));
+            for ($n = 1; $n <= $pages; $n++) {
+                $query->set('page', $n);
+                setup_postdata($GLOBALS['post']);
+                // As the_content() prints it.
+                $parts[] = str_replace(']]>', ']]&gt;', (string) apply_filters('the_content', get_the_content()));
+            }
+            $texts['content'] = Search_Text::from_html(implode("\n", $parts));
+            return $texts;
+        } finally {
+            ob_end_clean();
+            list($wp_query, $wp_the_query, $GLOBALS['post']) = $saved;
+            if ($GLOBALS['post'] instanceof \WP_Post) {
+                setup_postdata($GLOBALS['post']);
+            }
+        }
+    }
+
+    /**
+     * WordPress's own stopwords for a search (WP_Query::get_search_stopwords(): the site language's list, as the filter
+     * wp_search_stopwords leaves it), asked of a query of WordPress's, as its search asks.
+     *
+     * @return list<string>
+     */
+    private static function stopwords(): array
+    {
+        $words = (fn () => $this->get_search_stopwords())->call(new \WP_Query());
+        return array_values(array_filter(is_array($words) ? $words : array(), 'is_string'));
+    }
+
+    /**
+     * template_redirect, for /search/more.html: the button search's script adds under the results while more remain,
+     * rendered by WordPress from a Button block the plugin writes (a button element, not a link: it adds the next results
+     * where it is), with the plugin's words, translatable. The one block the plugin writes (design decision 4): a block
+     * theme styles it as its own buttons. A fragment, not a page: the script takes the button from it, and the search
+     * page it goes into has the theme's styles. Then the request ends.
+     */
+    public static function print_more(): void
+    {
+        $label = esc_html__('Show more results', 'offprint');
+        $html = do_blocks(
+            '<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button {"tagName":"button"} -->'
+            . '<div class="wp-block-button"><button type="button" class="wp-block-button__link wp-element-button">' . $label . '</button></div>'
+            . '<!-- /wp:button --></div><!-- /wp:buttons -->'
+        );
+        status_header(200);
+        header('Content-Type: text/html; charset=UTF-8');
+        echo $html, "\n";
+        exit;
+    }
+
+    /**
+     * Of the pages an export saved (each page's file in the export, as the exporter names it), the posts whose own page
+     * is one of them: array('ids' => their ids, 'urls' => their pages' addresses), in the order WordPress's search
+     * gives posts it ranks alike (newest first, then the higher id first: what match.js assumes for posts of one
+     * date), of the posts WordPress's search covers for a visitor (searchable(): published, of a type not excluded from
+     * search, no password), less attachments, less any post whose own page (its permalink) wasn't saved, or was saved
+     * under a name that isn't a folder's page (Search_Text::url_of()). A post's own page is its permalink, as the
+     * export saved it: the same file whatever spelling of its address a page linked to (with or without its last
+     * slash).
+     *
+     * @param list<string> $files
+     * @return array{ids: list<int>, urls: list<string>}
+     */
+    public static function exported(array $files): array
+    {
+        $saved = array_fill_keys($files, true);
+        $out = array('ids' => array(), 'urls' => array());
+        $types = self::searchable_types();
+        if ($types === array()) {
+            return $out;
+        }
+        $query = new \WP_Query(array(
+            'post_type' => $types,
+            'post_status' => self::statuses(),
+            'has_password' => false,
+            'orderby' => array('date' => 'DESC', 'ID' => 'DESC'),
+            'posts_per_page' => -1,
+            'fields' => 'ids',
+            'no_found_rows' => true,
+            'ignore_sticky_posts' => true,
+            'suppress_filters' => true,
+            'cache_results' => false,
+        ));
+        foreach (array_map('intval', $query->posts) as $id) {
+            $path = wp_parse_url((string) get_permalink($id), PHP_URL_PATH);
+            if (!is_string($path) || $path === '') {
+                continue;
+            }
+            try {
+                $file = Paths::to_file($path, 'text/html');
+            } catch (\InvalidArgumentException) {
+                continue;
+            }
+            $url = Search_Text::url_of($file);
+            if ($url !== null && isset($saved[$file])) {
+                $out['ids'][] = $id;
+                $out['urls'][] = $url;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The statuses WordPress's search shows a visitor: the public ones (publish, and any a plugin registers as public).
+     *
+     * @return list<string>
+     */
+    private static function statuses(): array
+    {
+        return array_values(get_post_stati(array('public' => true)));
     }
 
     /**
@@ -138,7 +332,7 @@ final class Search
             return $posts;
         }
         // Now that post types are registered: only those still a searchable post are shown, and marked.
-        self::$results = self::$page['results'] ? self::searchable(self::$results) : array();
+        self::$results = self::searchable(self::$results);
         $ids = self::$results;
         $query->found_posts = self::$page['found'];
         $query->max_num_pages = $ids === array() ? 0 : 1;
@@ -258,7 +452,7 @@ final class Search
         }
         $query = new \WP_Query(array(
             'post_type' => $types,
-            'post_status' => 'publish',
+            'post_status' => self::statuses(),
             'has_password' => false,
             'orderby' => 'date',
             'order' => 'DESC',
@@ -284,7 +478,7 @@ final class Search
         $out = array();
         foreach ($ids as $id) {
             $post = is_int($id) && $id > 0 ? get_post($id) : null;
-            if ($post instanceof \WP_Post && $post->post_status === 'publish' && $post->post_password === ''
+            if ($post instanceof \WP_Post && in_array($post->post_status, self::statuses(), true) && $post->post_password === ''
                 && in_array($post->post_type, $types, true) && !in_array($id, $out, true)) {
                 $out[] = $id;
             }

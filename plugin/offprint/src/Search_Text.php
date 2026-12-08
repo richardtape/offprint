@@ -23,6 +23,12 @@ final class Search_Text
 {
     /** A run's stand-in search words: 24 lowercase hex characters, fresh for each run. */
     public const TOKEN = '/\A[0-9a-f]{24}\z/D';
+    /** How many posts a batch holds (lib/search.php's OFFPRINT_SEARCH_BATCH). */
+    public const BATCH = 20;
+    /** Where a batch is: its number, from 1, never padded (six digits at most: no site has a million batches). */
+    private const BATCH_PATH = '/\A\/search\/batch\/([1-9][0-9]{0,5})\.html\z/D';
+    /** A post's address in the index: a site path that starts and ends with a slash, nothing a link can't be. */
+    private const URL = '/\A\/(?:[^\/\x00-\x20\x7F?#]+\/)*\z/D';
     /** Where a search page's versions are, under /search/. */
     public const SHELL = '/\A\/search\/shell\/(none|form-(?:0|[1-9][0-9]{0,2})|count-[1-9][0-9]?)\.html\z/D';
     /** The stand-in numbers, in the order they are tried: 987654321 first, then 987654300 to 987654399. */
@@ -118,35 +124,138 @@ final class Search_Text
 
     /**
      * Which of search's fixed addresses $uri (REQUEST_URI as asked, never decoded) is, for the run $run (the option
-     * offprint_search_run), and what WordPress is to show there: array('shell' => '' for the search page itself, else
-     * the shell's name, 's' => the search words, 'found' => the count the page says, 'results' => whether it shows the
-     * stand-in results). Null for any other address, a spelling of one with a query string, a padded number, a shell
-     * the run's table doesn't name, or a run that isn't one: export mode then leaves the request to WordPress.
+     * offprint_search_run), and what WordPress is to show there: array('kind' => 'page' (the search page), 'shell',
+     * 'batch', 'index' (search/index.json) or 'more' (search/more.html, the button), 'shell' => the shell's name or '',
+     * 's' => the search words, 'found' => the count the page says, 'results' => the posts it shows, in order). Null for
+     * any other address, a spelling of one with a query string, a padded number, a shell the run's table doesn't name, a
+     * batch past the last, or a run that isn't one: export mode then leaves the request to WordPress.
      *
      * /search/ is the theme's search page for an empty search that finds nothing (s empty). A shell is the search page
-     * for the run's token: none finds nothing; form-K finds its stand-in number; count-N finds N.
+     * for the run's token: none finds nothing; form-K finds its stand-in number; count-N finds N; each shows the run's
+     * stand-in results. The rest are an export's only, once its crawl has said which posts it exported (the run's ids,
+     * newest first, and urls, their pages' addresses): batch N is the search page for an empty search showing the Nth
+     * twenty of those posts and saying it found as many; the index and the button are answered by export mode itself.
      *
-     * @return array{shell: string, s: string, found: int, results: bool}|null
+     * @return array{kind: string, shell: string, s: string, found: int, results: list<int>}|null
      */
     public static function page_for(string $uri, mixed $run): ?array
     {
         if (!self::run_ok($run)) {
             return null;
         }
+        $nothing = ['shell' => '', 's' => '', 'found' => 0, 'results' => []];
         if ($uri === '/search/') {
-            return ['shell' => '', 's' => '', 'found' => 0, 'results' => false];
+            return ['kind' => 'page'] + $nothing;
+        }
+        $ids = $run['ids'] ?? null;
+        if ($ids !== null) {
+            if ($uri === '/search/index.json') {
+                return ['kind' => 'index'] + $nothing;
+            }
+            if ($uri === '/search/more.html') {
+                return ['kind' => 'more'] + $nothing;
+            }
+            if (preg_match(self::BATCH_PATH, $uri, $m) === 1 && (int) $m[1] <= self::batches(count($ids))) {
+                $results = array_slice($ids, ((int) $m[1] - 1) * self::BATCH, self::BATCH);
+                return ['kind' => 'batch', 'shell' => '', 's' => '', 'found' => count($results), 'results' => $results];
+            }
         }
         if (preg_match(self::SHELL, $uri, $m) !== 1 || !in_array($m[1], $run['table'], true)) {
             return null;
         }
         $name = $m[1];
+        $shell = ['kind' => 'shell', 'shell' => $name, 's' => $run['token']];
+        $results = array_values(array_filter(is_array($run['results'] ?? null) ? $run['results'] : [], fn ($id) => is_int($id) && $id > 0));
         if ($name === 'none') {
-            return ['shell' => 'none', 's' => $run['token'], 'found' => 0, 'results' => false];
+            return $shell + ['found' => 0, 'results' => []];
         }
         if (str_starts_with($name, 'count-')) {
-            return ['shell' => $name, 's' => $run['token'], 'found' => (int) substr($name, 6), 'results' => true];
+            return $shell + ['found' => (int) substr($name, 6), 'results' => $results];
         }
-        return ['shell' => $name, 's' => $run['token'], 'found' => $run['numbers'][$name], 'results' => true];
+        return $shell + ['found' => $run['numbers'][$name], 'results' => $results];
+    }
+
+    /** How many batches $posts posts make (BATCH a batch). */
+    public static function batches(int $posts): int
+    {
+        return intdiv($posts + self::BATCH - 1, self::BATCH);
+    }
+
+    /**
+     * What an export asks WordPress for once its crawl is done, in this order: the search page, the index, each shell
+     * the run's table names (once, in the table's order), each batch, and the button. Every one is an address
+     * page_for() answers for $run.
+     *
+     * @return list<string>
+     */
+    public static function search_files(array $run): array
+    {
+        $files = array_values(self::probe_files($run));
+        array_splice($files, 1, 0, ['/search/index.json']);
+        for ($n = 1, $last = self::batches(count($run['ids'] ?? [])); $n <= $last; $n++) {
+            $files[] = "/search/batch/$n.html";
+        }
+        $files[] = '/search/more.html';
+        return $files;
+    }
+
+    /** A post's date as WordPress keeps it (Y-m-d H:i:s), as the index has it (R13: YYYY-MM-DDTHH:MM:SS). */
+    public static function date(string $post_date): string
+    {
+        return str_replace(' ', 'T', $post_date);
+    }
+
+    /**
+     * The address a page saved at $file (a path in the export, as Paths::to_file() gives it) has on the static site,
+     * site-relative: its folder, for a folder's index.html. Null for a page saved under any other name: the index's urls
+     * end with a slash (lib/search.php), so such a page's post can't be one of its posts.
+     */
+    public static function url_of(string $file): ?string
+    {
+        if ($file === 'index.html') {
+            return '/';
+        }
+        return str_ends_with($file, '/index.html') && !str_starts_with($file, '/') ? '/' . substr($file, 0, -strlen('index.html')) : null;
+    }
+
+    /**
+     * search/index.json (R12): exactly v, token, numbers (an object, by shell name), thousands, table, pageSize, stopwords
+     * and posts, each post exactly id, url, title, excerpt, content, date and batch, in the order given (WordPress's
+     * date order, the batches' order: the post at place i is in batch i / BATCH + 1, R3). $posts holds each exported
+     * post's id, url, the three texts (Search_Text::from_html() of what its page shows) and its date as WordPress keeps
+     * it. Valid UTF-8 JSON whatever the texts hold (a byte that is not UTF-8 is U+FFFD), written with its slashes and
+     * characters plain, so export mode's rewrite of the local address to the public one reads it as any page.
+     *
+     * @param list<string> $stopwords
+     * @param list<array{id: int, url: string, title: string, excerpt: string, content: string, date: string}> $posts
+     */
+    public static function index_json(array $run, int $page_size, array $stopwords, array $posts): string
+    {
+        $out = [];
+        foreach (array_values($posts) as $i => $post) {
+            $out[] = [
+                'id' => $post['id'],
+                'url' => $post['url'],
+                'title' => $post['title'],
+                'excerpt' => $post['excerpt'],
+                'content' => $post['content'],
+                'date' => self::date($post['date']),
+                'batch' => intdiv($i, self::BATCH) + 1,
+            ];
+        }
+        return json_encode(
+            [
+                'v' => 1,
+                'token' => $run['token'],
+                'numbers' => (object) $run['numbers'],
+                'thousands' => $run['thousands'],
+                'table' => array_values($run['table']),
+                'pageSize' => $page_size,
+                'stopwords' => array_values($stopwords),
+                'posts' => $out,
+            ],
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR
+        ) . "\n";
     }
 
     /**
@@ -182,8 +291,26 @@ final class Search_Text
     }
 
     /**
+     * Whether $ids and $urls are an export's posts: a list of distinct ids, each above 0, and as many addresses, each a
+     * site path (URL): they go into the index and the batches' queries.
+     */
+    private static function posts_ok(mixed $ids, mixed $urls): bool
+    {
+        if (!is_array($ids) || !array_is_list($ids) || !is_array($urls) || !array_is_list($urls) || count($ids) !== count($urls)) {
+            return false;
+        }
+        foreach ($ids as $i => $id) {
+            if (!is_int($id) || $id < 1 || !is_string($urls[$i]) || preg_match(self::URL, $urls[$i]) !== 1) {
+                return false;
+            }
+        }
+        return count(array_unique($ids)) === count($ids);
+    }
+
+    /**
      * Whether $run is a run's shape: a token, a table of 200 names each a shell's (none first, a count only at its own
-     * place, a form only with a stand-in number in numbers). A name goes into an address, so it is matched first.
+     * place, a form only with a stand-in number in numbers), and in an export's run, once its crawl is done, its posts
+     * (posts_ok()). A name goes into an address, so it is matched first.
      */
     private static function run_ok(mixed $run): bool
     {
@@ -191,6 +318,11 @@ final class Search_Text
             || !is_array($run['table'] ?? null) || !array_is_list($run['table']) || count($run['table']) !== 200
             || !is_array($run['numbers'] ?? null)) {
             return false;
+        }
+        if (array_key_exists('ids', $run) || array_key_exists('urls', $run)) {
+            if (!self::posts_ok($run['ids'] ?? null, $run['urls'] ?? null)) {
+                return false;
+            }
         }
         foreach ($run['table'] as $n => $name) {
             if (!is_string($name) || preg_match(self::SHELL, "/search/shell/$name.html", $m) !== 1) {

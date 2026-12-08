@@ -7,14 +7,16 @@
  * (tests/php/SearchTest.php, on tests/fixtures/search/, whose expected.json plugin/offprint/search/region.js's tests
  * read as well).
  *
- * Pages are read as every page is, by lib/html.php (PHP 8.4's own HTML parser). Nothing here reads markup by hand: the
+ * Each file is read as every page is (offprint_html_readings: a leading byte order mark as a browser takes it, and the
+ * tree of a browser that runs no script and of one that does; no scripting reading refuses the file), and the region
+ * and the marks are asked of both and must agree. Pages are read by lib/html.php (PHP 8.4's own HTML parser). Nothing here reads markup by hand: the
  * parser decides what a tree is, and these functions compare trees.
  *
  * The region rule (one definition; region.js implements the same, on the same fixtures):
  *   Compare the page's and the shell's body, ignoring its own attributes (and html's, and the head: WordPress's body
  *   class differs between "no results" and "results" on every shell). Two nodes are equal when they are the same kind;
- *   text and comments by their data; elements by name, the same attributes with the same values (order ignored) and equal
- *   child node lists. Starting at body: when every child pair is equal there is no difference, so no region. Else, when
+ *   text and comments by their data; elements by namespace and local name, the same attributes (by namespace and
+ *   qualified name) with the same values (order ignored) and equal child node lists. Starting at body: when every child pair is equal there is no difference, so no region. Else, when
  *   both child lists are as long, exactly one pair differs, and that pair is two elements of the same name and
  *   attributes, descend into it and repeat; otherwise the element now at is the region. The region's path is its
  *   element-child indexes (elements only) from body, the same in both pages by construction.
@@ -99,7 +101,8 @@ function offprint_search_element_index( Dom\Element $parent, int $at ): int {
 function offprint_search_region( Dom\HTMLDocument $page, Dom\HTMLDocument $shell ): ?array {
 	$a = $page->body;
 	$b = $shell->body;
-	if ( null === $a || null === $b ) {
+	// A frameset is no body: there is no region of it (the caller refuses such a page before it asks).
+	if ( ! offprint_html_is( $a, 'body' ) || ! offprint_html_is( $b, 'body' ) ) {
 		return null;
 	}
 	$path = array();
@@ -370,7 +373,11 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 	}
 	foreach ( $nodes as $el ) {
 		$name = strtolower( $el->localName );
-		if ( 'script' === $name ) {
+		if ( offprint_html_is( $el, 'template' ) ) {
+			// A template's content is out of the tree this walks, is imported with the part and can be stamped into
+			// the page: a template is never allowed, so what it holds is never in question.
+			$p[] = 'a template element';
+		} elseif ( 'script' === $name ) {
 			$p[] = 'a script element';
 		} elseif ( in_array( $name, array( 'iframe', 'frame', 'object', 'embed' ), true ) ) {
 			$p[] = "a $name element";
@@ -380,6 +387,20 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 			$p[] = 'a meta element with http-equiv';
 		} elseif ( 'form' === $name && ! offprint_search_form_ok( $el ) ) {
 			$p[] = 'a form that does not send s by GET to /search/';
+		}
+		if ( in_array( $name, array( 'animate', 'set', 'animatemotion', 'animatetransform' ), true ) ) {
+			// SVG animation can set an address (href) on its parent after the part is inserted, past the checks of
+			// every attribute below, and a script address can be one of the values it sets.
+			$target = strtolower( preg_replace( '/\A.*:/s', '', offprint_html_attr( $el, 'attributeName' ) ) );
+			$to_script = false;
+			foreach ( array( 'values', 'to', 'from', 'by' ) as $k ) {
+				foreach ( explode( ';', offprint_html_attr( $el, $k ) ) as $v ) {
+					$to_script = $to_script || offprint_search_script_url( $v );
+				}
+			}
+			if ( 'href' === $target || $to_script ) {
+				$p[] = "an $name element that sets an address";
+			}
 		}
 		foreach ( $el->attributes as $attr ) {
 			$an = strtolower( $attr->localName );
@@ -419,7 +440,10 @@ function offprint_search_form_ok( Dom\Element $form ): bool {
 	return false;
 }
 
-/** A readable file's bytes, or a reason: not there or not a plain file (a link is never followed), too large. */
+/**
+ * A readable file's bytes, or array( 'why' => ... ): not there or not a plain file (a link is never followed; the
+ * folder it is in is checked by the caller), too large.
+ */
 function offprint_search_file( string $path, string $what ): string|array {
 	if ( is_link( $path ) || ! is_file( $path ) ) {
 		return array( 'why' => "$what is not there" );
@@ -432,15 +456,85 @@ function offprint_search_file( string $path, string $what ): string|array {
 	return false === $bytes ? array( 'why' => "$what could not be read" ) : $bytes;
 }
 
+/** Element names (namespace and local name) from $body down $path: what a path names, to compare two readings'. */
+function offprint_search_names( Dom\Element $body, array $path ): array {
+	$names = array( $body->localName );
+	$el = $body;
+	foreach ( $path as $i ) {
+		$k = -1;
+		foreach ( $el->childNodes as $c ) {
+			if ( $c instanceof Dom\Element && ++$k === $i ) {
+				$el = $c;
+				break;
+			}
+		}
+		$names[] = ( $el->namespaceURI ?? '' ) . '|' . $el->localName;
+	}
+	return $names;
+}
+
 /**
- * Whether the theme's search page can be read as search needs (R15): the answer is array( 'on' => bool, 'why' => string
- * ), `why` a plain sentence for the site's owner (no page content in it) when off. $dir holds probe.json, index.html and
- * shell/NAME.html, which WordPress wrote and so everything in them is a stranger's: a link is never followed, a file is
- * capped, a page with a NUL or ESC byte is refused as every page is, and each is read by lib/html.php. $limit: whether
- * to give each file the reader's deadline (offprint_html_deadline() ends the process on a slow one; a unit test passes
- * false).
+ * One reading's answer for a shell: array( 'why' => '' | words, 'sig' => the region's path and the names along it, or
+ * null when there is none ). $for names the kind of search the shell stands for; $none whether it is the none shell.
  */
-function offprint_search_readable( string $dir, bool $limit = true ): array {
+function offprint_search_shell_reading( Dom\HTMLDocument $page, Dom\HTMLDocument $shell, string $token, bool $none, string $for ): array {
+	$no = static fn( string $why ): array => array( 'why' => $why, 'sig' => null );
+	// The stand-in words stand in the page's own markup of html and body: a script that sets the body's class from the
+	// shell must never carry the visitor's words into an attribute it would copy.
+	foreach ( array( $shell->documentElement, $shell->body ) as $el ) {
+		foreach ( $el->attributes as $attr ) {
+			if ( str_contains( $attr->value, $token ) ) {
+				return $no( "the search page for $for has the search words in an attribute of the page's body or html" );
+			}
+		}
+	}
+	$marks = offprint_search_mark_elements( $shell->body, OFFPRINT_SEARCH_MARK );
+	$region = offprint_search_region( $page, $shell );
+	if ( $none ) {
+		if ( array() !== $marks ) {
+			return $no( 'the search page for a search with nothing found shows a result marked as one' );
+		}
+		// identical to the empty page is fine: the script leaves the body as it is
+		return array( 'why' => '', 'sig' => null === $region ? null : array( $region['path'], offprint_search_names( $page->body, $region['path'] ) ) );
+	}
+	if ( null === $region ) {
+		return $no( "the search page for $for is the same as the empty one" );
+	}
+	if ( array() === $marks ) {
+		return $no( "the search page for $for shows no result marked as one" );
+	}
+	$parent = null;
+	$ids = array();
+	foreach ( $marks as $m ) {
+		if ( null === $m['id'] || isset( $ids[ $m['id'] ] ) ) {
+			return $no( "the search page for $for has a result whose mark has no whole id, or an id used twice" );
+		}
+		$ids[ $m['id'] ] = true;
+		// Each mark must be inside the region, strictly: the body's own attributes are ignored by the region rule, so a
+		// mark on the body (or on the region itself, which is swapped whole) is not a result the script can place.
+		if ( $m['el'] === $region['shell'] || ! $region['shell']->contains( $m['el'] ) ) {
+			return $no( "the search page for $for has a result outside the part of the page that changes" );
+		}
+	}
+	foreach ( $marks as $m ) {
+		$parent ??= $m['el']->parentNode;
+		if ( $m['el']->parentNode !== $parent ) {
+			return $no( "the results are in two places on the page for $for" );
+		}
+	}
+	return array( 'why' => '', 'sig' => array( $region['path'], offprint_search_names( $page->body, $region['path'] ) ) );
+}
+
+/**
+ * Whether the theme's search page can be read as search needs (R15, R18): array( 'on' => bool, 'why' => string ), `why`
+ * a plain sentence for the site's owner (no page content in it) when off. $dir holds probe.json, index.html and
+ * shell/NAME.html, which WordPress wrote and so everything in them is a stranger's: a link is never followed (the shell
+ * folder's either), a file is capped, a page with a NUL or ESC byte is refused as every page is, each is given the
+ * reader's deadline (offprint_html_deadline() is always called: it ends the process on a slow one, so a unit test resets
+ * it), and each is read as a browser that runs no script and as one that does (lib/html.php): a page with no scripting
+ * reading is refused, and the two readings must give one region.
+ */
+function offprint_search_readable( string $dir ): array {
 	$off = static fn( string $why ): array => array( 'on' => false, 'why' => $why );
 	$bytes = offprint_search_file( "$dir/probe.json", 'the search probe (probe.json)' );
 	if ( is_array( $bytes ) ) {
@@ -456,7 +550,11 @@ function offprint_search_readable( string $dir, bool $limit = true ): array {
 	}
 	$token = $probe['token'];
 	$names = array_values( array_unique( $probe['table'] ) );
-	$read = static function ( string $file, string $what ) use ( $dir, $limit ): Dom\HTMLDocument|array {
+	// WordPress can write the folder: a linked shell folder would lead outside it.
+	if ( is_link( "$dir/shell" ) || ! is_dir( "$dir/shell" ) ) {
+		return $off( 'the search page versions (the shell folder) are not there' );
+	}
+	$read = static function ( string $file, string $what ) use ( $dir ): array {
 		$bytes = offprint_search_file( "$dir/$file", $what );
 		if ( is_array( $bytes ) ) {
 			return $bytes;
@@ -464,73 +562,51 @@ function offprint_search_readable( string $dir, bool $limit = true ): array {
 		if ( str_contains( $bytes, "\0" ) || str_contains( $bytes, "\x1b" ) ) {
 			return array( 'why' => "$what holds a NUL or ESC byte, which a page may not" );
 		}
-		if ( $limit ) {
-			offprint_html_deadline( strlen( $bytes ) );
-		}
-		try {
-			return offprint_html_parse( $bytes );
-		} catch ( Throwable ) {
+		offprint_html_deadline( strlen( $bytes ) );
+		$r = offprint_html_readings( $bytes );
+		if ( 'thrown' === $r['why'] ) {
 			return array( 'why' => "$what could not be parsed as a page" );
 		}
+		if ( '' !== $r['why'] ) {
+			return array( 'why' => "$what can't be read as a browser that runs scripts reads it (noscript or noframes elements)" );
+		}
+		// The two readings, as a pair of trees (the same one twice when one serves both).
+		$docs = array( $r['plain']['doc'], $r['scripting']['doc'] );
+		foreach ( $docs as $doc ) {
+			if ( ! offprint_html_is( $doc->body, 'body' ) ) {
+				return array( 'why' => "$what has no body (a frameset?)" );
+			}
+		}
+		return array( 'docs' => $docs );
 	};
 	$page = $read( 'index.html', 'the empty search page (index.html)' );
-	if ( is_array( $page ) ) {
+	if ( isset( $page['why'] ) ) {
 		return $off( $page['why'] );
 	}
-	if ( null === $page->body ) {
-		return $off( 'the empty search page (index.html) has no body' );
-	}
-	if ( array() !== offprint_search_mark_elements( $page->body, OFFPRINT_SEARCH_MARK ) ) {
-		return $off( 'the empty search page holds a result mark' );
+	foreach ( $page['docs'] as $doc ) {
+		if ( array() !== offprint_search_mark_elements( $doc->body, OFFPRINT_SEARCH_MARK ) ) {
+			return $off( 'the empty search page holds a result mark' );
+		}
 	}
 	foreach ( $names as $name ) {
 		$none = 'none' === $name;
 		$shell = $read( "shell/$name.html", "the search page for $name" );
-		if ( is_array( $shell ) ) {
+		if ( isset( $shell['why'] ) ) {
 			return $off( $shell['why'] );
 		}
-		if ( null === $shell->body ) {
-			return $off( "the search page for $name has no body" );
-		}
 		$for = $none ? 'a search with nothing found' : 'a search with results';
-		// The stand-in words stand in the page's own markup of html and body: a script that sets the body's class from
-		// the shell must never carry the visitor's words into an attribute it would copy.
-		foreach ( array( $shell->documentElement, $shell->body ) as $el ) {
-			foreach ( $el->attributes as $attr ) {
-				if ( str_contains( $attr->value, $token ) ) {
-					return $off( "the search page for $for has the search words in an attribute of the page's body or html" );
-				}
+		$sigs = array();
+		foreach ( array( 0, 1 ) as $k ) {
+			$one = offprint_search_shell_reading( $page['docs'][ $k ], $shell['docs'][ $k ], $token, $none, $for );
+			if ( '' !== $one['why'] ) {
+				return $off( $one['why'] );
 			}
+			$sigs[] = $one['sig'];
 		}
-		$marks = offprint_search_mark_elements( $shell->body, OFFPRINT_SEARCH_MARK );
-		$region = offprint_search_region( $page, $shell );
-		if ( $none ) {
-			if ( array() !== $marks ) {
-				return $off( 'the search page for a search with nothing found shows a result marked as one' );
-			}
-			continue; // identical to the empty page is fine: the script leaves the body as it is
-		}
-		if ( null === $region ) {
-			return $off( "the search page for $for is the same as the empty one" );
-		}
-		if ( array() === $marks ) {
-			return $off( "the search page for $for shows no result marked as one" );
-		}
-		$parent = null;
-		$ids = array();
-		foreach ( $marks as $m ) {
-			if ( null === $m['id'] || isset( $ids[ $m['id'] ] ) ) {
-				return $off( "the search page for $for has a result whose mark has no whole id, or an id used twice" );
-			}
-			$ids[ $m['id'] ] = true;
-			// No test that a mark is inside the region: a mark is a difference from the empty page (which holds none,
-			// checked above), and the region holds every difference, so it holds every mark by construction.
-		}
-		foreach ( $marks as $m ) {
-			$parent ??= $m['el']->parentNode;
-			if ( $m['el']->parentNode !== $parent ) {
-				return $off( "the results are in two places on the page for $for" );
-			}
+		// A theme whose two readings (a noscript in the head, say) put the region in different places can't be swapped
+		// by a script that finds it in the live page, which a browser that runs scripts built.
+		if ( $sigs[0] !== $sigs[1] ) {
+			return $off( "the search page for $for is read differently by a browser that runs scripts and one that doesn't" );
 		}
 	}
 	return array( 'on' => true, 'why' => '' );

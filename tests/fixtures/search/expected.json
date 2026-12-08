@@ -1,18 +1,187 @@
 {
-  "regions": {
-    "block": {"shell/none.html": [0, 1], "shell/form-1.html": [0, 1], "shell/count-1.html": [0, 1]},
-    "classic": {"shell/none.html": [0, 1, 0], "shell/form-1.html": [0, 1, 0], "shell/count-1.html": [0, 1, 0]},
-    "single": {"shell/none.html": [0, 1, 1], "shell/form-1.html": [0, 1, 1], "shell/count-1.html": [0, 1, 1]},
-    "two-diffs": {"shell/none.html": [0, 1], "shell/form-1.html": [0, 1], "shell/count-1.html": [0, 1]},
-    "body-region": {"shell/none.html": [], "shell/form-1.html": [], "shell/count-1.html": []},
-    "results-identical": {"shell/none.html": null, "shell/form-1.html": null, "shell/count-1.html": null},
-    "none-identical": {"shell/none.html": null, "shell/form-1.html": [0, 1], "shell/count-1.html": [0, 1]}
+ "regions": {
+  "block": {
+   "shell/none.html": [
+    0,
+    1
+   ],
+   "shell/form-1.html": [
+    0,
+    1
+   ],
+   "shell/count-1.html": [
+    0,
+    1
+   ]
   },
-  "readable": {
-    "block": true, "classic": true, "single": true, "two-diffs": true, "body-region": true, "none-identical": true,
-    "no-mark": false, "mark-beside-region": false, "marks-apart": false, "none-with-mark": false, "empty-with-mark": false,
-    "token-in-body": false, "results-identical": false, "mark-no-id": false, "mark-duplicate-id": false,
-    "probe-missing-key": false, "probe-short-table": false, "probe-not-json": false, "shell-missing": false,
-    "page-nul": false, "index-missing": false
-  }
+  "classic": {
+   "shell/none.html": [
+    0,
+    1,
+    0
+   ],
+   "shell/form-1.html": [
+    0,
+    1,
+    0
+   ],
+   "shell/count-1.html": [
+    0,
+    1,
+    0
+   ]
+  },
+  "single": {
+   "shell/none.html": [
+    0,
+    1,
+    1
+   ],
+   "shell/form-1.html": [
+    0,
+    1,
+    1
+   ],
+   "shell/count-1.html": [
+    0,
+    1,
+    1
+   ]
+  },
+  "two-diffs": {
+   "shell/none.html": [
+    0,
+    1
+   ],
+   "shell/form-1.html": [
+    0,
+    1
+   ],
+   "shell/count-1.html": [
+    0,
+    1
+   ]
+  },
+  "body-region": {
+   "shell/none.html": [],
+   "shell/form-1.html": [],
+   "shell/count-1.html": []
+  },
+  "results-identical": {
+   "shell/none.html": null,
+   "shell/form-1.html": null,
+   "shell/count-1.html": null
+  },
+  "none-identical": {
+   "shell/none.html": null,
+   "shell/form-1.html": [
+    0,
+    1
+   ],
+   "shell/count-1.html": [
+    0,
+    1
+   ]
+  },
+  "edge-attribute-order": {
+   "shell/form-1.html": null
+  },
+  "edge-html-body-head-ignored": {
+   "shell/form-1.html": null
+  },
+  "edge-comment": {
+   "shell/form-1.html": [
+    0
+   ]
+  },
+  "edge-element-indexes": {
+   "shell/form-1.html": [
+    1
+   ]
+  },
+  "edge-child-count": {
+   "shell/form-1.html": []
+  },
+  "edge-descended-attribute": {
+   "shell/form-1.html": [
+    0
+   ]
+  },
+  "edge-element-name": {
+   "shell/form-1.html": [
+    0
+   ]
+  },
+  "edge-text": {
+   "shell/form-1.html": [
+    0,
+    0
+   ]
+  },
+  "edge-whitespace-text": {
+   "shell/form-1.html": [
+    0
+   ]
+  },
+  "edge-svg-namespace": {
+   "shell/form-1.html": [
+    0,
+    0
+   ]
+  },
+  "bom": {
+   "shell/none.html": [
+    0,
+    1
+   ],
+   "shell/form-1.html": [
+    0,
+    1
+   ],
+   "shell/count-1.html": [
+    0,
+    1
+   ]
+  },
+  "marked-body": {
+   "shell/form-1.html": [
+    0,
+    1
+   ],
+   "shell/count-1.html": [
+    0,
+    1
+   ]
+  },
+  "frameset": {}
+ },
+ "readable": {
+  "block": true,
+  "classic": true,
+  "single": true,
+  "two-diffs": true,
+  "body-region": true,
+  "none-identical": true,
+  "no-mark": false,
+  "mark-beside-region": false,
+  "marks-apart": false,
+  "none-with-mark": false,
+  "empty-with-mark": false,
+  "token-in-body": false,
+  "results-identical": false,
+  "mark-no-id": false,
+  "mark-duplicate-id": false,
+  "probe-missing-key": false,
+  "probe-short-table": false,
+  "probe-not-json": false,
+  "shell-missing": false,
+  "page-nul": false,
+  "index-missing": false,
+  "bom": true,
+  "head-noscript": false,
+  "marked-body": false,
+  "esc": false,
+  "token-in-html": false,
+  "frameset": false
+ }
 }

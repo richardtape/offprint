@@ -11,11 +11,26 @@ require_once __DIR__ . '/../../lib/search.php';
  * lib/search.php: the Mac's reading of the search page's versions (the region that differs, the marked results, a
  * probe folder's readability) and of the search index's shape, and what a part the script inserts may not hold. The
  * fixtures are tests/fixtures/search/, whose expected region paths are in expected.json (tests/search-browser.test.js
- * reads the same file). offprint_html_deadline() is never called here (it would stop PHPUnit): $limit is false.
+ * reads the same file). offprint_html_deadline() is called by offprint_search_readable; tearDown lifts its limit again.
  */
 final class SearchTest extends TestCase
 {
     private const DIR = __DIR__ . '/../fixtures/search';
+
+    protected function tearDown(): void
+    {
+        // offprint_search_readable() sets a time limit for the process (it ends one that runs too long); PHPUnit's
+        // own process must go on
+        set_time_limit(0);
+    }
+
+    public function testReadableGivesEachFileTheReadersDeadline(): void
+    {
+        set_time_limit(0);
+        $this->assertSame('0', (string) ini_get('max_execution_time'));
+        offprint_search_readable(self::DIR . '/block');
+        $this->assertGreaterThan(0, (int) ini_get('max_execution_time'));
+    }
 
     private static function expected(): array
     {
@@ -24,7 +39,8 @@ final class SearchTest extends TestCase
 
     private static function doc(string $dir, string $file): Dom\HTMLDocument
     {
-        return offprint_html_parse((string) file_get_contents(self::DIR . "/$dir/$file"));
+        // as a browser reads the file (a byte order mark is its encoding's, not text)
+        return offprint_html_readings((string) file_get_contents(self::DIR . "/$dir/$file"))['plain']['doc'];
     }
 
     public static function regions(): iterable
@@ -190,7 +206,7 @@ final class SearchTest extends TestCase
     #[DataProvider('readable')]
     public function testEachFixtureFolderIsReadableOrNot(string $dir, bool $on): void
     {
-        $r = offprint_search_readable(self::DIR . "/$dir", false);
+        $r = offprint_search_readable(self::DIR . "/$dir");
         $this->assertSame($on, $r['on'], $r['why']);
         $this->assertSame($on, '' === $r['why']);
     }
@@ -202,8 +218,13 @@ final class SearchTest extends TestCase
         yield 'mark beside the region' => ['mark-beside-region', 'in two places'];
         yield 'none with a mark' => ['none-with-mark', 'nothing found'];
         yield 'empty with a mark' => ['empty-with-mark', 'empty search page'];
-        yield 'token in body' => ['token-in-body', 'attribute of the page\'s body'];
+        yield 'token in body' => ['token-in-body', 'attribute of the page\'s body or html'];
         yield 'results identical' => ['results-identical', 'the same as the empty one'];
+        yield 'mark on the body only' => ['marked-body', 'outside the part of the page that changes'];
+        yield 'token in html' => ['token-in-html', 'attribute of the page\'s body or html'];
+        yield 'ESC' => ['esc', 'NUL or ESC'];
+        yield 'frameset' => ['frameset', 'no body'];
+        yield 'noscript in the head' => ['head-noscript', 'read differently'];
         yield 'mark without id' => ['mark-no-id', 'mark'];
         yield 'duplicate id' => ['mark-duplicate-id', 'mark'];
         yield 'probe key' => ['probe-missing-key', 'probe'];
@@ -217,7 +238,7 @@ final class SearchTest extends TestCase
     #[DataProvider('reasons')]
     public function testTheReasonNamesWhatCouldNotBeRead(string $dir, string $words): void
     {
-        $r = offprint_search_readable(self::DIR . "/$dir", false);
+        $r = offprint_search_readable(self::DIR . "/$dir");
         $this->assertFalse($r['on']);
         $this->assertStringContainsString($words, $r['why']);
         $this->assertStringNotContainsString('abcdef0123456789abcdef01', $r['why']);
@@ -225,7 +246,7 @@ final class SearchTest extends TestCase
 
     public function testAFolderThatIsNotThereIsUnreadable(): void
     {
-        $r = offprint_search_readable(self::DIR . '/nope', false);
+        $r = offprint_search_readable(self::DIR . '/nope');
         $this->assertFalse($r['on']);
         $this->assertStringContainsString('probe', $r['why']);
     }
@@ -243,12 +264,29 @@ final class SearchTest extends TestCase
             foreach (glob(self::DIR . '/block/shell/*.html') as $f) {
                 copy($f, "$tmp/shell/" . basename($f));
             }
-            $this->assertTrue(offprint_search_readable($tmp, false)['on']);
+            $this->assertTrue(offprint_search_readable($tmp)['on']);
             unlink("$tmp/shell/none.html");
             symlink(self::DIR . '/block/shell/none.html', "$tmp/shell/none.html");
-            $r = offprint_search_readable($tmp, false);
+            $r = offprint_search_readable($tmp);
             $this->assertFalse($r['on']);
             $this->assertStringContainsString('none', $r['why']);
+        } finally {
+            exec('rm -rf ' . escapeshellarg($tmp));
+        }
+    }
+
+    public function testALinkedShellFolderIsNotFollowed(): void
+    {
+        $tmp = sys_get_temp_dir() . '/offprint-search-' . bin2hex(random_bytes(4));
+        mkdir($tmp);
+        try {
+            foreach (['probe.json', 'index.html'] as $f) {
+                copy(self::DIR . "/block/$f", "$tmp/$f");
+            }
+            symlink(realpath(self::DIR . '/block/shell'), "$tmp/shell");
+            $r = offprint_search_readable($tmp);
+            $this->assertFalse($r['on']);
+            $this->assertStringContainsString('shell folder', $r['why']);
         } finally {
             exec('rm -rf ' . escapeshellarg($tmp));
         }
@@ -261,7 +299,7 @@ final class SearchTest extends TestCase
         try {
             copy(self::DIR . '/block/probe.json', "$tmp/probe.json");
             file_put_contents("$tmp/probe.json", str_repeat(' ', OFFPRINT_SEARCH_MAX_FILE + 1), FILE_APPEND);
-            $r = offprint_search_readable($tmp, false);
+            $r = offprint_search_readable($tmp);
             $this->assertFalse($r['on']);
             $this->assertStringContainsString('too large', $r['why']);
         } finally {
@@ -425,6 +463,12 @@ final class SearchTest extends TestCase
 
     public static function insertedBad(): iterable
     {
+        yield 'template' => ['<template><script>x()</script><img src=x onerror=y()></template>', 'template'];
+        yield 'svg set href' => ['<svg><a><set attributeName="href" to="/x/"/></a></svg>', 'set'];
+        yield 'svg animate xlink:href' => ['<svg><a><animate attributeName="xlink:href" values="/a/;/b/"/></a></svg>', 'animate'];
+        yield 'svg animate javascript values' => ['<svg><a><animate attributeName="x" values="1;javascript:x()"/></a></svg>', 'animate'];
+        yield 'svg animateMotion to javascript' => ['<svg><animateMotion to="vbscript:x"/></svg>', 'animatemotion'];
+        yield 'svg animateTransform href' => ['<svg><animateTransform attributeName="HREF" to="/x/"/></svg>', 'animatetransform'];
         yield 'script' => ['<script>1</script>', 'script'];
         yield 'script in svg' => ['<svg><script>1</script></svg>', 'script'];
         yield 'script with src' => ['<script src="/a.js"></script>', 'script'];
@@ -472,6 +516,11 @@ final class SearchTest extends TestCase
         $root = $doc->getElementById('r');
         $root->appendChild($doc->createElement('frame'));
         $this->assertSame(array('a frame element'), offprint_search_inserted_problems($root));
+    }
+
+    public function testAnAnimationOfSomethingElseIsNotAProblem(): void
+    {
+        $this->assertSame([], self::inserted('<svg><circle><animate attributeName="r" values="1;2"/></circle></svg>'));
     }
 
     public function testASafeLookingUrlIsNotAProblem(): void

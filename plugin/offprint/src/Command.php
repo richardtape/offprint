@@ -64,7 +64,7 @@ final class Command
     /**
      * Writes the search page's versions, as an export renders them, for the Mac to judge before an export.
      *
-     * Asks WordPress, as the export does, for its search page (/search/: the theme's search page for a search of no words, finding nothing) and for each version of it a search on the static site needs (/search/shell/NAME.html: the search page for stand-in words, finding nothing, or showing one or two real posts, marked, with a stand-in count, once for each plural form of the site's language), and writes them into an empty folder as index.html and shell/NAME.html, with probe.json (the stand-in words and numbers, the thousands separator, and which version each count from 0 to 199 takes). Nothing it writes is published. When no published post can stand in for a result, it prints "No published post to show as a search result.", writes nothing and exits with 3. When WordPress can't render them, or has a page or route of its own at /search/, it prints an error and exits with 1.
+     * Asks WordPress, as the export does, for its search page (/search/: the theme's search page for a search of no words, finding nothing) and for each version of it a search on the static site needs (/search/shell/NAME.html: the search page for stand-in words, finding nothing, or showing one or two real posts, marked, with a stand-in count, once for each plural form of the site's language), and writes them into an empty folder as index.html and shell/NAME.html, with probe.json (the stand-in words and numbers, the thousands separator, and which version each count from 0 to 199 takes). Nothing it writes is published. When search can't be made for a reason of the site's, it prints one line saying why, writes nothing and exits with 3: "No published post to show as a search result.", "The site language's plural rule can't be read." or "The site language's plural rule has a form search can't show." When WordPress can't render them, or has a page or route of its own at /search/, it prints an error and exits with 1.
      *
      * ## OPTIONS
      *
@@ -92,10 +92,16 @@ final class Command
             WP_CLI::line(Search::NO_POST);
             WP_CLI::halt(3);
         }
-        $shells = Search_Text::plural_table(Search::plural_form_of());
+        // R19 amended: a rule WordPress can't be asked for is never guessed; search is off, for that reason.
+        $form_of = Search::plural_form_of();
+        if ($form_of === null) {
+            WP_CLI::line(Search::NO_RULE);
+            WP_CLI::halt(3);
+        }
+        $shells = Search_Text::plural_table($form_of);
         if ($shells === null) {
-            WP_CLI::line("Error: the site language's plural rule gives a form that no stand-in count takes, so search can't show its counts.");
-            WP_CLI::halt(1);
+            WP_CLI::line(Search::ODD_RULE);
+            WP_CLI::halt(3);
         }
         $run = array(
             'token' => Search_Text::token(),
@@ -114,6 +120,14 @@ final class Command
         $fetch = self::fetcher(Export_Mode::secret());
         // The run exists only while its pages are asked for (R4), and is deleted however the asking ends. Written whole,
         // never autoloaded: a run left by a probe that was killed is replaced.
+        // The finally below runs however the asking ends but by exit() or a fatal error, which end the process: this
+        // runs then. Registered before the run is written, and removes this run only, never another process's.
+        register_shutdown_function(static function () use ($run): void {
+            $left = get_option(Search::OPTION);
+            if (is_array($left) && ($left['token'] ?? null) === $run['token']) {
+                delete_option(Search::OPTION);
+            }
+        });
         delete_option(Search::OPTION);
         add_option(Search::OPTION, $run, '', false);
         try {

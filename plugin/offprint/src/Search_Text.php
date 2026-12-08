@@ -63,6 +63,16 @@ final class Search_Text
     }
 
     /**
+     * A thousands separator as the character a page shows: WordPress keeps it as written in its translation, an entity
+     * (&nbsp;) where the language spaces thousands (WP_Locale::init()), and number_format_i18n() prints it so. Decoded
+     * once, as a browser reads it.
+     */
+    public static function separator(string $sep): string
+    {
+        return html_entity_decode($sep, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
+
+    /**
      * The shells $form_of (the site language's plural rule: the form a count takes) needs, R1 and R12:
      * array('table' => 200 names, the shell for each count 0..199, 'numbers' => 'form-K' => its stand-in), or null when
      * the rule is not one search can show: a form that is no form (below 0, above 999), or a form a count of 100 to 199

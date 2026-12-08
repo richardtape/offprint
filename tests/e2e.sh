@@ -74,6 +74,10 @@ PRIVATE_ID=$(wp post create --post_title='Private post' --post_status=private --
 #   /search/ is the query the option e2e_search_route holds (page_id=N, or s= for WordPress's own search), while it
 #   holds one (a rewrite rule, once flushed): a plugin's route at the search page's address.
 #   While the option e2e_nothing_searchable is set, every post type is excluded from search.
+#   While the option e2e_odd_translations is set, WordPress's own translations are replaced by an object it doesn't
+#   make (as a plugin might), so the site language's plural rule can't be asked of WordPress.
+#   While the option e2e_main_ids is set, a search's main query asks for ids only (as a plugin might).
+#   While the option e2e_probe_exits is set, WP-CLI ends (exit 5) as soon as a search run is written.
 # It also notes each publish request WordPress writes in /tmp/e2e-requests (in the container), so a
 # test can count them. @LOCAL@ is the local host.
 sed "s/@LOCAL@/$LOCAL/g" >"$E2E_WP_CONTENT/mu-plugins/zz-e2e-routes.php" <<'PHP'
@@ -91,6 +95,32 @@ add_action( 'init', function () {
 		add_rewrite_rule( '^search/?$', 'index.php?' . $route, 'top' );
 	}
 } );
+if ( get_option( 'e2e_odd_translations' ) ) {
+	add_action( 'init', function () {
+		$GLOBALS['l10n']['default'] = new class() {
+			public function translate( $text, $context = null ) {
+				return $text;
+			}
+			public function translate_plural( $singular, $plural, $count, $context = null ) {
+				return 1 === (int) $count ? $singular : $plural;
+			}
+		};
+	}, PHP_INT_MAX );
+}
+if ( get_option( 'e2e_main_ids' ) ) {
+	add_action( 'pre_get_posts', function ( $query ) {
+		if ( $query->is_main_query() && $query->is_search() ) {
+			$query->set( 'fields', 'ids' );
+		}
+	} );
+}
+if ( get_option( 'e2e_probe_exits' ) && defined( 'WP_CLI' ) ) {
+	add_action( 'added_option', function ( $name ) {
+		if ( 'offprint_search_run' === $name ) {
+			exit( 5 );
+		}
+	} );
+}
 if ( get_option( 'e2e_nothing_searchable' ) ) {
 	add_filter( 'register_post_type_args', function ( $args ) {
 		$args['exclude_from_search'] = true;
@@ -679,6 +709,11 @@ SR_PARENT=$(wp post list --post_type=page --name=find --field=ID)
 SR_ID=$(wp post create --post_type=page --post_title=Search --post_parent="$SR_PARENT" --post_status=publish --post_author=1 --porcelain)
 check "search: a child page titled Search keeps the slug search (it is at /find/search/)" equals "$(wp post get "$SR_ID" --field=post_name)" search
 wp post delete "$SR_ID" --force >/dev/null
+# A block theme's own search template, edited, is a wp_template slugged search: WordPress's own slug rule for templates
+# (pre_wp_unique_post_slug) answers before the bad-slug filters, so it keeps its slug, and the theme its edit.
+SR_ID=$(wp post create --post_type=wp_template --post_title=Search --post_name=search --post_status=publish --porcelain)
+check "search: a template slugged search keeps it"      equals "$(wp post get "$SR_ID" --field=post_name)" search
+wp post delete "$SR_ID" --force >/dev/null
 
 # sr_probe NAME: wp offprint search-probe into NAME in the export mount; sets SR_OUT (stdout and stderr), SR_STATUS
 # and SR_DIR (the folder, as the Mac sees it).
@@ -818,6 +853,15 @@ check "search, twentytwentyone: no page shows a link to a second page of results
   sh -c '! grep -lq "/page/2/" "$1"/index.html "$1"/shell/*.html' _ "$SR_DIR"
 SR_READ=$(sr_readable "$SR_DIR")
 check "search, twentytwentyone: the Mac reads the probe as readable ($SR_READ)" equals "$SR_READ" on
+# A plugin that makes a search's main query ask for ids: WordPress would count the posts itself after the stand-ins
+# (FOUND_ROWS of some other query), unless the probe's main query asks for no count.
+wp option update e2e_main_ids 1 >/dev/null
+sr_probe probe-twentytwentyone-ids
+check "search, twentytwentyone, a main query of ids: the probe exits 0" equals "$SR_STATUS" 0
+check "search, twentytwentyone, a main query of ids: the count is still the stand-in" grep -q 'We found 987654321 results' "$SR_DIR/shell/form-1.html"
+check "search, twentytwentyone, a main query of ids: ... and two results, marked" \
+  equals "$(sr_marks "$SR_DIR/shell/form-1.html" | wc -w | tr -d ' ')" 2
+wp option delete e2e_main_ids >/dev/null
 wp theme activate twentytwentyfive >/dev/null
 
 # With no post to show as a result, the probe writes nothing and says why (R19).
@@ -828,6 +872,45 @@ check "search: ... saying why"                           equals "$SR_OUT" "No pu
 check "search: ... and writes nothing"                   test ! -e "$SR_DIR"
 check "search: ... nor leaves a run"                     sr_no_run
 wp option delete e2e_nothing_searchable >/dev/null
+
+# When WordPress can't be asked for the site language's plural rule, the probe guesses none: it says so, writes nothing
+# and exits 3 (search off, with that reason).
+wp option update e2e_odd_translations 1 >/dev/null
+sr_probe probe-odd
+check "search: a plural rule WordPress can't be asked for: the probe exits 3" equals "$SR_STATUS" 3
+check "search: ... saying why"                           equals "$SR_OUT" "The site language's plural rule can't be read."
+check "search: ... and writes nothing"                   test ! -e "$SR_DIR"
+check "search: ... nor leaves a run"                     sr_no_run
+wp option delete e2e_odd_translations >/dev/null
+
+# A probe that ends by exit() (or a fatal error) runs no finally: the run it wrote is still removed as the process ends.
+wp option update e2e_probe_exits 1 >/dev/null
+sr_probe probe-exits
+check "search: a probe that exits while its run is written ends so (5)" equals "$SR_STATUS" 5
+check "search: ... and leaves no run"                    sr_no_run
+wp option delete e2e_probe_exits >/dev/null
+
+# A site in a language of three plural forms (Russian, from wordpress.org): a shell for each form, none for a count;
+# the thousands separator as the character WordPress prints (a no-break space), and still readable.
+if wp language core install ru_RU >/dev/null 2>&1 && wp site switch-language ru_RU >/dev/null 2>&1; then
+  sr_probe probe-ru
+  check "search, ru_RU: the probe exits 0"               equals "$SR_STATUS" 0
+  check "search, ru_RU: one version for each of the three forms, and none for a count" \
+    equals "$(cd "$SR_DIR" && find shell -type f | sort | paste -sd' ' -)" "shell/form-0.html shell/form-1.html shell/form-2.html shell/none.html"
+  check "search, ru_RU: counts 1, 2, 5, 21 and 111 take the forms 0, 1, 2, 0 and 2" \
+    equals "$(sr_json "$SR_DIR/probe.json" 'implode(" ", [$j["table"][1], $j["table"][2], $j["table"][5], $j["table"][21], $j["table"][111]])')" \
+    "form-0 form-1 form-2 form-0 form-2"
+  check "search, ru_RU: each form's stand-in takes that form" \
+    equals "$(sr_json "$SR_DIR/probe.json" 'json_encode($j["numbers"])')" '{"form-0":987654321,"form-1":987654302,"form-2":987654300}'
+  check "search, ru_RU: the thousands separator is a no-break space, not its entity" \
+    equals "$(sr_json "$SR_DIR/probe.json" 'bin2hex($j["thousands"])')" c2a0
+  SR_READ=$(sr_readable "$SR_DIR")
+  check "search, ru_RU: the Mac reads the probe as readable ($SR_READ)" equals "$SR_READ" on
+else
+  FAILED=$((FAILED + 1))
+  echo "FAIL - search, ru_RU: the language could not be installed and switched to (can the container reach wordpress.org?)"
+fi
+wp site switch-language en_US >/dev/null 2>&1
 
 # --- paginated Query Loops: every page at a plain path -----------------------------------------------------------
 # A core Query Loop that doesn't inherit the main query pages with ?query-N-page=M, which a static file can't answer.

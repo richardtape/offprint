@@ -345,6 +345,38 @@ final class SearchTextTest extends TestCase
         }
     }
 
+    // --- separator (R12 amended) ---------------------------------------------------------------------------------
+
+    public function test_separator_is_the_character_number_format_i18n_writes(): void
+    {
+        // WordPress keeps a language's spacing separator as the entity &nbsp; (WP_Locale::init()).
+        $this->assertSame("\u{00A0}", Search_Text::separator('&nbsp;'));
+        $this->assertSame("\u{202F}", Search_Text::separator('&#8239;'));
+        $this->assertSame(',', Search_Text::separator(','));
+        $this->assertSame('.', Search_Text::separator('.'));
+        $this->assertSame('', Search_Text::separator(''));
+    }
+
+    public function test_separator_is_decoded_once(): void
+    {
+        $this->assertSame('&nbsp;', Search_Text::separator('&amp;nbsp;'));
+    }
+
+    public function test_separator_of_nbsp_is_one_the_mac_takes(): void
+    {
+        $dir = sys_get_temp_dir() . '/search-text-test-' . bin2hex(random_bytes(6));
+        mkdir($dir);
+        try {
+            file_put_contents("$dir/probe.json", Search_Text::probe_json(['thousands' => Search_Text::separator('&nbsp;')] + self::a_run()));
+            $this->assertStringContainsString("\"thousands\":\"\u{00A0}\"", (string) file_get_contents("$dir/probe.json"));
+            $this->assertSame('the search page versions (the shell folder) are not there', offprint_search_readable($dir)['why']);
+        } finally {
+            @unlink("$dir/probe.json");
+            rmdir($dir);
+            set_time_limit(0);
+        }
+    }
+
     public function test_the_token_is_24_lowercase_hex(): void
     {
         $this->assertSame(1, preg_match(Search_Text::TOKEN, Search_Text::token()));

@@ -49,6 +49,9 @@ final class Search
         add_filter('wp_unique_post_slug_is_bad_hierarchical_slug', array(self::class, 'bad_hierarchical_slug'), 10, 4);
         // An attachment's page is at the top of the addresses too when it is attached to nothing (search.png).
         add_filter('wp_unique_post_slug_is_bad_attachment_slug', array(self::class, 'bad_flat_slug'), 10, 2);
+        // Not asked for a block theme's template or template part (wp_template, wp_template_part): WordPress's own rule
+        // for them (pre_wp_unique_post_slug) answers first, so an edited search template keeps its slug search, which
+        // is no address (tests/e2e.sh).
     }
 
     /** wp_unique_post_slug_is_bad_flat_slug, ..._attachment_slug: a post with no parent is at the top. */
@@ -109,18 +112,25 @@ final class Search
         }
     }
 
-    /** pre_get_posts: the main query's stand-in answer is never kept in the object cache, under a visitor's search. */
+    /**
+     * pre_get_posts, the main query: its stand-in answer is never kept in the object cache, under a visitor's search;
+     * and WordPress counts nothing. Where a plugin makes the main query ask for ids (or ids and parents), WordPress
+     * counts the posts itself after posts_pre_query answers (set_found_posts(), FOUND_ROWS() of whatever ran last),
+     * which would replace the count stand_in_posts() sets; with no_found_rows it returns at once.
+     */
     public static function uncached($query): void
     {
         if ($query instanceof \WP_Query && $query->is_main_query()) {
             $query->set('cache_results', false);
+            $query->set('no_found_rows', true);
         }
     }
 
     /**
      * posts_pre_query, the main query only: the run's stand-in posts (or none), the count the page stands for, and one
      * page (none when nothing is found), so the theme prints no pagination. WordPress sets neither count when this
-     * filter answers, so they are set here.
+     * filter answers and the query asks for whole posts, nor for ids when it asks for no count (uncached()), so they
+     * are set here.
      */
     public static function stand_in_posts($posts, $query = null)
     {
@@ -162,8 +172,9 @@ final class Search
             return $classes;
         }
         $id = (int) $post_id;
+        // The loop's own post: a whole post, or its id where the main query asks for ids.
         $main = $wp_the_query instanceof \WP_Query ? $wp_the_query->post : null;
-        $current = $main instanceof \WP_Post ? (int) $main->ID : 0;
+        $current = $main instanceof \WP_Post ? (int) $main->ID : (is_numeric($main) ? (int) $main : 0);
         if ($id <= 0 || $id !== $current || !in_array($id, self::$results, true)) {
             return $classes;
         }
@@ -281,19 +292,32 @@ final class Search
         return $out;
     }
 
+    /** What the probe says, exiting with 3, when WordPress can't be asked for the site language's plural rule. */
+    public const NO_RULE = "The site language's plural rule can't be read.";
+    /** What the probe says, exiting with 3, when the rule has a form no stand-in count takes (Search_Text). */
+    public const ODD_RULE = "The site language's plural rule has a form search can't show.";
+
     /**
      * The site language's plural rule: the form a count takes, as WordPress picks it for a translation of its own (its
-     * default text domain). Before 6.5 that is the translations object's own select_plural_form() (a translation file
-     * read with its Plural-Forms header, or English's rule when there is none). From 6.5 the object is a
-     * WP_Translations, which has no such method: its Plural-Forms header (the controller's, from the files it loaded)
-     * is given to WordPress's own Gettext reader (MO), which picks the form as before. With no header, English's rule.
+     * default text domain), or null when WordPress can't be asked (R19 amended: never guessed). Only the objects
+     * WordPress itself makes are asked, by their exact class (a plugin's own may pick its forms another way):
+     * - NOOP_Translations (no translation loaded): its select_plural_form() is English's rule, as is its
+     *   translate_plural().
+     * - MO (before 6.5): its select_plural_form() reads the file's Plural-Forms header, English's rule without one, as
+     *   its translate_plural() does.
+     * - WP_Translations (from 6.5), which has no such method: WordPress picks a form by the Plural-Forms header of the
+     *   file that holds the translation (WP_Translation_File::get_plural_form(), English's rule without one). The
+     *   controller's header for the domain is given to WordPress's own Gettext reader (MO), which reads it the same
+     *   way.
+     * Anything else: null, and the probe says so and makes no search.
      *
-     * @return callable(int): int
+     * @return null|callable(int): int
      */
-    public static function plural_form_of(): callable
+    public static function plural_form_of(): ?callable
     {
         $translations = get_translations_for_domain('default');
-        if (class_exists('WP_Translations') && $translations instanceof \WP_Translations) {
+        $class = is_object($translations) ? get_class($translations) : '';
+        if ($class === 'WP_Translations') {
             // The headers are a magic property: read whole, never asked with isset (which it doesn't answer).
             $headers = $translations->headers;
             $rule = new \MO();
@@ -301,20 +325,22 @@ final class Search
             if (is_string($header) && $header !== '') {
                 $rule->set_header('Plural-Forms', $header);
             }
-            $translations = $rule;
+            return static fn (int $n): int => (int) $rule->select_plural_form($n);
         }
-        if (!is_object($translations) || !method_exists($translations, 'select_plural_form')) {
-            // Not a translations object WordPress makes: English's rule, as WordPress falls back to.
-            return static fn (int $n): int => $n === 1 ? 0 : 1;
+        if ($class === 'NOOP_Translations' || $class === 'MO') {
+            return static fn (int $n): int => (int) $translations->select_plural_form($n);
         }
-        return static fn (int $n): int => (int) $translations->select_plural_form($n);
+        return null;
     }
 
-    /** The thousands separator, as number_format_i18n() writes it (an entity, &nbsp;, where the language spaces). */
+    /**
+     * The thousands separator, as the character a page shows (R12 amended): number_format_i18n() writes WordPress's
+     * own string, an entity (&nbsp;) where the language spaces thousands, which a browser shows as U+00A0.
+     */
     public static function thousands(): string
     {
         global $wp_locale;
         $sep = $wp_locale instanceof \WP_Locale ? ($wp_locale->number_format['thousands_sep'] ?? ',') : ',';
-        return is_string($sep) ? $sep : ',';
+        return Search_Text::separator(is_string($sep) ? $sep : ',');
     }
 }

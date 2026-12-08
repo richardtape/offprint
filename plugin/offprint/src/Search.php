@@ -436,8 +436,8 @@ final class Search
                 }
             }
         }
-        if ($form !== null && !$form_ok($form)) {
-            return $form_refused;
+        if ($form !== null) {
+            return $form_refused; // never closed: Search_Forms::point() leaves it as printed, so it is refused here too
         }
         return $tags->paused_at_incomplete_token() ? self::UNREADABLE : '';
     }

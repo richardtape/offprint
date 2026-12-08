@@ -413,67 +413,10 @@ final class Export_Mode
         return $tags->get_updated_html();
     }
 
-    /**
-     * Each search form on the page (Search_Forms::is_search_form(): GET to the home page, with a control named s) is
-     * sent to /search/, where the static site's search is; only the action changes. Read with WordPress's own HTML tag
-     * processor, never by hand: a form is read from its tag to its end tag, its controls are those inside it (a control
-     * outside a form, or one that names another form, is no form's), and a form opened inside another, or never closed,
-     * is left as printed (and then refused by the checks: its action is not /search/). Run after the origins are made
-     * public, so an action is read as the visitor's browser reads it. Without the processor the page is left as printed.
-     */
+    /** Each search form on the page sent to /search/ (Search_Forms::point()), when this export has the tag processor. */
     private static function point_search_forms(string $html): string
     {
-        if (!class_exists('WP_HTML_Tag_Processor')) {
-            return $html;
-        }
-        $page_url = self::$public . self::$page_uri;
-        $forms = array();   // each form, in the order its tag is met: the decision, once its end is met
-        $stack = array();   // the forms open now (indexes into $forms)
-        $tags = new \WP_HTML_Tag_Processor($html);
-        while ($tags->next_tag(array('tag_closers' => 'visit'))) {
-            $name = strtolower((string) $tags->get_tag());
-            if ($name === 'form') {
-                if ($tags->is_tag_closer()) {
-                    array_pop($stack);
-                    continue;
-                }
-                $forms[] = array('method' => (string) $tags->get_attribute('method'), 'action' => (string) $tags->get_attribute('action'),
-                    'names' => array(), 'ok' => true);
-                foreach ($stack as $open) {
-                    $forms[$open]['ok'] = false;
-                }
-                if ($stack !== array()) {
-                    $forms[count($forms) - 1]['ok'] = false;
-                }
-                $stack[] = count($forms) - 1;
-            } elseif ($stack !== array() && !$tags->is_tag_closer() && in_array($name, array('input', 'select', 'textarea', 'button'), true)) {
-                $control = $tags->get_attribute('name');
-                if (is_string($control) && $control !== '' && $tags->get_attribute('form') === null) {
-                    $forms[end($stack)]['names'][] = $control;
-                }
-            }
-        }
-        foreach ($stack as $open) {
-            $forms[$open]['ok'] = false; // never closed
-        }
-        if ($tags->paused_at_incomplete_token()) {
-            return $html;
-        }
-        $point = array();
-        foreach ($forms as $i => $form) {
-            $point[$i] = $form['ok'] && Search_Forms::is_search_form($form['method'], $form['action'], $page_url, self::$public, $form['names']);
-        }
-        if (!in_array(true, $point, true)) {
-            return $html;
-        }
-        $tags = new \WP_HTML_Tag_Processor($html);
-        $i = -1;
-        while ($tags->next_tag(array('tag_name' => 'form'))) {
-            if ($point[++$i] ?? false) {
-                $tags->set_attribute('action', Search_Forms::ACTION);
-            }
-        }
-        return $tags->get_updated_html();
+        return class_exists('WP_HTML_Tag_Processor') ? Search_Forms::point($html, self::$public . self::$page_uri, self::$public) : $html;
     }
 
     /** Whether the response is HTML, by the Content-Type WordPress set (the last one, as PHP sends it). */

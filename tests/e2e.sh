@@ -1287,6 +1287,50 @@ check "search forms export: no other search form is said to send more" \
   equals "$(printf '%s\n' "$EXPORT_OUT" | grep -c "a search form on ")" 1
 check "search forms export: the Mac's check of the index finds nothing" equals "$(se_problems "$SE")" ""
 
+# Search_Forms::point() and Search::refused(), one case each, asked of WordPress's own tag processor (PHPUnit has no
+# WordPress here, so the table is run by wp eval): the result of each case is 1 when it is as expected.
+SF_CASES=$(wp eval '
+  $o = "https://www.example.com"; $page = $o . "/a/"; $to = "action=\"/search/\"";
+  $f = static fn (string $attrs, string $inside = "<input name=\"s\">") => "<form $attrs>$inside</form>";
+  $same = static fn (string $html) => Offprint\Search_Forms::point($html, $page, $o) === $html;
+  $got = static fn (string $html) => Offprint\Search_Forms::point($html, $page, $o);
+  $has = static fn (string $html, string $needle) => str_contains($html, $needle);
+  $cases = array(
+    "a search form is sent to /search/" => $has($got($f("role=\"search\" action=\"$o/\"")), $to) && !str_contains($got($f("action=\"$o/\"")), $o),
+    "a relative action to the home is" => $has($got($f("action=\"../\"")), $to),
+    "a form with a method of GET in capitals is" => $has($got($f("method=\"GET\" action=\"$o/\"")), $to),
+    "its other fields are kept" => $has($got($f("action=\"$o/\"", "<input name=\"s\"><input type=\"hidden\" name=\"post_type\" value=\"page\">")), "<input type=\"hidden\" name=\"post_type\" value=\"page\">"),
+    "a POST form is left alone" => $same($f("method=\"post\" action=\"$o/\"")),
+    "a dialog form is left alone" => $same($f("method=\"dialog\" action=\"$o/\"")),
+    "a form with no s control is left alone" => $same($f("action=\"$o/\"", "<input name=\"q\">")),
+    "a form to another page is left alone" => $same($f("action=\"$o/find/\"")),
+    "a form to another site is left alone" => $same($f("action=\"https://other.example.net/\"")),
+    "a page with no form is left alone" => $same("<p>Hello <input name=\"s\"></p>"),
+    "an s control outside the form does not make it one" => $same($f("action=\"$o/\"", "<input name=\"q\">") . "<input name=\"s\">"),
+    "an s control that says it belongs to a form is not the form'"'"'s" => $same($f("action=\"$o/\"", "<input name=\"s\" form=\"other\">")),
+    "... even one naming this form" => $same($f("id=\"mine\" action=\"$o/\"", "<input name=\"s\" form=\"mine\">")),
+    "a form opened inside another: neither is pointed" => $same("<form action=\"$o/\"><input name=\"s\"><form action=\"$o/\"><input name=\"s\"></form></form>"),
+    "a form never closed is left alone" => $same("<form action=\"$o/\"><input name=\"s\"><p>text"),
+    "a page that ends inside a tag is left as printed, whole" => $same($f("action=\"$o/\"") . "<div cla"),
+    "of two forms, only the search form" => $got($f("action=\"$o/\"") . $f("method=\"post\" action=\"/x/\"")) === $f($to) . $f("method=\"post\" action=\"/x/\""),
+    "a form already at /search/ is left alone" => $same($f("action=\"/search/\"")),
+    "an action that is a script address is left alone" => $same($f("action=\"javascript:alert(1)\"")),
+    "R22: a closed form to /search/ with an s is allowed" => Offprint\Search::refused($f("action=\"/search/\"")) === "",
+    "R22: ... one never closed is refused" => Offprint\Search::refused("<form action=\"/search/\"><input name=\"s\"><p>x") !== "",
+    "R22: a POST form is refused" => Offprint\Search::refused($f("method=\"post\" action=\"/search/\"")) !== "",
+    "R22: a form in a form is refused" => Offprint\Search::refused("<form action=\"/search/\"><input name=\"s\"><form action=\"/search/\"><input name=\"s\"></form></form>") !== "",
+  );
+  foreach ($cases as $name => $ok) { echo $name, "\t", $ok ? 1 : 0, "\n"; }')
+SF_N=0
+while IFS="$(printf '\t')" read -r sf_name sf_ok; do
+  [ -n "$sf_name" ] || continue
+  SF_N=$((SF_N + 1))
+  check "search forms, point(): $sf_name" equals "$sf_ok" 1
+done <<EOF2
+$SF_CASES
+EOF2
+check "search forms, point(): every case ran ($SF_N)" test "$SF_N" -ge 23
+
 # Search off (the default): no form changed, no forwarder, no file of it.
 se_export search-forms-off off
 check "search forms off: exits 0"                         equals "$EXPORT_STATUS" 0

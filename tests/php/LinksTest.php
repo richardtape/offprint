@@ -115,18 +115,18 @@ import y from "@wordpress/interactivity"; import {q} from "./d.js";';
     public function test_forms(): void
     {
         $this->assertSame(
-            [['action' => 'https://blog.example.com/', 'method' => 'get']],
+            [['action' => 'https://blog.example.com/', 'method' => 'get', 'names' => []]],
             Links::forms('<form action="/"><input></form><p>', self::B)
         );
         $this->assertSame([], Links::forms('<p>none</p>', self::B));
         $this->assertSame([], Links::forms('', self::B));
         $this->assertSame([
-            ['action' => self::B, 'method' => 'get'],                                       // no action: the page itself
-            ['action' => self::B, 'method' => 'post'],                                      // empty action
-            ['action' => self::B, 'method' => 'get'],                                       // a fragment
-            ['action' => 'https://blog.example.com/dir/page/go/', 'method' => 'post'],  // relative, method in capitals
-            ['action' => 'https://blog.example.com/wp-login.php', 'method' => 'get'],   // an unknown method is GET
-            ['action' => 'mailto:a@b.c', 'method' => 'post'],                               // not http: kept as written
+            ['action' => self::B, 'method' => 'get', 'names' => []],                                       // no action: the page itself
+            ['action' => self::B, 'method' => 'post', 'names' => []],                                      // empty action
+            ['action' => self::B, 'method' => 'get', 'names' => []],                                       // a fragment
+            ['action' => 'https://blog.example.com/dir/page/go/', 'method' => 'post', 'names' => []],  // relative, method in capitals
+            ['action' => 'https://blog.example.com/wp-login.php', 'method' => 'get', 'names' => []],   // an unknown method is GET
+            ['action' => 'mailto:a@b.c', 'method' => 'post', 'names' => []],                               // not http: kept as written
         ], Links::forms(
             '<form></form><form action="" method="post"></form><form action="#x"></form>'
             . '<form action="go/" method="POST"></form><form action="/wp-login.php" method="put"></form>'
@@ -138,9 +138,24 @@ import y from "@wordpress/interactivity"; import {q} from "./d.js";';
     public function test_forms_respect_the_base_href(): void
     {
         $this->assertSame(
-            [['action' => 'https://blog.example.com/other/s/', 'method' => 'get']],
+            [['action' => 'https://blog.example.com/other/s/', 'method' => 'get', 'names' => []]],
             Links::forms('<head><base href="/other/"></head><form action="s/"></form>', self::B)
         );
+    }
+
+    public function test_forms_say_the_names_of_their_own_controls(): void
+    {
+        $this->assertSame([
+            ['action' => 'https://blog.example.com/', 'method' => 'get', 'names' => ['s', 'post_type', 'lang', 'pick', 'note', 'go']],
+            ['action' => self::B, 'method' => 'get', 'names' => ['q']],
+        ], Links::forms(
+            '<input name="outside"><form action="/" role="search"><label>Find <input type="search" name="s"></label>'
+            . '<input type="hidden" name="post_type" value="post"><input name="lang"><select name="pick"><option>a</option></select>'
+            . '<textarea name="note"></textarea><input type="submit" value="Go"><button name="go">Go</button>'
+            . '<input name=""><div name="div"></div><input name="other" form="elsewhere"></form>'
+            . '<form><input name="q"></form>',
+            self::B
+        ));
     }
 
     public function test_unsupported_forms_are_the_marks_an_integration_leaves(): void

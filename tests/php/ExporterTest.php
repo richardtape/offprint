@@ -1204,4 +1204,81 @@ final class ExporterTest extends TestCase
         $this->assertSame([], $report->errors);
         $this->assertSame(3, $report->files);
     }
+
+    // --- search's forms (Task 6): with search on, a GET form to /search/ works; what it sends besides s is lost ---------
+
+    private const FIND = '<form role="search" method="get" action="/search/"><input type="search" name="s"><button>Find</button></form>';
+
+    /** @return list<string> The report's warnings, for an export with search on ($then asks for nothing) of these pages. */
+    private function search_warnings(array $routes): array
+    {
+        $given = [];
+        return $this->export_then($routes, [], $given)->warnings;
+    }
+
+    public function test_with_search_on_a_get_form_to_the_search_page_is_not_warned_about(): void
+    {
+        $warnings = $this->search_warnings(['/' => self::page('<a href="/a/">a</a>' . self::FIND), '/a/' => self::page(self::FIND)]);
+        $this->assertSame([], $warnings);
+    }
+
+    public function test_with_search_off_that_form_is_warned_about_as_any_form_is(): void
+    {
+        $report = $this->export(['/' => self::page(self::FIND)]);
+        $this->assertSame(['a form posting to ' . self::O . '/search/ is on 1 page, first seen on ' . self::O . "/; it won't work on the static site"], $report->warnings);
+    }
+
+    public function test_with_search_on_a_form_to_the_search_page_that_is_not_a_search_form_is_still_warned_about(): void
+    {
+        $warnings = $this->search_warnings(['/' => self::page(
+            '<form method="post" action="/search/"><input name="s"></form><form action="/search/"><input name="q"></form>'
+        )]);
+        $this->assertSame([
+            'a form posting to ' . self::O . '/search/ is on 1 page, first seen on ' . self::O . "/; it won't work on the static site",
+            'a form posting to ' . self::O . '/search/ is on 1 page, first seen on ' . self::O . "/; it won't work on the static site",
+        ], $warnings);   // the post form and the get form that sends no s: each as it was
+    }
+
+    public function test_with_search_on_a_form_to_the_home_page_is_still_warned_about(): void
+    {
+        // Export mode points search forms at /search/; one it left alone (here, as printed) is what it always was.
+        $warnings = $this->search_warnings(['/' => self::page('<form action="/"><input name="s"></form>')]);
+        $this->assertSame(['a form posting to ' . self::O . "/ is on 1 page, first seen on " . self::O . "/; it won't work on the static site"], $warnings);
+    }
+
+    public function test_a_search_form_with_extra_fields_says_what_the_static_search_ignores(): void
+    {
+        $form = '<form method="get" action="/search/"><input name="s"><input type="hidden" name="post_type" value="product">'
+            . '<select name="lang"><option>en</option></select><input type="submit" value="Go"></form>';
+        $warnings = $this->search_warnings(['/' => self::page('<a href="/a/">a</a>' . $form), '/a/' => self::page($form)]);
+        // Once however many pages carry it, for the first page that had it.
+        $this->assertSame([
+            'a search form on ' . self::O . '/ sends post_type, lang as well as the words; the static site\'s search ignores them',
+        ], $warnings);
+    }
+
+    public function test_two_search_forms_that_send_different_extras_are_two_warnings_and_the_same_extras_one(): void
+    {
+        $warnings = $this->search_warnings(['/' => self::page(
+            '<a href="/a/">a</a><form action="/search/"><input name="s"><input name="cat"></form>'
+            . '<form action="/search/"><input name="s"><input name="tag"></form>'
+        ), '/a/' => self::page('<form action="/search/"><input name="s"><input name="cat"></form>')]);
+        $this->assertSame([
+            'a search form on ' . self::O . '/ sends cat as well as the words; the static site\'s search ignores them',
+            'a search form on ' . self::O . '/ sends tag as well as the words; the static site\'s search ignores them',
+        ], $warnings);
+    }
+
+    public function test_a_field_name_in_the_warning_is_plain_characters(): void
+    {
+        $warnings = $this->search_warnings(['/' => self::page('<form action="/search/"><input name="s"><input name="a b&lt;c"></form>')]);
+        $this->assertSame(['a search form on ' . self::O . '/ sends a?b<c as well as the words; the static site\'s search ignores them'], $warnings);
+    }
+
+    public function test_with_search_off_a_form_with_extra_fields_gets_no_such_warning(): void
+    {
+        $report = $this->export(['/' => self::page('<form action="/search/"><input name="s"><input name="cat"></form>')]);
+        $this->assertCount(1, $report->warnings);
+        $this->assertStringStartsWith('a form posting to', $report->warnings[0]);
+    }
 }

@@ -100,7 +100,13 @@ plugin/                       the WordPress plugin: offprint.php, offprint/{admi
                               (batch/N.html, twenty each) and the button (more.html, a core Button block the plugin
                               writes); search's pages print no forms plugin's form; src/Search_Text.php its parts with
                               no WordPress function (a page's shown text, the plural table, which address is which
-                              version, the index's JSON);
+                              version, the index's JSON); src/Search_Forms.php (no WordPress function) is which form
+                              is a search form (GET to the home page, a control named s) and what it sends besides
+                              the words: with search on, export mode points each at /search/ (the tag processor, after
+                              the origins are public), the home page alone loads search/forward.js (an old /?s= address
+                              sent to /search/?s=), and the exporter says what a form's extra fields lose;
+                              plugin/offprint/search/ holds search's browser scripts (forward.js: plain modules, no
+                              dependency);
                               src/Comments_View.php is what the admin bar says of comments and forms (counts of each
                               kind, and times);
                               offprint/pigeonhole.js and pigeonhole-loader.js are the scripts that page loads, built
@@ -301,8 +307,8 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1504 tests
-node --test tests/*.test.js                 # 160 tests
+composer install && vendor/bin/phpunit      # 1543 tests
+node --test tests/*.test.js                 # 164 tests
 bash tests/check-site.test.sh               # 815
 bash tests/new.test.sh                      # 381
 bash tests/publish.test.sh                  # 1439 (slow: several minutes)
@@ -317,7 +323,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 824; needs Docker; not in CI
+bash tests/e2e.sh                           # 862; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh or rehearsal.sh

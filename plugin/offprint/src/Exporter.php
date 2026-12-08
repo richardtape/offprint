@@ -68,6 +68,10 @@ final class Exporter
     private array $refused = [];
     /** @var array<string, array{0: string, 1: string, 2: int}> Form => [action, first page with it, pages with it]. */
     private array $forms = [];
+    /** @var array<string, string> Search forms' extra fields, by their list: the first page that had them. */
+    private array $search_extras = [];
+    /** Whether this run makes the search files (it has a $then): then a GET form with an s to /search/ works. */
+    private bool $search = false;
     /** @var array<string, array{0: string, 1: string}> A form its plugin did not show (HANDLER:FORM) => [why, first page that said so]. */
     private array $unsupported = [];
     /** @var array<string, array{0: string, 1: int}> key() of an address the export may fetch => [first page linking to it, pages linking to it]. */
@@ -150,6 +154,8 @@ final class Exporter
         $this->requests = 0;
         $this->versions = $this->too_many = $this->saved_versions = [];
         $this->pages = [];
+        $this->search = $then !== null;
+        $this->search_extras = [];
         foreach ($seeds->warnings as $warning) {
             $this->report->warning($warning);
         }
@@ -229,6 +235,11 @@ final class Exporter
                 "a form posting to %s is on %d %s, first seen on %s; it won't work on the static site",
                 $action, $pages, $pages === 1 ? 'page' : 'pages', $page
             ));
+        }
+        // A search form sends what it holds besides the words (a hidden post type, say): the static site's search takes
+        // the words alone, so that part of what the form says is lost.
+        foreach ($this->search_extras as $fields => $page) {
+            $this->report->warning("a search form on $page sends $fields as well as the words; the static site's search ignores them");
         }
         // A form a forms plugin left out of the page, because the static site can't do what it needs: without a word
         // here, a form that is simply missing from the published site would go unseen.
@@ -513,13 +524,21 @@ final class Exporter
         return true;
     }
 
-    /** @param array<int, array{action: string, method: string}> $forms */
+    /** @param array<int, array{action: string, method: string, names: list<string>}> $forms */
     private function note_forms(array $forms, string $page): void
     {
         $here = [];
-        foreach ($forms as ['action' => $action, 'method' => $method]) {
+        foreach ($forms as ['action' => $action, 'method' => $method, 'names' => $names]) {
             if ($method === 'dialog' && $this->accepted_post !== '' && $action === $this->accepted_post) {
                 continue;   // it works on the static site: its script sends what it holds
+            }
+            if ($this->search && $method === 'get' && $action === $this->public_origin . '/search/' && in_array('s', $names, true)) {
+                // Export mode pointed it at the search page, which takes the words. What else it sends is lost.
+                $extra = Search_Forms::extra_fields($names);
+                if ($extra !== []) {
+                    $this->search_extras[implode(', ', array_map(Search_Forms::show_name(...), $extra))] ??= $page;
+                }
+                continue;
             }
             $here["$method $action"] = $action;
         }

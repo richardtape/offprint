@@ -30,6 +30,8 @@ final class Export_Mode
     private static string $page_uri = '/';
     /** @var string The plain path a version was asked for at, or '' (answer_version()). */
     private static string $version_path = '';
+    /** @var bool|null Whether search's run exists (R4): then export mode points search forms at /search/ and forwards. */
+    private static ?bool $search = null;
 
     /** The shared secret. Made on first call and kept out of the autoloaded options. */
     public static function secret(): string
@@ -58,6 +60,21 @@ final class Export_Mode
             }
         }
         return self::$active;
+    }
+
+    /** The public origin (no slash at the end) once export mode is on; '' before. */
+    public static function public_origin(): string
+    {
+        return self::$public;
+    }
+
+    /**
+     * Whether this export has search on (R4): the run option exists. Read once per request, and only here in export mode
+     * (an ordinary request never gets this far), so with `--search=off` or no run nothing of search's is done.
+     */
+    private static function search_on(): bool
+    {
+        return self::$search ??= self::is_active() && get_option(Search::OPTION) !== false;
     }
 
     public static function boot(): void
@@ -123,6 +140,7 @@ final class Export_Mode
             add_action('wp_print_footer_scripts', array(self::class, 'drop_comment_reply'), 0);
         }
         add_action('init', array(self::class, 'remove_head_links'), PHP_INT_MAX);
+        add_action('wp_head', array(self::class, 'print_forwarder'));
 
         // The local WordPress must not call the live site, or hold the cron lock the owner shares.
         if (!defined('DISABLE_WP_CRON')) {
@@ -175,6 +193,20 @@ final class Export_Mode
         remove_action('wp_head', 'wp_generator');
         // Keeps the main feed link (feed_links), drops the comment and archive feeds.
         remove_action('wp_head', 'feed_links_extra', 3);
+    }
+
+    /**
+     * wp_head, on the home page alone and with search on: the script that sends an old /?s=words address to
+     * /search/?s=words (search/forward.js). The static site has no search at /?s=, and a link or a bookmark to one
+     * would show the home page. The home page is the address as it was asked for, before any search address was
+     * answered as /?s= (Search::answer() sets it down first), so no search page or version carries it.
+     */
+    public static function print_forwarder(): void
+    {
+        if (self::$page_uri !== '/' || !self::search_on()) {
+            return;
+        }
+        echo '<script type="module" src="' . esc_url(WPMU_PLUGIN_URL . '/offprint/search/forward.js') . '"></script>', "\n";
     }
 
     public static function drop_comment_reply(): void
@@ -255,6 +287,9 @@ final class Export_Mode
         // it misses there keeps its ?query- address, and the exporter warns of it as of any link not exported.
         if (self::is_html()) {
             $fixed = self::version_links($fixed);
+            if (self::search_on()) {
+                $fixed = self::point_search_forms($fixed);
+            }
         }
         // A length set earlier (a file served through PHP) is stale once the body changed. On an
         // early flush the headers go now, before the rest of the body is seen, so drop it anyway.
@@ -373,6 +408,69 @@ final class Export_Mode
             $path = Query_Pages::rewrite_href($href, $page_url, self::$public);
             if ($path !== null) {
                 $tags->set_attribute('href', $path);
+            }
+        }
+        return $tags->get_updated_html();
+    }
+
+    /**
+     * Each search form on the page (Search_Forms::is_search_form(): GET to the home page, with a control named s) is
+     * sent to /search/, where the static site's search is; only the action changes. Read with WordPress's own HTML tag
+     * processor, never by hand: a form is read from its tag to its end tag, its controls are those inside it (a control
+     * outside a form, or one that names another form, is no form's), and a form opened inside another, or never closed,
+     * is left as printed (and then refused by the checks: its action is not /search/). Run after the origins are made
+     * public, so an action is read as the visitor's browser reads it. Without the processor the page is left as printed.
+     */
+    private static function point_search_forms(string $html): string
+    {
+        if (!class_exists('WP_HTML_Tag_Processor')) {
+            return $html;
+        }
+        $page_url = self::$public . self::$page_uri;
+        $forms = array();   // each form, in the order its tag is met: the decision, once its end is met
+        $stack = array();   // the forms open now (indexes into $forms)
+        $tags = new \WP_HTML_Tag_Processor($html);
+        while ($tags->next_tag(array('tag_closers' => 'visit'))) {
+            $name = strtolower((string) $tags->get_tag());
+            if ($name === 'form') {
+                if ($tags->is_tag_closer()) {
+                    array_pop($stack);
+                    continue;
+                }
+                $forms[] = array('method' => (string) $tags->get_attribute('method'), 'action' => (string) $tags->get_attribute('action'),
+                    'names' => array(), 'ok' => true);
+                foreach ($stack as $open) {
+                    $forms[$open]['ok'] = false;
+                }
+                if ($stack !== array()) {
+                    $forms[count($forms) - 1]['ok'] = false;
+                }
+                $stack[] = count($forms) - 1;
+            } elseif ($stack !== array() && !$tags->is_tag_closer() && in_array($name, array('input', 'select', 'textarea', 'button'), true)) {
+                $control = $tags->get_attribute('name');
+                if (is_string($control) && $control !== '' && $tags->get_attribute('form') === null) {
+                    $forms[end($stack)]['names'][] = $control;
+                }
+            }
+        }
+        foreach ($stack as $open) {
+            $forms[$open]['ok'] = false; // never closed
+        }
+        if ($tags->paused_at_incomplete_token()) {
+            return $html;
+        }
+        $point = array();
+        foreach ($forms as $i => $form) {
+            $point[$i] = $form['ok'] && Search_Forms::is_search_form($form['method'], $form['action'], $page_url, self::$public, $form['names']);
+        }
+        if (!in_array(true, $point, true)) {
+            return $html;
+        }
+        $tags = new \WP_HTML_Tag_Processor($html);
+        $i = -1;
+        while ($tags->next_tag(array('tag_name' => 'form'))) {
+            if ($point[++$i] ?? false) {
+                $tags->set_attribute('action', Search_Forms::ACTION);
             }
         }
         return $tags->get_updated_html();

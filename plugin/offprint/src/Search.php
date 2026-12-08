@@ -370,11 +370,17 @@ final class Search
         $tags = new \WP_HTML_Tag_Processor($html);
         $form = null;
         $form_refused = 'a form that does not send s by GET to /search/';
+        // A form is one search sends: GET to /search/ with an s, or a search form (Search_Forms: GET to the home page with
+        // an s), which the output rewrite points at /search/ (R28). Read as the page it is printed on: the home page.
+        $origin = Export_Mode::public_origin();
+        $form_ok = static fn (array $f): bool => (in_array(strtolower(trim($f['method'], "\t\n\f\r ")), array('', 'get'), true)
+                && trim($f['action'], "\t\n\f\r ") === Search_Forms::ACTION && $f['s'])
+            || Search_Forms::is_search_form($f['method'], $f['action'], $origin . '/', $origin, $f['names']);
         while ($tags->next_tag(array('tag_closers' => 'visit'))) {
             $name = strtolower((string) $tags->get_tag());
             if ($tags->is_tag_closer()) {
                 if ($name === 'form' && $form !== null) {
-                    if (!$form) {
+                    if (!$form_ok($form)) {
                         return $form_refused;
                     }
                     $form = null;
@@ -392,11 +398,18 @@ final class Search
                 return 'a meta element with http-equiv';
             }
             if ($name === 'form') {
-                if (!in_array(strtolower(trim($value('method'), "\t\n\f\r ")), array('', 'get'), true)
-                    || trim($value('action'), "\t\n\f\r ") !== '/search/') {
-                    return $form_refused;
+                if ($form !== null) {
+                    return $form_refused; // a form in a form: a browser drops the inner one, so neither is read
                 }
-                $form = false;
+                $form = array('method' => $value('method'), 'action' => $value('action'), 's' => false, 'names' => array());
+            } elseif ($form !== null) {
+                if ($value('name') === 's') {
+                    $form['s'] = true;
+                }
+                if (in_array($name, array('input', 'select', 'textarea', 'button'), true) && $value('name') !== ''
+                    && $tags->get_attribute('form') === null) {
+                    $form['names'][] = $value('name');
+                }
             }
             if (in_array($name, array('animate', 'set', 'animatemotion', 'animatetransform'), true)) {
                 $to_script = false;
@@ -422,11 +435,8 @@ final class Search
                     return "a javascript: or vbscript: address in $local";
                 }
             }
-            if ($form === false && $value('name') === 's') {
-                $form = true;
-            }
         }
-        if ($form === false) {
+        if ($form !== null && !$form_ok($form)) {
             return $form_refused;
         }
         return $tags->paused_at_incomplete_token() ? self::UNREADABLE : '';

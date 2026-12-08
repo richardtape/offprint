@@ -153,7 +153,10 @@ final class Links
      * Each form on the page: where it sends (resolved; the page itself when there is no action)
      * and how (get or post; an unknown method is get, as in a browser).
      *
-     * @return array<int, array{action: string, method: string}>
+     * Each also says the names of its own controls (input, select, textarea, button: not one that says it belongs to
+     * another form by its form attribute, and not one with no name), in order: a search form's are what it sends.
+     *
+     * @return array<int, array{action: string, method: string, names: list<string>}>
      */
     public static function forms(string $html, string $base_url): array
     {
@@ -168,9 +171,17 @@ final class Links
         foreach ($doc->getElementsByTagName('form') as $form) {
             $action = trim($form->getAttribute('action'));
             $method = strtolower(trim($form->getAttribute('method')));
+            $names = [];
+            foreach ($form->getElementsByTagName('*') as $control) {
+                if (in_array($control->nodeName, ['input', 'select', 'textarea', 'button'], true)
+                    && !$control->hasAttribute('form') && $control->getAttribute('name') !== '') {
+                    $names[] = $control->getAttribute('name');
+                }
+            }
             $forms[] = [
                 'action' => ($action === '' || $action[0] === '#') ? $page : (self::resolve($action, $base) ?? $action),
                 'method' => in_array($method, ['post', 'dialog'], true) ? $method : 'get',
+                'names' => $names,
             ];
         }
         return $forms;

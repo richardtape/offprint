@@ -1220,6 +1220,84 @@ check "search asked as yes: the export refuses (1)"       equals "$EXPORT_STATUS
 check "search asked as yes: ... saying what it takes"     contains "$EXPORT_ERR" "--search is on or off."
 check "search asked as yes: ... and makes nothing"        test ! -e "$SE"
 
+# --- search: every search form goes to /search/, an old /?s= address is forwarded there, and the extra fields are said ---
+# While a run exists (search on), export mode points each search form (GET to the home page, with a control named s: a
+# theme's, a Search block's, one written by hand) at /search/, whatever block, theme or plugin made it, and the home page
+# alone loads search/forward.js, which sends /?s=words to /search/?s=words. A form's other fields are lost, and the export
+# says so, once for each list of them. With search off, with no run or without the header: none of it (R4).
+SF_BLOCK=$(wp post create --user=e2e-admin --post_title='Search block post' --post_status=publish --porcelain \
+  --post_content='<!-- wp:paragraph --><p>SFBLOCKWORDS</p><!-- /wp:paragraph -->
+<!-- wp:search {"label":"Find in the site","buttonText":"Go"} /-->')
+SF_HAND=$(wp post create --user=e2e-admin --post_title='Hand search post' --post_status=publish --porcelain \
+  --post_content='<!-- wp:paragraph --><p>SFHANDWORDS</p><!-- /wp:paragraph -->
+<!-- wp:html --><form method="get" action="/"><input type="search" name="s"><input type="hidden" name="post_type" value="page"><button>Find</button></form><!-- /wp:html -->')
+# sf_search_forms DIR: every opening form tag of every page of DIR that has a role of search or is a Search block's.
+sf_search_forms() { grep -rhoE --include='*.html' '<form[^>]*(role="search"|wp-block-search)[^>]*>' "$1"; }
+
+# Requests: the run is there (as the probe leaves it), or not, with the header or not.
+sr_run_on
+SF_HOME=$(fetch /)
+SF_POSTPAGE=$(fetch /search-block-post/)
+SF_FWD="<script type=\"module\" src=\"$PUBLIC/wp-content/mu-plugins/offprint/search/forward.js\"></script>"
+check "search forms: control: the Search block's form is on the post's page" contains "$SF_POSTPAGE" 'wp-block-search'
+check "search forms: with the run, a Search block's form goes to /search/"      contains "$SF_POSTPAGE" 'action="/search/"'
+check "search forms: ... and to nothing else"            equals "$(printf '%s' "$SF_POSTPAGE" | grep -oE '<form[^>]*wp-block-search[^>]*>' | grep -vc 'action="/search/"')" 0
+check "search forms: a hand-written form's field is kept, only its action changed" \
+  contains "$(fetch /hand-search-post/)" '<input type="hidden" name="post_type" value="page">'
+check "search forms: ... and its action is /search/"       sh -c 'printf "%s" "$1" | grep -oE "<form[^>]*>" | grep -q "action=\"/search/\""' _ "$(fetch /hand-search-post/)"
+check "search forms: with the run, the home page loads the forwarder, once"  equals "$(printf '%s' "$SF_HOME" | grep -oF "$SF_FWD" | wc -l | tr -d ' ')" 1
+check "search forms: ... in its head"                     sh -c 'printf "%s" "$1" | sed -n "/<\/head>/q;p" | grep -qF "$2"' _ "$SF_HOME" "$SF_FWD"
+check "search forms: no other page loads it"             lacks "$SF_POSTPAGE$(fetch /hello-static/)$(fetch /search/)$(fetch /search/shell/form-1.html)$(fetch /search/shell/none.html)$(fetch '/?s=x')$(fetch '/?p=1')" 'search/forward.js'
+check "search forms: ... nor a page of the home page's address with a query" lacks "$(fetch '/?x=1')" 'search/forward.js'
+check "search forms: without the header, the form is as WordPress prints it" \
+  equals "$(fetch_with "" /search-block-post/ | grep -oE '<form[^>]*wp-block-search[^>]*>' | grep -c 'action="/search/"')" 0
+check "search forms: ... and the home page has no forwarder" lacks "$(fetch_with "" /)" 'search/forward.js'
+sr_run_off
+check "search forms: with the header and no run, the form is as WordPress prints it" \
+  equals "$(fetch /search-block-post/ | grep -oE '<form[^>]*wp-block-search[^>]*>' | grep -c 'action="/search/"')" 0
+check "search forms: ... and the home page has no forwarder" lacks "$(fetch /)" 'search/forward.js'
+
+# An export with search on.
+se_export search-forms on
+check "search forms export: exits 0"                      equals "$EXPORT_STATUS" 0
+[ "$EXPORT_STATUS" = 0 ] || printf '%s\n' "$EXPORT_OUT" | grep '^Error' | head -8 | sed 's/^/    /'
+SF_N=$(sf_search_forms "$SE" | wc -l | tr -d ' ')
+check "search forms export: control: search forms are on its pages ($SF_N)" test "$SF_N" -ge 4
+check "search forms export: every one goes to /search/"   equals "$(sf_search_forms "$SE" | grep -vc 'action="/search/"')" 0
+check "search forms export: none goes anywhere else, whatever form it is" \
+  equals "$(grep -rhoE --include='*.html' '<form[^>]*>' "$SE" | grep -F 'method="get"' | grep -c "action=\"$PUBLIC/\"")" 0
+check "search forms export: the Search block's post is a result, and its form in the result goes to /search/" \
+  sh -c 'grep -q "wp-block-search" "$1/search/batch/$2.html" && ! grep -oE "<form[^>]*wp-block-search[^>]*>" "$1/search/batch/$2.html" | grep -qv "action=\"/search/\""' _ "$SE" "$(se_post "$SE" "$SF_BLOCK" batch)"
+check "search forms export: ... and so is the hand-written form's post" \
+  contains " $(se_ids "$SE") " " $SF_HAND "
+check "search forms export: ... both in the index"        contains " $(se_ids "$SE") " " $SF_BLOCK "
+check "search forms export: ... neither is left out"      lacks "$EXPORT_OUT" "/search-block-post/ is left out"
+check "search forms export: ... nor the other"            lacks "$EXPORT_OUT" "/hand-search-post/ is left out"
+SF_INSERTED=$(se_inserted "$SE")
+check "search forms export: every result passes the Mac's check of what search's script inserts ($SF_INSERTED)" equals "$SF_INSERTED" ""
+check "search forms export: the forwarder is on the home page, once" equals "$(grep -oF "$SF_FWD" "$SE/index.html" | wc -l | tr -d ' ')" 1
+check "search forms export: ... and on no other page"     equals "$(grep -rlF 'search/forward.js' --include='*.html' "$SE" | paste -sd' ' -)" "$SE/index.html"
+check "search forms export: ... and it is exported, the tool's own" cmp -s "$SE/wp-content/mu-plugins/offprint/search/forward.js" "$TOOL/plugin/offprint/search/forward.js"
+check "search forms export: no form warning for a search form that works" \
+  equals "$(printf '%s\n' "$EXPORT_OUT" | grep -c "a form posting to $PUBLIC/search/ is on")" 0
+check "search forms export: the hand-written form's extra field is said, once" \
+  equals "$(printf '%s\n' "$EXPORT_OUT" | grep -c "a search form on .* sends post_type as well as the words; the static site's search ignores them")" 1
+check "search forms export: ... in a warning" contains "$EXPORT_OUT" "Warning: a search form on $PUBLIC/"
+check "search forms export: no other search form is said to send more" \
+  equals "$(printf '%s\n' "$EXPORT_OUT" | grep -c "a search form on ")" 1
+check "search forms export: the Mac's check of the index finds nothing" equals "$(se_problems "$SE")" ""
+
+# Search off (the default): no form changed, no forwarder, no file of it.
+se_export search-forms-off off
+check "search forms off: exits 0"                         equals "$EXPORT_STATUS" 0
+check "search forms off: control: the search forms are there ($(sf_search_forms "$SE" | wc -l | tr -d ' '))" test "$(sf_search_forms "$SE" | wc -l | tr -d ' ')" -ge 2
+check "search forms off: none goes to /search/"           equals "$(sf_search_forms "$SE" | grep -c 'action="/search/"')" 0
+check "search forms off: no page loads the forwarder"     equals "$(grep -rlF 'search/forward.js' --include='*.html' "$SE" | wc -l | tr -d ' ')" 0
+check "search forms off: ... and it is not exported"      test ! -e "$SE/wp-content/mu-plugins/offprint/search"
+check "search forms off: no search form is warned of as one that sends more" lacks "$EXPORT_OUT" "a search form on"
+check "search forms off: ... they are warned of as forms always were" contains "$EXPORT_OUT" "a form posting to $PUBLIC/ is on"
+wp post delete "$SF_BLOCK" "$SF_HAND" --force >/dev/null
+
 # An export that ends by exit() (or a fatal error) runs no finally: its run is still removed as the process ends.
 wp option update e2e_probe_exits 1 >/dev/null
 se_export search-exits on

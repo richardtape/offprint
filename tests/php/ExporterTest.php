@@ -892,6 +892,32 @@ final class ExporterTest extends TestCase
         $this->assertStringNotContainsString('answered 409', $report->errors[0]);
     }
 
+    public function test_the_search_page_answering_409_is_an_error_naming_the_clash(): void
+    {
+        $report = $this->export([
+            '/' => self::page('<a href="/search/">s</a>'),
+            '/search/' => ['status' => 409, 'body' => 'clash'],
+        ]);
+        $this->assertSame([self::O . "/search/ is an address of WordPress's own (a page or a route), and Offprint's search page needs it; rename it (linked from " . self::O . '/).'], $report->errors);
+    }
+
+    public function test_the_search_clash_message_is_one_the_probe_can_say_too(): void
+    {
+        $this->assertSame(
+            self::O . "/search/ is an address of WordPress's own (a page or a route), and Offprint's search page needs it; rename it",
+            Exporter::search_clash(self::O)
+        );
+    }
+
+    public function test_a_409_under_the_search_page_is_the_usual_error(): void
+    {
+        $report = $this->export([
+            '/' => self::page('<a href="/search/shell/none.html">s</a>'),
+            '/search/shell/none.html' => ['status' => 409, 'body' => 'x'],
+        ]);
+        $this->assertSame([self::O . '/search/shell/none.html answered 409 (linked from ' . self::O . '/).'], $report->errors);
+    }
+
     public function test_a_409_on_an_ordinary_address_is_the_usual_error(): void
     {
         $report = $this->export([

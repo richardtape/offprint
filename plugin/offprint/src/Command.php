@@ -44,13 +44,10 @@ final class Command
             WP_CLI::error('OFFPRINT_PUBLIC_ORIGIN is not defined, so there is no public address to export for.');
         }
         $public = rtrim((string) OFFPRINT_PUBLIC_ORIGIN, '/');
-        // This process is not in export mode, so home is the local address WordPress answers to.
-        $home = (array) wp_parse_url(home_url());
-        $local_host = (string) ($home['host'] ?? '');
-        $host_header = $local_host . (isset($home['port']) ? ':' . $home['port'] : '');
+        $local_host = self::local_host();
         $secret = Export_Mode::secret();
 
-        $exporter = new Exporter($public, new Fetch(self::FETCH_BASE, $host_header, $secret), $local_host, $secret, 20000, Pigeonhole::accepted_post($public));
+        $exporter = new Exporter($public, self::fetcher($secret), $local_host, $secret, 20000, Pigeonhole::accepted_post($public));
         $report = $exporter->run($assoc_args['out'], Seeds::from_wordpress($public));
 
         // One stream, in this order, so a caller reading through `docker compose exec` sees it so.
@@ -62,6 +59,138 @@ final class Command
         }
         WP_CLI::line($report->summary());
         WP_CLI::halt($report->ok() ? 0 : 1);
+    }
+
+    /**
+     * Writes the search page's versions, as an export renders them, for the Mac to judge before an export.
+     *
+     * Asks WordPress, as the export does, for its search page (/search/: the theme's search page for a search of no words, finding nothing) and for each version of it a search on the static site needs (/search/shell/NAME.html: the search page for stand-in words, finding nothing, or showing one or two real posts, marked, with a stand-in count, once for each plural form of the site's language), and writes them into an empty folder as index.html and shell/NAME.html, with probe.json (the stand-in words and numbers, the thousands separator, and which version each count from 0 to 199 takes). Nothing it writes is published. When no published post can stand in for a result, it prints "No published post to show as a search result.", writes nothing and exits with 3. When WordPress can't render them, or has a page or route of its own at /search/, it prints an error and exits with 1.
+     *
+     * ## OPTIONS
+     *
+     * --out=<dir>
+     * : The folder to write into. It must be empty, or not exist yet.
+     *
+     * ## EXAMPLES
+     *
+     *     wp offprint search-probe --out=/var/www/export/search-probe
+     *
+     * @subcommand search-probe
+     *
+     * @param string[]              $args
+     * @param array<string, string> $assoc_args
+     */
+    public function search_probe(array $args, array $assoc_args): void
+    {
+        if (!defined('OFFPRINT_PUBLIC_ORIGIN')) {
+            WP_CLI::error('OFFPRINT_PUBLIC_ORIGIN is not defined, so there is no public address to render the search page for.');
+        }
+        $public = rtrim((string) OFFPRINT_PUBLIC_ORIGIN, '/');
+        // R19: before anything is made, so nothing is written.
+        $results = Search::stand_ins(2);
+        if ($results === array()) {
+            WP_CLI::line(Search::NO_POST);
+            WP_CLI::halt(3);
+        }
+        $shells = Search_Text::plural_table(Search::plural_form_of());
+        if ($shells === null) {
+            WP_CLI::line("Error: the site language's plural rule gives a form that no stand-in count takes, so search can't show its counts.");
+            WP_CLI::halt(1);
+        }
+        $run = array(
+            'token' => Search_Text::token(),
+            'numbers' => $shells['numbers'],
+            'table' => $shells['table'],
+            'thousands' => Search::thousands(),
+            'results' => $results,
+        );
+        $problem = '';
+        try {
+            $output = new Output((string) $assoc_args['out']);
+        } catch (\RuntimeException $e) {
+            WP_CLI::line('Error: ' . $e->getMessage());
+            WP_CLI::halt(1);
+        }
+        $fetch = self::fetcher(Export_Mode::secret());
+        // The run exists only while its pages are asked for (R4), and is deleted however the asking ends. Written whole,
+        // never autoloaded: a run left by a probe that was killed is replaced.
+        delete_option(Search::OPTION);
+        add_option(Search::OPTION, $run, '', false);
+        try {
+            foreach (Search_Text::probe_files($run) as $file => $path) {
+                $problem = self::probe_one($fetch, $output, $public, $file, $path);
+                if ($problem !== '') {
+                    break;
+                }
+            }
+        } catch (\Throwable $e) {
+            $problem = 'the search page could not be written: ' . $e->getMessage();
+        } finally {
+            delete_option(Search::OPTION);
+        }
+        if ($problem === '') {
+            $json = fopen('php://memory', 'w+b');
+            fwrite($json, Search_Text::probe_json($run));
+            rewind($json);
+            try {
+                $output->write('probe.json', $json, 'the search probe', array());
+            } catch (\RuntimeException $e) {
+                $problem = $e->getMessage();
+            }
+            fclose($json);
+        }
+        if ($problem !== '') {
+            WP_CLI::line("Error: $problem");
+            WP_CLI::halt(1);
+        }
+        WP_CLI::line('Wrote the search page and ' . (count(Search_Text::probe_files($run)) - 1) . ' versions of it.');
+    }
+
+    /**
+     * Asks for one of the probe's pages and writes it, exactly as it came. '' when it was written, else what is wrong
+     * (one line, naming the address; never what the page held).
+     */
+    private static function probe_one(Fetcher $fetch, Output $output, string $public, string $file, string $path): string
+    {
+        $url = $public . $path;
+        $response = $fetch->get($url);
+        if (is_string($response)) {
+            return "$url could not be fetched: $response";
+        }
+        $status = $response['status'];
+        if ($status !== 200 || $response['type'] !== 'text/html' || $response['encoding'] !== '') {
+            fclose($response['body']);
+            if ($status === 409 && $path === '/search/') {
+                return Exporter::search_clash($public) . '.';
+            }
+            if ($status !== 200) {
+                return "$url answered $status.";
+            }
+            return $response['encoding'] !== ''
+                ? "$url came back compressed (Content-Encoding: {$response['encoding']})."
+                : "$url came back as {$response['type']}, not a page.";
+        }
+        try {
+            $output->write($file, $response['body'], $url, array());
+        } finally {
+            fclose($response['body']);
+        }
+        return '';
+    }
+
+    /** The local host WordPress answers to. This process is not in export mode, so home is the local address. */
+    private static function local_host(): string
+    {
+        $home = (array) wp_parse_url(home_url());
+        return (string) ($home['host'] ?? '');
+    }
+
+    /** Asks the web server in this container for a public address, in export mode. */
+    private static function fetcher(string $secret): Fetch
+    {
+        $home = (array) wp_parse_url(home_url());
+        $host_header = (string) ($home['host'] ?? '') . (isset($home['port']) ? ':' . $home['port'] : '');
+        return new Fetch(self::FETCH_BASE, $host_header, $secret);
     }
 
     /**

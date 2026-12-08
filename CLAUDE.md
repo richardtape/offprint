@@ -90,6 +90,12 @@ plugin/                       the WordPress plugin: offprint.php, offprint/{admi
                               WordPress function); src/Query_Pages.php is WordPress core's Query Loop pagination
                               format and the path each page is saved at (no WordPress function); src/Seeds.php's
                               offprint_export_addresses takes a plugin's own files;
+                              src/Search.php is search's WordPress side: the slug search kept free at the top of the
+                              addresses, and in export mode, only while a run exists (the option offprint_search_run),
+                              /search/ and its versions (shell/NAME.html) rendered as the theme's search page, which
+                              wp offprint search-probe writes for the Mac (lib/search.php) to judge; src/Search_Text.php
+                              its parts with no WordPress function (a page's shown text, the plural table, which
+                              address is which version);
                               src/Comments_View.php is what the admin bar says of comments and forms (counts of each
                               kind, and times);
                               offprint/pigeonhole.js and pigeonhole-loader.js are the scripts that page loads, built
@@ -288,7 +294,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1338 tests
+composer install && vendor/bin/phpunit      # 1416 tests
 node --test tests/*.test.js                 # 160 tests
 bash tests/check-site.test.sh               # 815
 bash tests/new.test.sh                      # 381
@@ -304,7 +310,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 616; needs Docker; not in CI
+bash tests/e2e.sh                           # 686; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh or rehearsal.sh

@@ -71,6 +71,9 @@ PRIVATE_ID=$(wp post create --post_title='Private post' --post_status=private --
 #   /e2e-touch-post?id=N changes post N, as any request might.
 #   /loops/query-1-page/3/ is the page whose id the option e2e_clash_page holds, while it holds one (a rewrite
 #   rule, once flushed): an address of WordPress's own that is also a page of a paginated Query Loop.
+#   /search/ is the query the option e2e_search_route holds (page_id=N, or s= for WordPress's own search), while it
+#   holds one (a rewrite rule, once flushed): a plugin's route at the search page's address.
+#   While the option e2e_nothing_searchable is set, every post type is excluded from search.
 # It also notes each publish request WordPress writes in /tmp/e2e-requests (in the container), so a
 # test can count them. @LOCAL@ is the local host.
 sed "s/@LOCAL@/$LOCAL/g" >"$E2E_WP_CONTENT/mu-plugins/zz-e2e-routes.php" <<'PHP'
@@ -83,7 +86,17 @@ add_action( 'init', function () {
 	if ( $id > 0 ) {
 		add_rewrite_rule( '^loops/query-1-page/3/?$', 'index.php?page_id=' . $id, 'top' );
 	}
+	$route = get_option( 'e2e_search_route' );
+	if ( is_string( $route ) && '' !== $route ) {
+		add_rewrite_rule( '^search/?$', 'index.php?' . $route, 'top' );
+	}
 } );
+if ( get_option( 'e2e_nothing_searchable' ) ) {
+	add_filter( 'register_post_type_args', function ( $args ) {
+		$args['exclude_from_search'] = true;
+		return $args;
+	} );
+}
 if ( isset( $_SERVER['REQUEST_URI'] ) && 0 === strpos( $_SERVER['REQUEST_URI'], '/e2e-touch-post' ) ) {
 	add_action( 'wp_loaded', function () {
 		wp_update_post( array( 'ID' => (int) $_GET['id'], 'post_excerpt' => 'touched ' . microtime( true ) ) );
@@ -645,6 +658,176 @@ check "cloudflare-workers: a real export, its _headers and _redirects in place, 
   equals "$CF_STATUS" 0
 check "cloudflare-workers: its _redirects is in the copy" grep -qx '/feed/ /feed/index.xml 200' "$CF_COPY/_redirects"
 check "cloudflare-workers: its _headers is in the copy"  grep -q 'Cache-Control: no-store' "$CF_COPY/_headers"
+
+# --- search: the slug kept free, and the search page's versions (wp offprint search-probe) ------------------------
+# The slug search is kept free at the top of the site's addresses, as WordPress keeps feed: a page, a post or an
+# attachment made "Search" becomes search-2; a child page keeps it. In export mode, and only while a run exists (the
+# option offprint_search_run, which the probe writes and deletes), /search/ is the theme's search page for a search of
+# no words, finding nothing, and /search/shell/NAME.html each version of it for the run's stand-in words. The probe
+# writes them, and the Mac's reading (lib/search.php, PHP 8.4 here) must find them readable, for a block theme and a
+# classic one. A page or route of WordPress's own at /search/ is a 409, which the probe reports.
+SR_ID=$(wp post create --post_type=page --post_title=Search --post_status=publish --post_author=1 --porcelain)
+check "search: a new page titled Search gets the slug search-2" equals "$(wp post get "$SR_ID" --field=post_name)" search-2
+wp post delete "$SR_ID" --force >/dev/null
+SR_ID=$(wp post create --post_title=Search --post_status=publish --post_author=1 --porcelain)
+check "search: ... and a new post titled Search too" equals "$(wp post get "$SR_ID" --field=post_name)" search-2
+wp post delete "$SR_ID" --force >/dev/null
+SR_ID=$(wp media import /tmp/in-post.png --title=Search --porcelain)
+check "search: ... and an image titled Search too" equals "$(wp post get "$SR_ID" --field=post_name)" search-2
+wp post delete "$SR_ID" --force >/dev/null
+SR_PARENT=$(wp post list --post_type=page --name=find --field=ID)
+SR_ID=$(wp post create --post_type=page --post_title=Search --post_parent="$SR_PARENT" --post_status=publish --post_author=1 --porcelain)
+check "search: a child page titled Search keeps the slug search (it is at /find/search/)" equals "$(wp post get "$SR_ID" --field=post_name)" search
+wp post delete "$SR_ID" --force >/dev/null
+
+# sr_probe NAME: wp offprint search-probe into NAME in the export mount; sets SR_OUT (stdout and stderr), SR_STATUS
+# and SR_DIR (the folder, as the Mac sees it).
+sr_probe() {
+  SR_OUT=$(wp offprint search-probe --out="/var/www/export/$1" 2>&1)
+  SR_STATUS=$?
+  SR_DIR="$E2E_EXPORT/$1"
+}
+# sr_readable DIR: the Mac's reading of a probe's folder (lib/search.php): "on", or "off: " and why.
+sr_readable() {
+  php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
+    $r = offprint_search_readable($argv[2]); echo $r["on"] ? "on" : "off: " . $r["why"];' "$PWD" "$1"
+}
+# sr_json FILE EXPR: EXPR (PHP, of $j, the file's JSON) printed.
+sr_json() { php -r '$j = json_decode(file_get_contents($argv[1]), true, 8, JSON_THROW_ON_ERROR); echo '"$2"';' "$1"; }
+# sr_marks FILE: the ids the file's results are marked with, in order, space-separated.
+sr_marks() { grep -o 'offprint-search-result-[0-9]*' "$1" | sed 's/^offprint-search-result-//' | paste -sd' ' -; }
+# sr_run_on: a run as the probe writes it, with the token SR_TOKEN, for the requests below; sr_run_off removes it.
+SR_TOKEN=0123456789abcdef01234567
+sr_run_on() {
+  wp eval '$s = Offprint\Search_Text::plural_table(Offprint\Search::plural_form_of());
+    add_option(Offprint\Search::OPTION, array("token" => "'"$SR_TOKEN"'", "numbers" => $s["numbers"], "table" => $s["table"],
+      "thousands" => ",", "results" => Offprint\Search::stand_ins(2)), "", false);' >/dev/null
+}
+sr_run_off() { wp option delete offprint_search_run >/dev/null 2>&1; }
+sr_no_run() { [ -z "$(wp db query "SELECT option_name FROM wp_options WHERE option_name='offprint_search_run'" --skip-column-names)" ]; }
+SR_NOSCRIPT='<noscript><p class="offprint-search-noscript">Search needs JavaScript, which is turned off in your browser.</p></noscript>'
+
+# A page of WordPress's own at /search/, made before the slug was reserved (written into the database: the filter
+# would make it search-2).
+SR_CLASH=$(wp post create --post_type=page --post_title='Old search' --post_status=publish --post_author=1 --porcelain \
+  --post_content='<!-- wp:paragraph --><p>OLD-SEARCH-PAGE</p><!-- /wp:paragraph -->')
+wp db query "UPDATE wp_posts SET post_name='search' WHERE ID=$SR_CLASH" >/dev/null
+wp cache flush >/dev/null
+check "search: control: without the export header, /search/ is that page" contains "$(fetch_with "" /search/)" OLD-SEARCH-PAGE
+sr_probe probe-clash
+check "search: a page of WordPress's own at /search/ fails the probe" equals "$SR_STATUS" 1
+check "search: ... saying which, and what to do" \
+  contains "$SR_OUT" "Error: $PUBLIC/search/ is an address of WordPress's own (a page or a route), and Offprint's search page needs it; rename it."
+check "search: ... and the run is deleted after it"      sr_no_run
+check "search: ... and no probe.json is written"         test ! -e "$SR_DIR/probe.json"
+sr_run_on
+check "search: export mode answers /search/ with 409 while the page is there" equals "$(status_of "$SECRET" /search/)" 409
+check "search: ... and is not the page"                  lacks "$(fetch /search/)" OLD-SEARCH-PAGE
+check "search: ... the versions are no clash: 200"       equals "$(status_of "$SECRET" /search/shell/none.html)" 200
+wp post delete "$SR_CLASH" --force >/dev/null
+check "search: with the page gone, /search/ is 200"      equals "$(status_of "$SECRET" /search/)" 200
+# A route of a plugin's at /search/: to a page, a clash; to WordPress's own search, none.
+SR_ROUTED=$(wp post create --post_type=page --post_title='Routed' --post_name=routed --post_status=publish --post_author=1 --porcelain)
+wp option update e2e_search_route "page_id=$SR_ROUTED" >/dev/null
+wp rewrite flush >/dev/null
+check "search: a route to a page at /search/ is a 409"   equals "$(status_of "$SECRET" /search/)" 409
+wp option update e2e_search_route "s=" >/dev/null
+wp rewrite flush >/dev/null
+check "search: a route to WordPress's own search at /search/ is no clash: 200" equals "$(status_of "$SECRET" /search/)" 200
+wp option delete e2e_search_route >/dev/null
+wp rewrite flush >/dev/null
+wp post delete "$SR_ROUTED" --force >/dev/null
+
+# What export mode answers, while a run exists, and what it doesn't.
+SR_EMPTY=$(fetch /search/)
+SR_NONE=$(fetch /search/shell/none.html)
+SR_FORM=$(fetch /search/shell/form-1.html)
+check "search: /search/ has the line for a browser that runs no script" contains "$SR_EMPTY" "$SR_NOSCRIPT"
+check "search: ... and no result"                        lacks "$SR_EMPTY" offprint-search-result
+check "search: ... and no words"                         lacks "$SR_EMPTY" "$SR_TOKEN"
+check "search: ... and is the search page"               sh -c 'printf "%s" "$1" | grep -Eq "<body[^>]* class=\"([^\"]* )?search( [^\"]*)?\""' _ "$SR_EMPTY"
+check "search: a version has the same line"              contains "$SR_FORM" "$SR_NOSCRIPT"
+check "search: ... once"                                 equals "$(printf '%s' "$SR_FORM" | grep -o 'offprint-search-noscript' | wc -l | tr -d ' ')" 1
+check "search: the none version holds the words, and no result" sh -c 'printf "%s" "$1" | grep -q "$2" && ! printf "%s" "$1" | grep -q offprint-search-result' _ "$SR_NONE" "$SR_TOKEN"
+check "search: the form-1 version holds the words, and results" sh -c 'printf "%s" "$1" | grep -q "$2" && printf "%s" "$1" | grep -q offprint-search-result-' _ "$SR_FORM" "$SR_TOKEN"
+check "search: a version the run has no shell for is WordPress's own search for those words" \
+  lacks "$(fetch /search/shell/form-0.html)" "$SR_NOSCRIPT"
+check "search: /search/ with a query of its own is not the search page" lacks "$(fetch '/search/?s=x')" "$SR_NOSCRIPT"
+check "search: without the export header, /search/ has none of it" lacks "$(fetch_with "" /search/)" "$SR_NOSCRIPT"
+check "search: ... nor a version"                        lacks "$(fetch_with "" /search/shell/form-1.html)" offprint-search-result
+check "search: ... nor its line"                         lacks "$(fetch_with "" /search/shell/form-1.html)" "$SR_NOSCRIPT"
+check "search: ... nor any other page with the header"   lacks "$(fetch /hello-static/)" "$SR_NOSCRIPT"
+sr_run_off
+check "search: with the header and no run, a version is none of it" lacks "$(fetch /search/shell/form-1.html)" offprint-search-result
+check "search: ... nor its line"                         lacks "$(fetch /search/shell/form-1.html)" "$SR_NOSCRIPT"
+check "search: ... nor /search/"                         lacks "$(fetch /search/)" "$SR_NOSCRIPT"
+
+# The probe, on the block theme. The newest post has a password, so it is no result (WordPress's search for a visitor
+# leaves it out), nor is the draft or the private post.
+SR_LOCKED=$(wp post create --post_title='Locked' --post_password=secret --post_status=publish --post_author=1 --porcelain)
+sr_probe probe-twentytwentyfive
+printf '%s\n' "$SR_OUT" | sed 's/^/    /'
+check "search, twentytwentyfive: the probe exits 0"      equals "$SR_STATUS" 0
+for f in index.html shell/none.html shell/count-1.html shell/form-1.html probe.json; do
+  check "search, twentytwentyfive: $f is written"        test -s "$SR_DIR/$f"
+done
+check "search, twentytwentyfive: and nothing else"       equals "$(cd "$SR_DIR" && find . -type f | sort | paste -sd' ' -)" \
+  "./index.html ./probe.json ./shell/count-1.html ./shell/form-1.html ./shell/none.html"
+check "search, twentytwentyfive: probe.json has exactly the token, numbers, table and thousands" \
+  equals "$(sr_json "$SR_DIR/probe.json" 'implode(",", array_keys($j))')" "token,numbers,table,thousands"
+check "search, twentytwentyfive: ... English's: none, count-1, then form-1, whose stand-in is 987654321" \
+  equals "$(sr_json "$SR_DIR/probe.json" 'json_encode([$j["numbers"], array_count_values($j["table"]), $j["thousands"]])')" \
+  '[{"form-1":987654321},{"none":1,"count-1":1,"form-1":198},","]'
+SR_T=$(sr_json "$SR_DIR/probe.json" '$j["token"]')
+check "search, twentytwentyfive: the token is 24 hex characters, fresh" sh -c 'printf "%s" "$1" | grep -Eqx "[0-9a-f]{24}" && [ "$1" != "$2" ]' _ "$SR_T" "$SR_TOKEN"
+for f in none count-1 form-1; do
+  check "search, twentytwentyfive: shell/$f.html holds the token" grep -q "$SR_T" "$SR_DIR/shell/$f.html"
+  check "search, twentytwentyfive: ... and the line, as /search/ has it" grep -qF "$SR_NOSCRIPT" "$SR_DIR/shell/$f.html"
+done
+check "search, twentytwentyfive: index.html has the line" grep -qF "$SR_NOSCRIPT" "$SR_DIR/index.html"
+check "search, twentytwentyfive: ... and neither the token nor a result" \
+  sh -c '! grep -q "$1" "$2" && ! grep -q offprint-search-result "$2"' _ "$SR_T" "$SR_DIR/index.html"
+check "search, twentytwentyfive: shell/none.html shows no result" sh -c '! grep -q offprint-search-result "$1"' _ "$SR_DIR/shell/none.html"
+SR_MARKS=$(sr_marks "$SR_DIR/shell/form-1.html")
+echo "    marked: $SR_MARKS"
+check "search, twentytwentyfive: shell/form-1.html shows two results, marked" equals "$(echo "$SR_MARKS" | wc -w | tr -d ' ')" 2
+check "search, twentytwentyfive: ... the same two in shell/count-1.html" equals "$(sr_marks "$SR_DIR/shell/count-1.html")" "$SR_MARKS"
+check "search, twentytwentyfive: ... neither the post with a password, the private post nor the draft" \
+  sh -c 'for id in $1; do case " $2 " in *" $id "*) exit 1 ;; esac; done' _ "$SR_LOCKED $PRIVATE_ID $DRAFT_ID" "$SR_MARKS"
+SR_STATUSES=""; for id in $SR_MARKS; do SR_STATUSES="$SR_STATUSES $(wp post get "$id" --field=post_status 2>/dev/null)"; done
+check "search, twentytwentyfive: ... each a published post" equals "$SR_STATUSES" " publish publish"
+check "search, twentytwentyfive: no file says $LOCAL"   never_says "$SR_DIR" "$LOCAL_RE"
+check "search, twentytwentyfive: the run is deleted after it" sr_no_run
+SR_READ=$(sr_readable "$SR_DIR")
+check "search, twentytwentyfive: the Mac reads the probe as readable ($SR_READ)" equals "$SR_READ" on
+sr_probe probe-twentytwentyfive
+check "search: the probe refuses a folder that is not empty" equals "$SR_STATUS" 1
+check "search: ... saying so"                            contains "$SR_OUT" "is not empty"
+wp post delete "$SR_LOCKED" --force >/dev/null
+
+# The probe, on a classic theme (installed by export_block above).
+wp theme activate twentytwentyone >/dev/null
+sr_probe probe-twentytwentyone
+printf '%s\n' "$SR_OUT" | sed 's/^/    /'
+check "search, twentytwentyone: the probe exits 0"       equals "$SR_STATUS" 0
+check "search, twentytwentyone: shell/form-1.html shows two results, marked" \
+  equals "$(sr_marks "$SR_DIR/shell/form-1.html" | wc -w | tr -d ' ')" 2
+check "search, twentytwentyone: ... and the theme's count of them is the stand-in" grep -q 987654321 "$SR_DIR/shell/form-1.html"
+check "search, twentytwentyone: shell/count-1.html counts 1" grep -q 'We found 1 result' "$SR_DIR/shell/count-1.html"
+check "search, twentytwentyone: no page shows a link to a second page of results" \
+  sh -c '! grep -lq "/page/2/" "$1"/index.html "$1"/shell/*.html' _ "$SR_DIR"
+SR_READ=$(sr_readable "$SR_DIR")
+check "search, twentytwentyone: the Mac reads the probe as readable ($SR_READ)" equals "$SR_READ" on
+wp theme activate twentytwentyfive >/dev/null
+
+# With no post to show as a result, the probe writes nothing and says why (R19).
+wp option update e2e_nothing_searchable 1 >/dev/null
+sr_probe probe-nothing
+check "search: with nothing searchable the probe exits 3" equals "$SR_STATUS" 3
+check "search: ... saying why"                           equals "$SR_OUT" "No published post to show as a search result."
+check "search: ... and writes nothing"                   test ! -e "$SR_DIR"
+check "search: ... nor leaves a run"                     sr_no_run
+wp option delete e2e_nothing_searchable >/dev/null
 
 # --- paginated Query Loops: every page at a plain path -----------------------------------------------------------
 # A core Query Loop that doesn't inherit the main query pages with ?query-N-page=M, which a static file can't answer.

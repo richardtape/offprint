@@ -117,6 +117,16 @@ final class Exporter
         $this->forbidden = [$local_host => $local_host, 'the export secret' => $secret];
     }
 
+    /**
+     * What is wrong when WordPress answers its search page (/search/) with 409: a page or a route of WordPress's own is
+     * at the address (made before Offprint reserved the slug search), which the search page needs (Search.php). Said by
+     * the export and by the search probe (Command::search_probe()), with the public origin.
+     */
+    public static function search_clash(string $public_origin): string
+    {
+        return rtrim($public_origin, '/') . "/search/ is an address of WordPress's own (a page or a route), and Offprint's search page needs it; rename it";
+    }
+
     public function run(string $out_dir, Seeds $seeds): Report
     {
         $this->report = new Report();
@@ -341,6 +351,13 @@ final class Exporter
                     "%s is both a page of a paginated Query Loop on %s%s and an address of WordPress's own; rename one (linked from %s).",
                     $url, $this->public_origin, $versions['path'], $from
                 ));
+                return;
+            }
+            // The search page and a page or route of WordPress's own are the same address, and WordPress says so with
+            // a 409 (Search::refuse_clash()): the owner must rename the other, so the error says which and what to do.
+            if ($response['status'] === 409 && $url === $this->public_origin . '/search/') {
+                $this->accounted[self::key($url)] = true;
+                $this->report->error(self::search_clash($this->public_origin) . " (linked from $from).");
                 return;
             }
             $this->fail($url, $what, "answered {$response['status']}", $from);

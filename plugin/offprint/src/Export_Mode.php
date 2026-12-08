@@ -67,6 +67,8 @@ final class Export_Mode
         }
         self::$public = rtrim((string) OFFPRINT_PUBLIC_ORIGIN, '/');
         self::answer_version();
+        // The search page and its versions (Search.php), likewise before WordPress parses the request.
+        Search::answer();
         // Kept now, as WordPress is asked for it: a plugin that changes REQUEST_URI later changes nothing here.
         $uri = $_SERVER['REQUEST_URI'] ?? '/';
         self::$page_uri = is_string($uri) ? $uri : '/';

@@ -108,6 +108,7 @@ repository to a published site.
   and restoring it, every command, [Cloudflare Workers](docs/reference.md#publishing-to-cloudflare-workers) and
   [other hosts](docs/reference.md#a-sites-own-adapter), the one privileged step, sitemap plugins, the tests.
 - [docs/security.md](docs/security.md): what could go wrong, and what stops it.
+- [docs/known-limitations.md](docs/known-limitations.md): what a feature can't do, and what to do about it.
 - [docs/how-it-fits-together.md](docs/how-it-fits-together.md): what lives where, and a publish, drawn.
 - [docs/orientation.md](docs/orientation.md) and `CLAUDE.md`: for a coding agent working on Offprint itself.
 

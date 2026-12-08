@@ -975,6 +975,8 @@ it. Its last line is the table's row. It needs Docker and the network (the plugi
 
 ## Query Loop pagination
 
+What it can't do, in plain words: [known limitations](known-limitations.md#query-loop-pagination).
+
 A core Query Loop block that doesn't inherit the main query pages with a query string (`/blog/?query-1-page=2`, the
 number being the loop's `queryId`; `query-page` with none), which a static host ignores. So the export saves each
 page of such a loop at a plain path, `/blog/query-1-page/2/`, and rewrites the loop's links to it (next, previous and

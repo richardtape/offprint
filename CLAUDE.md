@@ -107,6 +107,7 @@ docs/getting-started.md       for someone new to the tool: what they need, then 
 docs/reference.md             site.json, the backup and restore, every command (its help block must match `offprint
                               help`), the hosts, the privileged step, sitemap plugins, the tests
 docs/security.md              the table of what could go wrong and what stops it
+docs/known-limitations.md     what a feature can't do, for the site's owner: what happens, when, what to do
 docs/orientation.md           the picture for an agent new to the project: read it before a first change
 tests/                        every suite (tests/php, tests/fixtures, *.test.sh, *.test.js, e2e.sh, compat-seo.sh,
                               compat-pagination.sh);

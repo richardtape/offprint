@@ -389,7 +389,10 @@ final class SearchTest extends TestCase
         yield 'a duplicate id' => [function ($i) { $i['posts'][9]['id'] = 100; return $i; }, 'twice'];
         yield 'a url not exported' => [function ($i) { $i['posts'][3]['url'] = '/nope/'; return $i; }, 'exported'];
         yield 'a url without a leading slash' => [function ($i) { $i['posts'][3]['url'] = 'p3/'; return $i; }, 'url'];
-        yield 'a url with no closing slash' => [function ($i) { $i['posts'][3]['url'] = '/p3'; return $i; }, 'url'];
+        yield 'a url with no closing slash that is no page exported' => [function ($i) { $i['posts'][3]['url'] = '/p3'; return $i; }, 'exported'];
+        yield 'a url with a query' => [function ($i) { $i['posts'][3]['url'] = '/p3/?x=1'; return $i; }, 'url'];
+        yield 'a url with a fragment' => [function ($i) { $i['posts'][3]['url'] = '/p3/#x'; return $i; }, 'url'];
+        yield 'a url with a space' => [function ($i) { $i['posts'][3]['url'] = '/p 3/'; return $i; }, 'url'];
         yield 'a protocol-relative url' => [function ($i) { $i['posts'][3]['url'] = '//example.com/'; return $i; }, 'url'];
         yield 'a title that is not text' => [function ($i) { $i['posts'][3]['title'] = array(); return $i; }, 'post 4'];
         yield 'a date of another shape' => [function ($i) { $i['posts'][3]['date'] = '2026-11-01'; return $i; }, 'date'];
@@ -397,6 +400,15 @@ final class SearchTest extends TestCase
         yield 'a batch that is not the position' => [function ($i) { $i['posts'][3]['batch'] = 2; return $i; }, 'batch'];
         yield 'a batch of 0' => [function ($i) { $i['posts'][0]['batch'] = 0; return $i; }, 'batch'];
         yield 'a batch as a string' => [function ($i) { $i['posts'][0]['batch'] = '1'; return $i; }, 'batch'];
+    }
+
+    public function testAPostSavedAsAFileIsAPageItsUrlNamesR24(): void
+    {
+        $i = self::index();
+        $i['posts'][3]['url'] = '/2024/note.html';
+        $json = json_encode($i);
+        $this->assertSame([], offprint_search_index_problems($json, [...self::exported(), '/2024/note.html'], 1000000));
+        $this->assertNotSame([], offprint_search_index_problems($json, self::exported(), 1000000));
     }
 
     public function testTheBatchOfThe21stPostIs2(): void

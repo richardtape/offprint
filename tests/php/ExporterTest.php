@@ -1116,6 +1116,30 @@ final class ExporterTest extends TestCase
         $this->assertSame(1, count(array_keys($this->fetcher->asked, self::O . '/search/', true)));
     }
 
+    public function test_after_the_crawl_an_address_it_gives_that_the_crawl_took_already_is_an_error_r26(): void
+    {
+        // The crawl saved what a page linked to at that address: never the search's file, so the export must not pass.
+        $given = [];
+        $report = $this->export_then([
+            '/' => self::page('<a href="/search/batch/1.html">b</a>'),
+            '/search/batch/1.html' => self::page('Not a batch'),
+        ], ['/search/batch/1.html'], $given);
+        $this->assertSame([self::O . '/search/batch/1.html is one of the search\'s files, but the crawl took it already (linked from ' . self::O . '/).'], $report->errors);
+        $this->assertSame(1, count(array_keys($this->fetcher->asked, self::O . '/search/batch/1.html', true)));
+    }
+
+    public function test_after_the_crawl_it_is_handed_the_report_for_its_warnings(): void
+    {
+        $this->fetcher->routes[self::O . '/'] = self::page('Home');
+        $exporter = new Exporter(self::O, $this->fetcher, 'wp.local', self::SECRET);
+        $report = $exporter->run($this->out, new Seeds([self::O . '/']), function (array $pages, Report $report) {
+            $report->warning('a post is left out of the search');
+            return [];
+        });
+        $this->assertSame(['a post is left out of the search'], $report->warnings);
+        $this->assertSame([], $report->errors);
+    }
+
     public function test_after_the_crawl_what_it_gives_back_that_fails_is_an_error_as_for_any_address(): void
     {
         $given = [];

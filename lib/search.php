@@ -339,8 +339,10 @@ function offprint_search_posts_problems( mixed $posts, array $exported ): array 
 			}
 		}
 		$url = $post['url'];
-		if ( ! is_string( $url ) || '/' !== substr( $url, 0, 1 ) || '/' !== substr( $url, -1 ) || str_starts_with( $url, '//' ) ) {
-			$p[] = "$at has a url that is not a site path starting and ending with /";
+		// R24: the page as the export saved it, a folder's (ending /) or a file's (/2024/note.html); never another site's
+		// (//host/), and never with a query, a fragment, a space or a control character, which no saved page's path has.
+		if ( ! is_string( $url ) || '/' !== substr( $url, 0, 1 ) || str_starts_with( $url, '//' ) || 1 === preg_match( '/[?#\x00-\x20\x7F]/', $url ) ) {
+			$p[] = "$at has a url that is not a site path starting with /";
 		} elseif ( ! isset( $known[ $url ] ) ) {
 			$p[] = "$at has a url that is not a page the export made (exported)";
 		}

@@ -301,7 +301,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1467 tests
+composer install && vendor/bin/phpunit      # 1504 tests
 node --test tests/*.test.js                 # 160 tests
 bash tests/check-site.test.sh               # 815
 bash tests/new.test.sh                      # 381
@@ -317,7 +317,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 782; needs Docker; not in CI
+bash tests/e2e.sh                           # 824; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh or rehearsal.sh

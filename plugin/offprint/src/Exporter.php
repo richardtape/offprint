@@ -132,11 +132,13 @@ final class Exporter
     /**
      * Exports from $seeds, then, if $then is given and the crawl ended within its request limit, gives $then the file of
      * every page it saved with that page's own body (as Paths::to_file() names it: never a redirect's copy, the 404 page
-     * or anything but a page), and fetches what $then gives back as it fetched the seeds, following its links in turn:
-     * a second pass, for files made from what the first exported (the search's, Command::export()). $then answers a
-     * list of addresses, or words saying why there are none, which are an error.
+     * or anything but a page) and the report (for its warnings), and fetches what $then gives back as it fetched the
+     * seeds, following its links in turn: a second pass, for files made from what the first exported (the search's,
+     * Command::export()). $then answers a list of addresses, or words saying why there are none, which are an error.
+     * An address it gives that the crawl took already (a page linked to it) is an error (R26): what was saved there is
+     * not what the second pass would have made. The search page is the one exception: it doesn't depend on the crawl.
      *
-     * @param null|Closure(list<string>): (list<string>|string) $then
+     * @param null|Closure(list<string>, Report): (list<string>|string) $then
      */
     public function run(string $out_dir, Seeds $seeds, ?Closure $then = null): Report
     {
@@ -175,12 +177,15 @@ final class Exporter
         }
         $this->crawl();
         if ($then !== null && $this->queue->isEmpty()) {
-            $more = $then($this->pages);
+            $more = $then($this->pages, $this->report);
             if (is_string($more)) {
                 $this->report->error($more);
             } else {
                 foreach ($more as $url) {
-                    if (is_string($url) && Rules::should_fetch($url, $this->public_origin)) {
+                    if (is_string($url) && isset($this->seen[self::key($url)]) && $url !== $this->public_origin . '/search/') {
+                        $linked = $this->linked[self::key($url)][0] ?? self::SEED;
+                        $this->report->error("$url is one of the search's files, but the crawl took it already (linked from $linked).");
+                    } elseif (is_string($url) && Rules::should_fetch($url, $this->public_origin)) {
                         $this->enqueue($url, self::SEED);
                     } else {
                         $this->report->error('WordPress gave ' . (is_string($url) ? $url : 'something') . ' as a starting address, but the export may not fetch it.');

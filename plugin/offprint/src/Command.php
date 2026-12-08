@@ -64,7 +64,7 @@ final class Command
         if ($search === 'off') {
             $report = $exporter->run($assoc_args['out'], Seeds::from_wordpress($public));
         } else {
-            $report = self::export_with_search($exporter, (string) $assoc_args['out'], $public);
+            $report = self::export_with_search($exporter, (string) $assoc_args['out'], $public, self::fetcher($secret));
         }
 
         // One stream, in this order, so a caller reading through `docker compose exec` sees it so.
@@ -78,15 +78,18 @@ final class Command
         WP_CLI::halt($report->ok() ? 0 : 1);
     }
 
+    /** The most bytes of one answer of twenty posts' texts that is read (R23). */
+    private const TEXTS_BYTES = 33554432;
+
     /**
      * The export with search on (R4): the run is written before the crawl, so export mode does search's work while it
-     * crawls (a fresh token; the stand-in numbers, table and separator as the probe makes them); once every page is
-     * exported, the posts whose own page was (Search::exported()) are added to it, the first two standing in for the
-     * shells' results (R2), and the search files are asked for (Search_Text::search_files()), from those posts only. The
-     * run is deleted however the export ends, by exit() or a fatal error too. When search can't be made for a reason of
-     * the site's (the probe said it could, so something changed since), the export stops before it starts, saying why.
+     * crawls (a fresh token; the stand-in numbers, table and separator as the probe makes them). Once every page is
+     * exported (search_after_crawl()), the search files are asked for, from the posts whose own page was exported only.
+     * The run is deleted however the export ends, by exit() or a fatal error too. When search can't be made for a reason
+     * of the site's (the probe said it could, so something changed since), or the run can't be written, the export
+     * stops before it starts, saying why.
      */
-    private static function export_with_search(Exporter $exporter, string $out, string $public): Report
+    private static function export_with_search(Exporter $exporter, string $out, string $public, Fetcher $fetch): Report
     {
         $form_of = Search::plural_form_of();
         $shells = $form_of === null ? null : Search_Text::plural_table($form_of);
@@ -108,22 +111,113 @@ final class Command
                 delete_option(Search::OPTION);
             }
         });
-        add_option(Search::OPTION, $run, '', false);
+        if (!add_option(Search::OPTION, $run, '', false)) {
+            // Without it the crawl would make none of search's work, and the files after it would not be search's.
+            WP_CLI::line('Error: Search can\'t be made: WordPress did not keep its run (the option ' . Search::OPTION . ').');
+            WP_CLI::halt(1);
+        }
         try {
-            return $exporter->run($out, Seeds::from_wordpress($public), static function (array $pages) use ($run, $public) {
-                $posts = Search::exported($pages);
-                if ($posts['ids'] === array()) {
-                    return 'Search can\'t be made: no post whose own page was exported can be shown as a search result.';
-                }
-                $run['ids'] = $posts['ids'];
-                $run['urls'] = $posts['urls'];
-                $run['results'] = array_slice($posts['ids'], 0, 2);
-                update_option(Search::OPTION, $run, false);
-                return array_map(static fn (string $path) => $public . $path, Search_Text::search_files($run));
-            });
+            return $exporter->run(
+                $out,
+                Seeds::from_wordpress($public),
+                static fn (array $pages, Report $report) => self::search_after_crawl($run, $pages, $report, $public, $fetch)
+            );
         } finally {
             delete_option(Search::OPTION);
         }
+    }
+
+    /**
+     * After the crawl (R23): the posts whose own page was exported (Search::exported()), their texts asked of export mode
+     * twenty at a time (/search/texts/K.json, read as data by Search_Text::texts_answer(), never saved), each post whose
+     * search result would hold what search can't show left out with a warning naming it (R22), the rest numbered into
+     * batches (R3), the first two standing in for the shells' results (R2), and the index's content kept in the run for
+     * /search/index.json. Answers the search files to fetch, or why there are none (an error).
+     *
+     * @param list<string> $pages
+     * @return list<string>|string
+     */
+    private static function search_after_crawl(array $run, array $pages, Report $report, string $public, Fetcher $fetch): array|string
+    {
+        $no = 'Search can\'t be made: ';
+        $posts = Search::exported($pages);
+        if ($posts['ids'] === array()) {
+            return $no . 'no post whose own page was exported can be shown as a search result.';
+        }
+        $url_of = array_combine($posts['ids'], $posts['urls']);
+        $run['candidates'] = $posts['ids'];
+        if (!self::keep_run($run)) {
+            return $no . 'WordPress did not keep its run (the option ' . Search::OPTION . ').';
+        }
+        $index = array();
+        foreach (array_chunk($posts['ids'], Search_Text::BATCH) as $k => $chunk) {
+            $got = self::texts_of($fetch, $public . '/search/texts/' . ($k + 1) . '.json', $chunk);
+            if (is_string($got)) {
+                return $no . $got;
+            }
+            foreach ($got as $post) {
+                $url = $url_of[$post['id']];
+                if ($post['refused'] !== '') {
+                    $report->warning("$public$url is left out of the site's search: its search result would hold {$post['refused']}, which search can't show.");
+                    continue;
+                }
+                $index[] = array('id' => $post['id'], 'url' => $url, 'title' => $post['title'], 'excerpt' => $post['excerpt'],
+                    'content' => $post['content'], 'date' => $post['date']);
+            }
+        }
+        if ($index === array()) {
+            return $no . 'no post whose own page was exported can be shown as a search result.';
+        }
+        unset($run['candidates']);
+        $run['ids'] = array_column($index, 'id');
+        $run['urls'] = array_column($index, 'url');
+        $run['results'] = array_slice($run['ids'], 0, 2);
+        $run['index'] = $index;
+        // Export mode answers the search's files only for a run of the right shape: one that isn't must not end in an
+        // export without them.
+        if (Search_Text::page_for('/search/index.json', $run) === null) {
+            return $no . 'its run is not one export mode can answer for.';
+        }
+        if (!self::keep_run($run)) {
+            return $no . 'WordPress did not keep its run (the option ' . Search::OPTION . ').';
+        }
+        return array_map(static fn (string $path) => $public . $path, Search_Text::search_files($run));
+    }
+
+    /** The run written whole, never autoloaded, in place of the one there: whether WordPress kept it. */
+    private static function keep_run(array $run): bool
+    {
+        delete_option(Search::OPTION);
+        return add_option(Search::OPTION, $run, '', false);
+    }
+
+    /**
+     * Asks export mode for the texts of the posts $chunk, at $url, as the probe asks for its pages (never saved), and
+     * reads what it answers as data (Search_Text::texts_answer()). Words saying what is wrong, naming the address,
+     * when it can't be read.
+     *
+     * @param list<int> $chunk
+     * @return list<array{id: int, date: string, title: string, excerpt: string, content: string, refused: string}>|string
+     */
+    private static function texts_of(Fetcher $fetch, string $url, array $chunk): array|string
+    {
+        $response = $fetch->get($url);
+        if (is_string($response)) {
+            return "$url could not be fetched: $response.";
+        }
+        try {
+            if ($response['status'] !== 200 || $response['type'] !== 'application/json' || $response['encoding'] !== '') {
+                return "$url answered {$response['status']} ({$response['type']}), not the posts' texts.";
+            }
+            $json = (string) stream_get_contents($response['body'], self::TEXTS_BYTES + 1);
+        } finally {
+            fclose($response['body']);
+        }
+        if (strlen($json) > self::TEXTS_BYTES) {
+            return "$url answered more than " . self::TEXTS_BYTES . ' bytes.';
+        }
+        $posts = Search_Text::texts_answer($json, $chunk);
+        return is_string($posts) ? "$url answered what can't be read: $posts." : $posts;
     }
 
     /**

@@ -17,8 +17,10 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  * the option offprint_search_run exists (R4): the probe writes it before its requests and deletes it after, whatever
  * happens, and so does an export with search on (wp offprint export --search=on), for its whole crawl. It holds the
  * run's stand-in words (token), numbers, table and thousands separator (as probe.json has them), and the posts that
- * stand in for results (results); an export's, once its crawl is done, also the posts it exported, newest first (ids)
- * and their pages' addresses (urls), for the batches (search/batch/N.html) and the index (search/index.json). A
+ * stand in for results (results); an export's, once its crawl is done, the posts it exported while their texts are
+ * asked for (candidates: search/texts/K.json, R23), then the posts that can be shown, newest first (ids), their pages'
+ * addresses (urls) and the index's content (index), for the batches (search/batch/N.html) and the index
+ * (search/index.json). While a run exists, an address under /search/ that is none of these is a 404 (R26). A
  * request without the header, or with it and no run, is left as it was: WordPress answers /search/ and /search/shell/...
  * as it always has.
  *
@@ -44,6 +46,12 @@ final class Search
     private static array $results = [];
     /** Whether the main query's loop is running (between its loop_start and loop_end). */
     private static bool $in_loop = false;
+    /** Whether a post's search result is being made to be checked (result_problem()): drop_refused() acts then too. */
+    private static bool $checking = false;
+    /** The globals WordPress's post data lives in (setup_postdata(), generate_postdata()), kept and put back. */
+    private const POSTDATA = array('post', 'id', 'authordata', 'currentday', 'currentmonth', 'page', 'pages', 'multipage', 'more', 'numpages');
+    /** The label refused() gives what it can't read. */
+    private const UNREADABLE = 'markup that can\'t be read';
 
     /**
      * Always, not only in export mode: the search page is at /search/, so no post may take the slug search at the top
@@ -101,12 +109,19 @@ final class Search
         $run = get_option(self::OPTION);
         $page = Search_Text::page_for($uri, $run);
         if ($page === null) {
+            if ($run !== false) {
+                // R26: while a run exists, an address under /search/ is search's or nothing: never WordPress's own search
+                // for words read from the address (search/(.+)/?$), which a page linking there would have the export save
+                // where a file of search's goes.
+                self::not_found();
+            }
             return;
         }
         self::$page = $page;
         self::$run = $run;
         // Held as the run gives them, and checked when the main query asks (stand_in_posts()): post types exist then.
-        self::$results = $page['results'];
+        // (The texts' posts are rendered one by one, never as the main query's results.)
+        self::$results = $page['kind'] === 'texts' ? array() : $page['results'];
         Forms::print_none();
         // All three, as for a version (answer_version()): WordPress reads the query from each.
         $_SERVER['REQUEST_URI'] = '/?s=' . $page['s'];
@@ -116,11 +131,17 @@ final class Search
         add_action('pre_get_posts', array(self::class, 'uncached'), PHP_INT_MAX);
         // Last, so a plugin that answers searches itself (posts_pre_query) is overruled on these addresses only.
         add_filter('posts_pre_query', array(self::class, 'stand_in_posts'), PHP_INT_MAX, 2);
-        if ($page['kind'] === 'index' || $page['kind'] === 'more') {
+        $print = array('index' => 'print_index', 'more' => 'print_more', 'texts' => 'print_texts');
+        if (isset($print[$page['kind']])) {
             // Last, as WordPress would go on to its template: whatever else a search does first has been done.
-            add_action('template_redirect', array(self::class, $page['kind'] === 'index' ? 'print_index' : 'print_more'), PHP_INT_MAX);
+            add_action('template_redirect', array(self::class, $print[$page['kind']]), PHP_INT_MAX);
             return;
         }
+        // R22: what search's script would insert (a result) holds nothing the Mac's check refuses: in the main loop the
+        // smallest block that holds such a thing renders nothing, and no address is embedded (no_embed()).
+        // Alike on the search page and every version of it (R14).
+        self::embeds_as_addresses(true);
+        add_filter('render_block', array(self::class, 'drop_refused'), PHP_INT_MAX, 2);
         add_action('loop_start', array(self::class, 'loop_start'));
         add_action('loop_end', array(self::class, 'loop_end'));
         add_filter('post_class', array(self::class, 'mark'), PHP_INT_MAX, 3);
@@ -133,28 +154,48 @@ final class Search
         }
     }
 
+    /** R26: the answer for an address under /search/ that is none of search's while a run exists. */
+    private static function not_found(): void
+    {
+        status_header(404);
+        nocache_headers();
+        header('Content-Type: text/plain; charset=UTF-8');
+        echo "This address is under Offprint's search page, and is none of its files.\n";
+        exit;
+    }
+
     /**
-     * template_redirect, for /search/index.json: the index (Search_Text::index_json()), each of the run's posts that is
-     * still a searchable post (searchable(): a post made a draft since the crawl is never shown), in the run's order,
-     * with its texts as its own page shows them (texts()); the page size is the Reading setting's, the stopwords
-     * WordPress's own for a search (stopwords()). Then the request ends: nothing of the theme is printed.
+     * template_redirect, for /search/index.json: the index (Search_Text::index_json()) of the run's posts, with the texts
+     * the export asked for and kept in the run (R23: print_texts(), Command::export()); the page size is the Reading
+     * setting's, the stopwords WordPress's own for a search (stopwords()). Then the request ends: nothing of the theme
+     * is printed.
      */
     public static function print_index(): void
     {
-        $ids = self::$run['ids'];
-        $urls = self::$run['urls'];
-        $posts = array();
-        foreach ($ids as $i => $id) {
-            if (self::searchable(array($id)) === array()) {
-                continue;
-            }
-            $post = get_post($id);
-            $posts[] = array('id' => $id, 'url' => $urls[$i], 'date' => (string) $post->post_date) + self::texts($post);
-        }
-        $json = Search_Text::index_json(self::$run, max(1, (int) get_option('posts_per_page')), self::stopwords(), $posts);
+        $json = Search_Text::index_json(self::$run, max(1, (int) get_option('posts_per_page')), self::stopwords(), self::$run['index']);
         status_header(200);
         header('Content-Type: application/json; charset=UTF-8');
         echo $json;
+        exit;
+    }
+
+    /**
+     * template_redirect, for /search/texts/K.json (R23): for each of the twenty posts this answer is for that is still a
+     * searchable post, in order, its date, its texts as its own page shows them (texts()), and what its search result
+     * would hold that search's script may not insert ('' for nothing: result_problem()). Asked by the export itself,
+     * never saved: twenty posts a request, so no request renders the whole site. Then the request ends.
+     */
+    public static function print_texts(): void
+    {
+        $posts = array();
+        foreach (self::searchable(self::$page['results']) as $id) {
+            $post = get_post($id);
+            $posts[] = array('id' => $id, 'date' => (string) $post->post_date) + self::texts($post)
+                + array('refused' => self::result_problem($post));
+        }
+        status_header(200);
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode(array('posts' => $posts), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), "\n";
         exit;
     }
 
@@ -167,14 +208,18 @@ final class Search
      * show (a comment in the markup, a hidden block) is not. Every page of a post split into pages (<!--nextpage-->),
      * all of which WordPress's search covers. The excerpt only of a post that has one: WordPress's search matches the
      * stored excerpt, and the one WordPress makes from the content's start is the content's words already. Whatever the
-     * rendering prints is dropped, and the request's own query and post are put back.
+     * rendering prints is dropped, and the request's own query and post data are put back.
+     *
+     * A post whose own page is something else (the posts page, when the front page is a static page: its address is the
+     * list of the newest posts) is found by its title only: its page shows none of its own words but that.
      *
      * @return array{title: string, excerpt: string, content: string}
      */
     private static function texts(\WP_Post $post): array
     {
         global $wp_query, $wp_the_query;
-        $saved = array($wp_query, $wp_the_query, $GLOBALS['post'] ?? null);
+        $saved = array($wp_query, $wp_the_query);
+        $data = self::postdata();
         $vars = $post->post_type === 'page'
             ? array('page_id' => $post->ID)
             : array('p' => $post->ID, 'post_type' => $post->post_type);
@@ -184,10 +229,13 @@ final class Search
         ob_start();
         try {
             $wp_query = $wp_the_query = $query;
-            if (!$query->have_posts()) {
+            if ($query->have_posts()) {
+                $query->the_post();
+            }
+            if ((int) get_the_ID() !== $post->ID) {
+                $texts['title'] = Search_Text::from_html(get_the_title($post));
                 return $texts;
             }
-            $query->the_post();
             $texts['title'] = Search_Text::from_html(get_the_title());
             if ($post->post_excerpt !== '') {
                 $texts['excerpt'] = Search_Text::from_html((string) apply_filters('the_excerpt', get_the_excerpt()));
@@ -204,11 +252,191 @@ final class Search
             return $texts;
         } finally {
             ob_end_clean();
-            list($wp_query, $wp_the_query, $GLOBALS['post']) = $saved;
-            if ($GLOBALS['post'] instanceof \WP_Post) {
-                setup_postdata($GLOBALS['post']);
+            list($wp_query, $wp_the_query) = $saved;
+            self::restore_postdata($data);
+        }
+    }
+
+    /**
+     * What $post's search result would hold that search's script may not insert ('' for nothing, else refused()'s
+     * words): its title, its excerpt (as WordPress makes one, of its content when it has none) and its content (as a
+     * search's loop shows it: up to a more tag), rendered as a search page's loop renders them (R22: a block that holds
+     * such a thing renders nothing, and an address WordPress would embed stays the address: no_embed()). What is left (a script, a frame or a form written
+     * into a classic post's content, outside any block) keeps the post out of the search (Command::export()).
+     */
+    private static function result_problem(\WP_Post $post): string
+    {
+        $data = self::postdata();
+        $filter = !has_filter('render_block', array(self::class, 'drop_refused'));
+        if ($filter) {
+            add_filter('render_block', array(self::class, 'drop_refused'), PHP_INT_MAX, 2);
+            self::embeds_as_addresses(true);
+        }
+        self::$checking = true;
+        ob_start();
+        try {
+            $GLOBALS['post'] = $post;
+            setup_postdata($post);
+            $html = get_the_title($post) . "\n" . (string) apply_filters('the_excerpt', get_the_excerpt($post)) . "\n"
+                . str_replace(']]>', ']]&gt;', (string) apply_filters('the_content', get_the_content(null, false, $post)));
+            return self::refused($html);
+        } finally {
+            ob_end_clean();
+            self::$checking = false;
+            if ($filter) {
+                remove_filter('render_block', array(self::class, 'drop_refused'), PHP_INT_MAX);
+                self::embeds_as_addresses(false);
+            }
+            self::restore_postdata($data);
+        }
+    }
+
+    /** The post data globals as they are now (POSTDATA), for restore_postdata(). */
+    private static function postdata(): array
+    {
+        $out = array();
+        foreach (self::POSTDATA as $name) {
+            $out[$name] = array_key_exists($name, $GLOBALS) ? array($GLOBALS[$name]) : null;
+        }
+        return $out;
+    }
+
+    private static function restore_postdata(array $data): void
+    {
+        foreach ($data as $name => $value) {
+            if ($value === null) {
+                unset($GLOBALS[$name]);
+            } else {
+                $GLOBALS[$name] = $value[0];
             }
         }
+    }
+
+    /**
+     * embed_oembed_html and embed_handler_html, on search's pages and while a result is checked (R22): an address
+     * WordPress would embed (a bare address on its own line or in its own paragraph, an embed block's, an [embed]
+     * shortcode's) stays the address, as WordPress prints it when it embeds nothing, never the provider's markup (an
+     * iframe or a script, as a rule). Here, not by taking WP_Embed off the_content: a block theme's template is
+     * embedded again as a whole (_wp_apply_block_content_filters() calls WP_Embed::autoembed() itself), and both ways
+     * end in these filters.
+     */
+    public static function no_embed($html, $url = '')
+    {
+        return is_string($url) ? esc_html($url) : '';
+    }
+
+    /** The filters of no_embed(), on (true) or off. */
+    private static function embeds_as_addresses(bool $on): void
+    {
+        foreach (array('embed_oembed_html', 'embed_handler_html') as $hook) {
+            if ($on) {
+                add_filter($hook, array(self::class, 'no_embed'), PHP_INT_MAX, 2);
+            } else {
+                remove_filter($hook, array(self::class, 'no_embed'), PHP_INT_MAX);
+            }
+        }
+    }
+
+    /**
+     * render_block, in a search page's main loop (and while a result is checked): a block whose rendered output holds
+     * something search's script may not insert (refused()) renders nothing (R22). Blocks inside it were asked first, so
+     * only the smallest block that holds it goes; the theme's blocks around the loop are never asked.
+     */
+    public static function drop_refused($content, $block = array())
+    {
+        // A classic post's content, outside any block, is a block of no name (do_blocks()): never dropped whole, so what
+        // it holds keeps the post out of the search instead (result_problem()), and the owner is told.
+        if (!(self::$in_loop || self::$checking) || !is_string($content) || $content === ''
+            || !is_array($block) || !isset($block['blockName'])) {
+            return $content;
+        }
+        return self::refused($content) === '' ? $content : '';
+    }
+
+    /**
+     * What $html holds that a part search's script inserts may not ('' for nothing): lib/search.php's rules
+     * (offprint_search_inserted_problems(), R16 and R17), read with WordPress's own HTML tag processor, in the same
+     * words: a template, a script, an iframe, frame, object or embed, a base, a meta with http-equiv, a form that doesn't
+     * send s by GET to /search/, an attribute starting on (an event handler), a formaction, a javascript: or vbscript:
+     * address in href, src, action, formaction or xlink:href, and SVG animation that sets an address. Markup the
+     * processor can't read to its end is refused too. The Mac's check reads the published files again, as a browser
+     * does, and is the one that decides; this keeps what it would refuse out of what is made.
+     */
+    public static function refused(string $html): string
+    {
+        if (!class_exists('WP_HTML_Tag_Processor')) {
+            return $html === '' ? '' : self::UNREADABLE;
+        }
+        $tags = new \WP_HTML_Tag_Processor($html);
+        $form = null;
+        $form_refused = 'a form that does not send s by GET to /search/';
+        while ($tags->next_tag(array('tag_closers' => 'visit'))) {
+            $name = strtolower((string) $tags->get_tag());
+            if ($tags->is_tag_closer()) {
+                if ($name === 'form' && $form !== null) {
+                    if (!$form) {
+                        return $form_refused;
+                    }
+                    $form = null;
+                }
+                continue;
+            }
+            $value = static function (string $attr) use ($tags): string {
+                $v = $tags->get_attribute($attr);
+                return is_string($v) ? $v : '';
+            };
+            if (in_array($name, array('template', 'script', 'iframe', 'frame', 'object', 'embed', 'base'), true)) {
+                return "a $name element";
+            }
+            if ($name === 'meta' && $tags->get_attribute('http-equiv') !== null) {
+                return 'a meta element with http-equiv';
+            }
+            if ($name === 'form') {
+                if (!in_array(strtolower(trim($value('method'), "\t\n\f\r ")), array('', 'get'), true)
+                    || trim($value('action'), "\t\n\f\r ") !== '/search/') {
+                    return $form_refused;
+                }
+                $form = false;
+            }
+            if (in_array($name, array('animate', 'set', 'animatemotion', 'animatetransform'), true)) {
+                $to_script = false;
+                foreach (array('values', 'to', 'from', 'by') as $k) {
+                    foreach (explode(';', $value($k)) as $v) {
+                        $to_script = $to_script || self::script_url($v);
+                    }
+                }
+                if (strtolower((string) preg_replace('/\A.*:/s', '', $value('attributename'))) === 'href' || $to_script) {
+                    return "an $name element that sets an address";
+                }
+            }
+            foreach ((array) $tags->get_attribute_names_with_prefix('') as $attr) {
+                $attr = strtolower((string) $attr);
+                $local = (string) preg_replace('/\A[^:]*:/', '', $attr);
+                if (str_starts_with($attr, 'on') || str_starts_with($local, 'on')) {
+                    return 'an attribute named ' . substr((string) preg_replace('/[^a-z0-9:_.-]/', '?', $attr), 0, 40);
+                }
+                if ($local === 'formaction') {
+                    return 'a formaction attribute';
+                }
+                if (in_array($local, array('href', 'src', 'action'), true) && self::script_url($value($attr))) {
+                    return "a javascript: or vbscript: address in $local";
+                }
+            }
+            if ($form === false && $value('name') === 's') {
+                $form = true;
+            }
+        }
+        if ($form === false) {
+            return $form_refused;
+        }
+        return $tags->paused_at_incomplete_token() ? self::UNREADABLE : '';
+    }
+
+    /** Whether an address's scheme, read as a browser reads it, is javascript or vbscript (lib/search.php's rule). */
+    private static function script_url(string $value): bool
+    {
+        $v = strtolower(str_replace(array("\t", "\n", "\r"), '', trim($value, "\x00..\x20")));
+        return str_starts_with($v, 'javascript:') || str_starts_with($v, 'vbscript:');
     }
 
     /**
@@ -246,13 +474,15 @@ final class Search
 
     /**
      * Of the pages an export saved (each page's file in the export, as the exporter names it), the posts whose own page
-     * is one of them: array('ids' => their ids, 'urls' => their pages' addresses), in the order WordPress's search
-     * gives posts it ranks alike (newest first, then the higher id first: what match.js assumes for posts of one
-     * date), of the posts WordPress's search covers for a visitor (searchable(): published, of a type not excluded from
-     * search, no password), less attachments, less any post whose own page (its permalink) wasn't saved, or was saved
-     * under a name that isn't a folder's page (Search_Text::url_of()). A post's own page is its permalink, as the
-     * export saved it: the same file whatever spelling of its address a page linked to (with or without its last
-     * slash).
+     * is one of them: array('ids' => their ids, 'urls' => their pages' addresses, R24), of the posts WordPress's search
+     * covers for a visitor (published, of a type not excluded from search, no password), less attachments, newest first.
+     * WordPress orders a search by relevance and then by date alone; for posts of one date the higher id comes first,
+     * which is Offprint's choice (match.js orders them so), not WordPress's.
+     *
+     * A post's own page is its permalink, as the export saved it (the same file whatever spelling of its address a page
+     * linked to), and only when WordPress itself reads that address as the post's (url_to_postid()): so a permalink
+     * with a query or a fragment (plain permalinks, ?p=N, whose path is the home page's; a language's ?lang=) is no page
+     * of the post's own, and two posts never share one page. A post whose own page wasn't saved is left out.
      *
      * @param list<string> $files
      * @return array{ids: list<int>, urls: list<string>}
@@ -277,9 +507,11 @@ final class Search
             'suppress_filters' => true,
             'cache_results' => false,
         ));
+        $taken = array();
         foreach (array_map('intval', $query->posts) as $id) {
-            $path = wp_parse_url((string) get_permalink($id), PHP_URL_PATH);
-            if (!is_string($path) || $path === '') {
+            $parts = wp_parse_url((string) get_permalink($id));
+            $path = is_array($parts) ? ($parts['path'] ?? '') : '';
+            if (!is_string($path) || $path === '' || isset($parts['query']) || isset($parts['fragment'])) {
                 continue;
             }
             try {
@@ -288,10 +520,12 @@ final class Search
                 continue;
             }
             $url = Search_Text::url_of($file);
-            if ($url !== null && isset($saved[$file])) {
-                $out['ids'][] = $id;
-                $out['urls'][] = $url;
+            if ($url === null || !isset($saved[$file]) || isset($taken[$url]) || url_to_postid(home_url($url)) !== $id) {
+                continue;
             }
+            $taken[$url] = true;
+            $out['ids'][] = $id;
+            $out['urls'][] = $url;
         }
         return $out;
     }

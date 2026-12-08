@@ -388,11 +388,60 @@ final class SearchTextTest extends TestCase
     }
     // --- the export's files: batches, the index, the button (Task 5) ------------------------------------------------
 
-    /** A run as an export holds it once the crawl is done: 45 exported posts, newest first, the first two standing in. */
+    /**
+     * A run as an export holds it once the crawl is done and the posts' texts are made: 45 posts that can be shown,
+     * newest first, the first two standing in, and the index's content (R23).
+     */
     private static function an_export_run(int $posts = 45): array
     {
         $ids = range(1000, 1000 - $posts + 1);
-        return ['ids' => $ids, 'urls' => array_map(fn (int $id) => "/post-$id/", $ids), 'results' => array_slice($ids, 0, 2)] + self::a_run();
+        $run = ['ids' => $ids, 'urls' => array_map(fn (int $id) => "/post-$id/", $ids), 'results' => array_slice($ids, 0, 2)] + self::a_run();
+        return ['index' => self::posts_of($run)] + $run;
+    }
+
+    /** A run as an export holds it while it asks for the posts' texts: the posts its crawl exported, newest first. */
+    private static function a_texts_run(int $posts = 45): array
+    {
+        return ['candidates' => range(1000, 1000 - $posts + 1)] + self::a_run();
+    }
+
+    public function test_page_for_the_texts_of_twenty_posts_at_a_time_while_they_are_asked_for(): void
+    {
+        $run = self::a_texts_run();
+        $this->assertSame(['kind' => 'texts', 'shell' => '', 's' => '', 'found' => 0, 'results' => range(1000, 981)],
+            Search_Text::page_for('/search/texts/1.json', $run));
+        $this->assertSame(range(960, 956), Search_Text::page_for('/search/texts/3.json', $run)['results']);
+        $this->assertNull(Search_Text::page_for('/search/texts/4.json', $run));
+        $this->assertNull(Search_Text::page_for('/search/texts/01.json', $run));
+        $this->assertNull(Search_Text::page_for('/search/texts/1.json?x=1', $run));
+        // Not before the crawl is done, nor once the texts are in the run.
+        $this->assertNull(Search_Text::page_for('/search/texts/1.json', self::a_run()));
+        $this->assertNull(Search_Text::page_for('/search/texts/1.json', self::an_export_run()));
+        // And the export's files only once the index is made.
+        foreach (['/search/index.json', '/search/more.html', '/search/batch/1.html'] as $uri) {
+            $this->assertNull(Search_Text::page_for($uri, $run), $uri);
+        }
+        $this->assertSame('shell', Search_Text::page_for('/search/shell/none.html', $run)['kind']);
+    }
+
+    /** @return array<string, array{0: array}> */
+    public static function broken_texts_runs(): array
+    {
+        $run = self::a_texts_run(3);
+        return [
+            'candidates not a list' => [['candidates' => [1 => 5, 2 => 6]] + $run],
+            'a candidate of 0' => [['candidates' => [5, 0]] + $run],
+            'a candidate as text' => [['candidates' => [5, '6']] + $run],
+            'a candidate twice' => [['candidates' => [5, 6, 5]] + $run],
+            'candidates not an array' => [['candidates' => 'x'] + $run],
+        ];
+    }
+
+    #[DataProvider('broken_texts_runs')]
+    public function test_page_for_a_run_whose_candidates_are_not_posts_answers_nothing(array $run): void
+    {
+        $this->assertNull(Search_Text::page_for('/search/texts/1.json', $run));
+        $this->assertNull(Search_Text::page_for('/search/', $run));
     }
 
     public function test_page_for_a_batch_is_an_empty_search_showing_its_twenty_posts_in_order(): void
@@ -454,7 +503,15 @@ final class SearchTextTest extends TestCase
             'an id twice' => [['ids' => [5, 6, 5]] + $run],
             'fewer urls than ids' => [['urls' => ['/a/', '/b/']] + $run],
             'a url that is not a site path' => [['urls' => ['/a/', 'https://example.com/b/', '/c/']] + $run],
-            'a url with no slash at its end' => [['urls' => ['/a/', '/b', '/c/']] + $run],
+            'a url used twice' => [['urls' => ['/a/', '/a/', '/c/']] + $run],
+            'a url with a fragment' => [['urls' => ['/a/', '/b/#x', '/c/']] + $run],
+            'no index' => [array_diff_key($run, ['index' => 1])],
+            'an index of fewer posts' => [['index' => array_slice($run['index'], 1)] + $run],
+            'an index whose post is another' => [['index' => [['id' => 5] + $run['index'][0], ...array_slice($run['index'], 1)]] + $run],
+            'an index whose url is another' => [['index' => [['url' => '/x/'] + $run['index'][0], ...array_slice($run['index'], 1)]] + $run],
+            'an index whose title is not text' => [['index' => [['title' => 5] + $run['index'][0], ...array_slice($run['index'], 1)]] + $run],
+            'an index whose date is of another shape' => [['index' => [['date' => '2026-11-30T10:00:00'] + $run['index'][0], ...array_slice($run['index'], 1)]] + $run],
+            'an index with a key too many' => [['index' => [['x' => 1] + $run['index'][0], ...array_slice($run['index'], 1)]] + $run],
             'a url with a query' => [['urls' => ['/a/', '/b/?x=1', '/c/']] + $run],
             'a url of two slashes' => [['urls' => ['/a/', '//b/', '/c/']] + $run],
             'a url with a space' => [['urls' => ['/a/', "/b c/", '/c/']] + $run],
@@ -496,15 +553,17 @@ final class SearchTextTest extends TestCase
         $this->assertSame('2026-12-08T09:05:00', Search_Text::date('2026-12-08 09:05:00'));
     }
 
-    public function test_url_of_a_saved_page_is_its_folder(): void
+    public function test_url_of_a_saved_page_is_its_folder_or_its_file_r24(): void
     {
         $this->assertSame('/', Search_Text::url_of('index.html'));
         $this->assertSame('/hello/', Search_Text::url_of('hello/index.html'));
         $this->assertSame('/2026/12/hello/', Search_Text::url_of('2026/12/hello/index.html'));
-        // A page saved under another name has no address ending in a slash, which the index's urls must.
-        $this->assertNull(Search_Text::url_of('hello.html'));
-        $this->assertNull(Search_Text::url_of('hello/index.xml'));
+        // A page saved under its own name (a .html permalink) is at that name.
+        $this->assertSame('/2024/note.html', Search_Text::url_of('2024/note.html'));
+        $this->assertSame('/hello.html', Search_Text::url_of('hello.html'));
         $this->assertNull(Search_Text::url_of(''));
+        $this->assertNull(Search_Text::url_of('/x/index.html'));
+        $this->assertNull(Search_Text::url_of('a b/index.html'));
     }
 
     /** The posts' texts as Search::texts() gives them, for an_export_run()'s ids. */
@@ -578,5 +637,55 @@ final class SearchTextTest extends TestCase
     {
         $ix = json_decode(Search_Text::index_json(self::an_export_run(0), 10, [], []), true, 8, JSON_THROW_ON_ERROR);
         $this->assertSame([], $ix['posts']);
+    }
+    // --- texts_answer: what export mode answers for twenty posts' texts (R23) ----------------------------------------
+
+    private static function a_texts_entry(int $id, string $refused = ''): array
+    {
+        return ['id' => $id, 'date' => '2026-12-01 10:00:00', 'title' => "Post $id", 'excerpt' => '', 'content' => 'Words.', 'refused' => $refused];
+    }
+
+    public function test_texts_answer_gives_each_post_in_order(): void
+    {
+        $json = json_encode(['posts' => [self::a_texts_entry(9), self::a_texts_entry(7, 'a script element')]]);
+        $this->assertSame([self::a_texts_entry(9), self::a_texts_entry(7, 'a script element')], Search_Text::texts_answer($json, [9, 8, 7]));
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function bad_texts_answers(): array
+    {
+        $e = self::a_texts_entry(9);
+        $one = fn (array $entry) => json_encode(['posts' => [$entry]]);
+        return [
+            'not JSON' => ['{'],
+            'a list' => ['[]'],
+            'no posts' => ['{"x":[]}'],
+            'a key too many' => [json_encode(['posts' => [], 'x' => 1])],
+            'posts not a list' => [json_encode(['posts' => ['a' => $e]])],
+            'a post not asked for' => [$one(['id' => 5] + $e)],
+            'out of order' => [json_encode(['posts' => [self::a_texts_entry(7), self::a_texts_entry(9)]])],
+            'twice' => [json_encode(['posts' => [$e, $e]])],
+            'a key missing' => [$one(array_diff_key($e, ['refused' => 1]))],
+            'a key too many in a post' => [$one($e + ['x' => 1])],
+            'a title not text' => [$one(['title' => 5] + $e)],
+            'an id as text' => [$one(['id' => '9'] + $e)],
+            'a date of another shape' => [$one(['date' => '2026-12-01T10:00:00'] + $e)],
+            'refused words of its own' => [$one(['refused' => "a <b>script</b>\n"] + $e)],
+            'refused words too long' => [$one(['refused' => str_repeat('a', 101)] + $e)],
+        ];
+    }
+
+    #[DataProvider('bad_texts_answers')]
+    public function test_texts_answer_that_is_not_one_is_words_saying_so(string $json): void
+    {
+        $this->assertIsString(Search_Text::texts_answer($json, [9, 8, 7]));
+    }
+
+    public function test_texts_answer_refused_words_are_refused_s_own(): void
+    {
+        foreach (['a script element', 'an attribute named onclick', 'an attribute named xlink:on?x', "markup that can't be read",
+            'a javascript: or vbscript: address in href', 'a form that does not send s by GET to /search/'] as $words) {
+            $this->assertIsArray(Search_Text::texts_answer(json_encode(['posts' => [self::a_texts_entry(9, $words)]]), [9]), $words);
+        }
     }
 }

@@ -27,8 +27,15 @@ final class Search_Text
     public const BATCH = 20;
     /** Where a batch is: its number, from 1, never padded (six digits at most: no site has a million batches). */
     private const BATCH_PATH = '/\A\/search\/batch\/([1-9][0-9]{0,5})\.html\z/D';
-    /** A post's address in the index: a site path that starts and ends with a slash, nothing a link can't be. */
-    private const URL = '/\A\/(?:[^\/\x00-\x20\x7F?#]+\/)*\z/D';
+    /** Where the texts of twenty of the exported posts are asked for (R23): its number, from 1, never padded. */
+    private const TEXTS_PATH = '/\A\/search\/texts\/([1-9][0-9]{0,5})\.json\z/D';
+    /**
+     * A post's address in the index (R24): a site path, a folder's (ending in a slash) or a file's (/2024/note.html), with
+     * nothing a saved page's path can't have (a query, a fragment, a space or a control character).
+     */
+    private const URL = '/\A\/(?:[^\/\x00-\x20\x7F?#]+\/)*(?:[^\/\x00-\x20\x7F?#]+)?\z/D';
+    /** A post's date as WordPress keeps it. */
+    private const POST_DATE = '/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\z/D';
     /** Where a search page's versions are, under /search/. */
     public const SHELL = '/\A\/search\/shell\/(none|form-(?:0|[1-9][0-9]{0,2})|count-[1-9][0-9]?)\.html\z/D';
     /** The stand-in numbers, in the order they are tried: 987654321 first, then 987654300 to 987654399. */
@@ -125,16 +132,17 @@ final class Search_Text
     /**
      * Which of search's fixed addresses $uri (REQUEST_URI as asked, never decoded) is, for the run $run (the option
      * offprint_search_run), and what WordPress is to show there: array('kind' => 'page' (the search page), 'shell',
-     * 'batch', 'index' (search/index.json) or 'more' (search/more.html, the button), 'shell' => the shell's name or '',
+     * 'batch', 'index' (search/index.json), 'more' (search/more.html, the button) or 'texts', 'shell' => the shell's name or '',
      * 's' => the search words, 'found' => the count the page says, 'results' => the posts it shows, in order). Null for
      * any other address, a spelling of one with a query string, a padded number, a shell the run's table doesn't name, a
      * batch past the last, or a run that isn't one: export mode then leaves the request to WordPress.
      *
      * /search/ is the theme's search page for an empty search that finds nothing (s empty). A shell is the search page
      * for the run's token: none finds nothing; form-K finds its stand-in number; count-N finds N; each shows the run's
-     * stand-in results. The rest are an export's only, once its crawl has said which posts it exported (the run's ids,
-     * newest first, and urls, their pages' addresses): batch N is the search page for an empty search showing the Nth
-     * twenty of those posts and saying it found as many; the index and the button are answered by export mode itself.
+     * stand-in results. The rest are an export's only. While it asks for the texts of the posts its crawl exported (the
+     * run's candidates, R23), texts/K.json is the Kth twenty of them. Once the index is made (the run's ids, newest first,
+     * urls, their pages' addresses, and index), batch N is the search page for an empty search showing the Nth twenty
+     * of those posts and saying it found as many; the index and the button are answered by export mode itself.
      *
      * @return array{kind: string, shell: string, s: string, found: int, results: list<int>}|null
      */
@@ -147,7 +155,12 @@ final class Search_Text
         if ($uri === '/search/') {
             return ['kind' => 'page'] + $nothing;
         }
-        $ids = $run['ids'] ?? null;
+        $candidates = $run['candidates'] ?? null;
+        if ($candidates !== null && preg_match(self::TEXTS_PATH, $uri, $m) === 1 && (int) $m[1] <= self::batches(count($candidates))) {
+            return ['kind' => 'texts', 'shell' => '', 's' => '', 'found' => 0,
+                'results' => array_slice($candidates, ((int) $m[1] - 1) * self::BATCH, self::BATCH)];
+        }
+        $ids = isset($run['index']) ? $run['ids'] : null;
         if ($ids !== null) {
             if ($uri === '/search/index.json') {
                 return ['kind' => 'index'] + $nothing;
@@ -207,15 +220,16 @@ final class Search_Text
 
     /**
      * The address a page saved at $file (a path in the export, as Paths::to_file() gives it) has on the static site,
-     * site-relative: its folder, for a folder's index.html. Null for a page saved under any other name: the index's urls
-     * end with a slash (lib/search.php), so such a page's post can't be one of its posts.
+     * site-relative (R24): its folder, for a folder's index.html; else the file itself (a .html permalink's page). Null
+     * for what is no such path.
      */
     public static function url_of(string $file): ?string
     {
         if ($file === 'index.html') {
             return '/';
         }
-        return str_ends_with($file, '/index.html') && !str_starts_with($file, '/') ? '/' . substr($file, 0, -strlen('index.html')) : null;
+        $url = '/' . (str_ends_with($file, '/index.html') ? substr($file, 0, -strlen('index.html')) : $file);
+        return $file !== '' && !str_starts_with($file, '/') && preg_match(self::URL, $url) === 1 ? $url : null;
     }
 
     /**
@@ -291,6 +305,46 @@ final class Search_Text
     }
 
     /**
+     * What export mode answered for the texts of the posts $chunk (R23: Search::print_texts()), read as data: a list of
+     * posts, each one of $chunk, in $chunk's order, at most once (a post no longer searchable is left out), with exactly
+     * its id, its date as WordPress keeps it, its three texts, and what its search result would hold that search may not
+     * show ('' or refused()'s words: words, digits and a few signs, never more than 100 characters, as the
+     * export's warning says them). Words saying why, when the answer is not that.
+     *
+     * @param list<int> $chunk
+     * @return list<array{id: int, date: string, title: string, excerpt: string, content: string, refused: string}>|string
+     */
+    public static function texts_answer(string $json, array $chunk): array|string
+    {
+        try {
+            $answer = json_decode($json, true, 4, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return 'it is not JSON';
+        }
+        if (!is_array($answer) || array_keys($answer) !== ['posts'] || !is_array($answer['posts']) || !array_is_list($answer['posts'])) {
+            return 'it is not a list of posts';
+        }
+        $keys = ['id', 'date', 'title', 'excerpt', 'content', 'refused'];
+        $at = 0;
+        foreach ($answer['posts'] as $post) {
+            if (!is_array($post) || array_keys($post) !== $keys || !is_int($post['id'])) {
+                return 'a post in it is not one';
+            }
+            $place = array_search($post['id'], $chunk, true);
+            if ($place === false || $place < $at) {
+                return 'it has a post that was not asked for, or out of order';
+            }
+            $at = $place + 1;
+            if (!is_string($post['date']) || preg_match(self::POST_DATE, $post['date']) !== 1
+                || !is_string($post['title']) || !is_string($post['excerpt']) || !is_string($post['content'])
+                || !is_string($post['refused']) || preg_match('/\A[A-Za-z0-9 :_.\/?\'-]{0,100}\z/D', $post['refused']) !== 1) {
+                return 'a post in it is not one';
+            }
+        }
+        return $answer['posts'];
+    }
+
+    /**
      * Whether $ids and $urls are an export's posts: a list of distinct ids, each above 0, and as many addresses, each a
      * site path (URL): they go into the index and the batches' queries.
      */
@@ -304,7 +358,41 @@ final class Search_Text
                 return false;
             }
         }
+        return count(array_unique($ids)) === count($ids) && count(array_unique($urls)) === count($urls);
+    }
+
+    /** Whether $ids is a list of distinct ids, each above 0. */
+    private static function ids_ok(mixed $ids): bool
+    {
+        if (!is_array($ids) || !array_is_list($ids)) {
+            return false;
+        }
+        foreach ($ids as $id) {
+            if (!is_int($id) || $id < 1) {
+                return false;
+            }
+        }
         return count(array_unique($ids)) === count($ids);
+    }
+
+    /**
+     * Whether $index is the index's content for the posts $ids at $urls (R23): one entry for each, in their order, with
+     * exactly its id, its url, the three texts and its date as WordPress keeps it.
+     */
+    private static function index_ok(mixed $index, array $ids, array $urls): bool
+    {
+        if (!is_array($index) || !array_is_list($index) || count($index) !== count($ids)) {
+            return false;
+        }
+        $keys = ['id', 'url', 'title', 'excerpt', 'content', 'date'];
+        foreach ($index as $i => $post) {
+            if (!is_array($post) || array_keys($post) !== $keys || $post['id'] !== $ids[$i] || $post['url'] !== $urls[$i]
+                || !is_string($post['title']) || !is_string($post['excerpt']) || !is_string($post['content'])
+                || !is_string($post['date']) || preg_match(self::POST_DATE, $post['date']) !== 1) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -319,10 +407,13 @@ final class Search_Text
             || !is_array($run['numbers'] ?? null)) {
             return false;
         }
-        if (array_key_exists('ids', $run) || array_key_exists('urls', $run)) {
-            if (!self::posts_ok($run['ids'] ?? null, $run['urls'] ?? null)) {
+        if (array_key_exists('ids', $run) || array_key_exists('urls', $run) || array_key_exists('index', $run)) {
+            if (!self::posts_ok($run['ids'] ?? null, $run['urls'] ?? null) || !self::index_ok($run['index'] ?? null, $run['ids'], $run['urls'])) {
                 return false;
             }
+        }
+        if (array_key_exists('candidates', $run) && !self::ids_ok($run['candidates'])) {
+            return false;
         }
         foreach ($run['table'] as $n => $name) {
             if (!is_string($name) || preg_match(self::SHELL, "/search/shell/$name.html", $m) !== 1) {

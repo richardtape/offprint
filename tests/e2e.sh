@@ -80,6 +80,8 @@ PRIVATE_ID=$(wp post create --post_title='Private post' --post_status=private --
 #   While the option e2e_probe_exits is set, WP-CLI ends (exit 5) as soon as a search run is written.
 #   While the option e2e_hidden_type is set, the post type e2e_note is registered: public (so searchable), with no
 #   archive, and left out of the sitemaps, so nothing links to its posts.
+#   An address at video.example.com is embedded as an oEmbed provider would (an iframe), with no network.
+#   While the option e2e_run_refused is set, WP-CLI reads the search run as there already, so it can't be added.
 # It also notes each publish request WordPress writes in /tmp/e2e-requests (in the container), so a
 # test can count them. @LOCAL@ is the local host.
 sed "s/@LOCAL@/$LOCAL/g" >"$E2E_WP_CONTENT/mu-plugins/zz-e2e-routes.php" <<'PHP'
@@ -130,6 +132,18 @@ if ( get_option( 'e2e_hidden_type' ) ) {
 	add_filter( 'wp_sitemaps_post_types', function ( $types ) {
 		unset( $types['e2e_note'] );
 		return $types;
+	} );
+}
+// Always: an oEmbed provider's answer for video.example.com, so an embed's iframe is made offline, as a provider's is.
+add_filter( 'pre_oembed_result', function ( $result, $url ) {
+	if ( is_string( $url ) && 0 === strpos( $url, 'https://video.example.com/' ) ) {
+		return '<iframe title="A video" src="https://video.example.com/embed/1" width="500" height="281"></iframe>';
+	}
+	return $result;
+}, 10, 2 );
+if ( get_option( 'e2e_run_refused' ) && defined( 'WP_CLI' ) ) {
+	add_filter( 'pre_option_offprint_search_run', function () {
+		return 'kept elsewhere';
 	} );
 }
 if ( get_option( 'e2e_nothing_searchable' ) ) {
@@ -797,9 +811,14 @@ check "search: a version has the same line"              contains "$SR_FORM" "$S
 check "search: ... once"                                 equals "$(printf '%s' "$SR_FORM" | grep -o 'offprint-search-noscript' | wc -l | tr -d ' ')" 1
 check "search: the none version holds the words, and no result" sh -c 'printf "%s" "$1" | grep -q "$2" && ! printf "%s" "$1" | grep -q offprint-search-result' _ "$SR_NONE" "$SR_TOKEN"
 check "search: the form-1 version holds the words, and results" sh -c 'printf "%s" "$1" | grep -q "$2" && printf "%s" "$1" | grep -q offprint-search-result-' _ "$SR_FORM" "$SR_TOKEN"
-check "search: a version the run has no shell for is WordPress's own search for those words" \
-  lacks "$(fetch /search/shell/form-0.html)" "$SR_NOSCRIPT"
+check "search: a version the run has no shell for is not the search page" lacks "$(fetch /search/shell/form-0.html)" "$SR_NOSCRIPT"
 check "search: /search/ with a query of its own is not the search page" lacks "$(fetch '/search/?s=x')" "$SR_NOSCRIPT"
+# R26: while a run exists, an address under /search/ is search's or a 404, never WordPress's own search for words read
+# from the address (search/(.+)/?$), which a link there would have the export save where a file of search's goes.
+for sr_path in /search/shell/form-0.html '/search/?s=x' /search/hello/ /search/index.json /search/batch/1.html /search/more.html /search/texts/1.json; do
+  check "search: while a run exists, $sr_path, none of its files yet, is a 404" equals "$(status_of "$SECRET" "$sr_path")" 404
+done
+check "search: control: without the export header, /search/hello/ is WordPress's own search" equals "$(status_of "" /search/hello/)" 200
 check "search: without the export header, /search/ has none of it" lacks "$(fetch_with "" /search/)" "$SR_NOSCRIPT"
 check "search: ... nor a version"                        lacks "$(fetch_with "" /search/shell/form-1.html)" offprint-search-result
 check "search: ... nor its line"                         lacks "$(fetch_with "" /search/shell/form-1.html)" "$SR_NOSCRIPT"
@@ -959,8 +978,83 @@ se_batch_ids() { sr_json "$1/search/index.json" 'implode(" ", array_column(array
 se_post() { sr_json "$1/search/index.json" 'array_column($j["posts"], null, "id")['"$2"']["'"$3"'"] ?? "(none)"'; }
 # se_none_of IDS MARKS: no id of IDS is among MARKS.
 se_none_of() { for id in $1; do case " $2 " in *" $id "*) return 1 ;; esac; done; }
+# se_inserted DIR [count]: each result marked in each batch, read as a browser builds it (both readings), held to the
+# Mac's rules for what search's script inserts (offprint_search_inserted_problems): one line for each problem; with
+# count, how many results were read.
+se_inserted() {
+  php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
+    $n = 0; $out = array();
+    foreach (glob($argv[2] . "/search/batch/*.html") as $f) {
+      $r = offprint_html_readings((string) file_get_contents($f));
+      foreach (array("plain", "scripting") as $k) {
+        $doc = $r[$k]["doc"] ?? null;
+        if (!$doc) { $out[] = basename($f) . ": no $k reading"; continue; }
+        foreach (offprint_search_marked($doc->body, OFFPRINT_SEARCH_MARK) as $id => $el) {
+          $n += $k === "plain" ? 1 : 0;
+          foreach (offprint_search_inserted_problems($el) as $p) { $out[] = basename($f) . " post $id: $p"; }
+        }
+      }
+    }
+    echo ($argv[3] ?? "") === "count" ? $n : implode("; ", $out);' "$PWD" "$1" "${2:-}"
+}
 # se_count DIR: how many posts the index holds (0 when there is no index to read).
 se_count() { local n; n=$(sr_json "$1/search/index.json" 'count($j["posts"])' 2>/dev/null); case $n in '' | *[!0-9]*) echo 0 ;; *) echo "$n" ;; esac; }
+
+# R22's reading of a result (Search::refused(), with WordPress's own HTML tag processor) refuses exactly what the Mac's
+# check of what search's script inserts refuses (lib/search.php, read as a browser builds it), on the Mac's own cases.
+cat >"$E2E_EXPORT/inserted.txt" <<'HTML'
+<ul><li class="a"><a href="/p/" title="x">T</a><img src="/i.png" alt=""></li></ul><p>on the on</p>
+<form role="search" method="get" action="/search/"><input type="search" name="s"><button>Go</button></form>
+<form action="/search/"><input name="s"></form>
+<FORM METHOD="GET" ACTION=" /search/ "><input name="s"></FORM>
+<svg><circle><animate attributeName="r" values="1;2"/></circle></svg>
+<a href="/javascript:x/">a</a><a href="https://example.com/?javascript:1">b</a><a href="#javascript:x">c</a>
+<figure class="wp-block-embed"><div class="wp-block-embed__wrapper">https://video.example.com/watch/1</div></figure>
+<template><script>x()</script><img src=x onerror=y()></template>
+<svg><a><set attributeName="href" to="/x/"/></a></svg>
+<svg><a><animate attributeName="xlink:href" values="/a/;/b/"/></a></svg>
+<svg><a><animate attributeName="x" values="1;javascript:x()"/></a></svg>
+<svg><animateMotion to="vbscript:x"/></svg>
+<svg><animateTransform attributeName="HREF" to="/x/"/></svg>
+<script>1</script>
+<svg><script>1</script></svg>
+<p onclick="x()">a</p>
+<img src="/a.png" ONERROR="x()">
+<svg onload="x()"></svg>
+<p onfoo="x">a</p>
+<iframe src="/a/"></iframe>
+<object data="/a"></object>
+<embed src="/a">
+<base href="https://example.com/">
+<meta http-equiv="refresh" content="0;url=/x/">
+<form method="post" action="/search/"><input name="s"></form>
+<form method="dialog" action="/search/"><input name="s"></form>
+<form action="/other/"><input name="s"></form>
+<form action="https://example.com/search/"><input name="s"></form>
+<form><input name="s"></form>
+<form action="/search/"><input name="q"></form>
+<svg><foreignObject><form action="/other/"></form></foreignObject></svg>
+<form action="/search/"><input name="s"><button formaction="/x/">a</button></form>
+<a href="javascript:x()">a</a>
+<a href="JaVaScRiPt:x()">a</a>
+<a href="  java&#9;script:x()">a</a>
+<a href="java&#10;script:x()">a</a>
+<a href="&#1;javascript:x()">a</a>
+<img src="vbscript:x">
+<form action="javascript:x()"></form>
+<svg><a xlink:href="javascript:x()"></a></svg>
+<button formaction="javascript:x()">a</button>
+HTML
+SE_WP_VERDICTS=$(wp eval 'foreach (file("/var/www/export/inserted.txt", FILE_IGNORE_NEW_LINES) as $html) { echo Offprint\Search::refused($html) === "" ? "ok" : "refused", "\n"; }')
+SE_MAC_VERDICTS=$(php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
+  foreach (file($argv[2], FILE_IGNORE_NEW_LINES) as $html) {
+    $doc = offprint_html_parse("<!doctype html><body><div id=\"offprint-part\">" . $html . "</div></body>");
+    echo offprint_search_inserted_problems($doc->getElementById("offprint-part")) === array() ? "ok" : "refused", "\n";
+  }' "$PWD" "$E2E_EXPORT/inserted.txt")
+check "search export: R22's reading of a result refuses exactly what the Mac's check refuses, case by case" equals "$SE_WP_VERDICTS" "$SE_MAC_VERDICTS"
+check "search export: control: it refuses some and passes some ($(printf '%s\n' "$SE_WP_VERDICTS" | sort | uniq -c | paste -sd' ' -))" \
+  equals "$(printf '%s\n' "$SE_WP_VERDICTS" | sort -u | paste -sd' ' -)" "ok refused"
+rm -f "$E2E_EXPORT/inserted.txt"
 
 # Twenty-five posts of one date (so their order is their ids', newest first), for a second batch; a post shown other
 # than it is stored (a block's entity, a comment in the markup, a shortcode, the rest after the more tag, a second page),
@@ -975,6 +1069,33 @@ SE_RENDERED=$(wp post create --post_title='Rendered post' --post_excerpt='An exc
 <p>Second page words</p>')
 SE_PLAIN=$(wp post create --post_title='Plain post' --post_status=publish --post_author=1 --porcelain \
   --post_content='<!-- wp:paragraph --><p>Words of a post with no excerpt of its own.</p><!-- /wp:paragraph -->')
+# R22: posts whose search result would carry what search's script may not insert. An embed (its iframe made by the
+# provider), a hand-written iframe and a hand-written form, each in a block: found, the block not rendered in search's
+# pages. A bare address on its own line of a classic post, which WordPress embeds: found, as the address. A script
+# written into a classic post, outside any block: left out of the search, with a warning naming it. (Made by the
+# admin, whose content may hold them.)
+SE_EMBED=$(wp post create --user=e2e-admin --post_title='Embed post' --post_status=publish --porcelain \
+  --post_content='<!-- wp:paragraph --><p>EMBEDWORDS</p><!-- /wp:paragraph -->
+<!-- wp:embed {"url":"https://video.example.com/watch/1","type":"video","providerNameSlug":"example"} -->
+<figure class="wp-block-embed is-type-video is-provider-example"><div class="wp-block-embed__wrapper">
+https://video.example.com/watch/1
+</div></figure>
+<!-- /wp:embed -->')
+SE_FRAME=$(wp post create --user=e2e-admin --post_title='Frame post' --post_status=publish --porcelain \
+  --post_content='<!-- wp:paragraph --><p>FRAMEWORDS</p><!-- /wp:paragraph -->
+<!-- wp:html --><iframe src="https://video.example.com/embed/2" title="x"></iframe><!-- /wp:html -->')
+SE_FORM=$(wp post create --user=e2e-admin --post_title='Form post' --post_status=publish --porcelain \
+  --post_content='<!-- wp:paragraph --><p>FORMWORDS</p><!-- /wp:paragraph -->
+<!-- wp:html --><form method="post" action="/somewhere/"><input name="a"><button>Send</button></form><!-- /wp:html -->')
+SE_BARE=$(wp post create --user=e2e-admin --post_title='Bare address post' --post_status=publish --porcelain \
+  --post_content='<p>BAREWORDS</p>
+
+https://video.example.com/watch/2
+')
+SE_SCRIPT=$(wp post create --user=e2e-admin --post_title='Script post' --post_status=publish --porcelain \
+  --post_content='<p>SCRIPTWORDS</p>
+<script>var e2eScriptPost = 1;</script>')
+SE_FIND=$(wp post list --post_type=page --name=find --field=ID)
 SE_LOCKED=$(wp post create --post_title='Locked' --post_password=secret --post_status=publish --post_author=1 --porcelain)
 wp option update e2e_hidden_type 1 >/dev/null
 wp rewrite flush >/dev/null
@@ -982,7 +1103,7 @@ SE_NOTE=$(wp post create --post_type=e2e_note --post_title='Unlinked note' --pos
   --post_content='<!-- wp:paragraph --><p>UNLINKED-NOTE</p><!-- /wp:paragraph -->')
 check "search export: control: the unlinked note is a page WordPress serves" contains "$(fetch_with "" /note/unlinked-note/)" UNLINKED-NOTE
 check "search export: control: ... of a type WordPress's search covers" equals "$(wp eval 'echo in_array("e2e_note", get_post_types(array("exclude_from_search" => false)), true) ? "searchable" : "not";')" searchable
-SE_NEVER="$SE_LOCKED $DRAFT_ID $PRIVATE_ID $IN_POST_ID $SE_NOTE"
+SE_NEVER="$SE_LOCKED $DRAFT_ID $PRIVATE_ID $IN_POST_ID $SE_NOTE $SE_SCRIPT $SE_FIND"
 
 se_export search-on on
 printf '%s\n' "$EXPORT_OUT" | grep -v '^Warning: a form posting' | sed 's/^/    /'
@@ -1012,7 +1133,7 @@ SE_IDS=$(se_ids "$SE")
 # Every published post of a type WordPress's search covers (post_type any: never an attachment), less the one with a
 # password and the unlinked note.
 SE_WANT=$(wp post list --post_type=any --post_status=publish --field=ID --posts_per_page=-1 | sort -n | paste -sd' ' -)
-SE_WANT=$(for id in $SE_WANT; do case " $SE_LOCKED $SE_NOTE " in (*" $id "*) ;; (*) echo "$id" ;; esac; done | sort -n | paste -sd' ' -)
+SE_WANT=$(for id in $SE_WANT; do case " $SE_LOCKED $SE_NOTE $SE_SCRIPT $SE_FIND " in (*" $id "*) ;; (*) echo "$id" ;; esac; done | sort -n | paste -sd' ' -)
 check "search export: the index holds every published searchable post whose page was exported" \
   equals "$(printf '%s\n' $SE_IDS | sort -n | paste -sd' ' -)" "$SE_WANT"
 check "search export: ... and none with a password, no draft, private post, attachment or unlinked post" se_none_of "$SE_NEVER" "$SE_IDS"
@@ -1050,6 +1171,29 @@ check "search export: the button: a core Button block, rendered by WordPress, a 
   grep -qF '<button type="button" class="wp-block-button__link wp-element-button">Show more results</button>' "$SE/search/more.html"
 check "search export: ... in the Buttons block"           grep -q 'class="wp-block-buttons' "$SE/search/more.html"
 check "search export: no file says $LOCAL"              never_says "$SE" "$LOCAL_RE"
+# R22.
+SE_INSERTED=$(se_inserted "$SE")
+check "search export: every result in every batch passes the Mac's check of what search's script inserts ($SE_INSERTED)" equals "$SE_INSERTED" ""
+check "search export: control: the check reads the results" test "$(se_inserted "$SE" count)" -ge "$SE_N"
+for se_id in "$SE_EMBED" "$SE_FRAME" "$SE_FORM" "$SE_BARE"; do
+  check "search export: post $se_id, whose own page holds an embed, a frame or a form, is found" contains " $SE_IDS " " $se_id "
+done
+check "search export: ... by its words"                   contains "$(se_post "$SE" "$SE_EMBED" content)" EMBEDWORDS
+check "search export: control: the embed's own page has its iframe, made by the provider" grep -q 'video.example.com/embed/1' "$SE/embed-post/index.html"
+check "search export: control: the hand-written frame and form are on their own pages" \
+  sh -c 'grep -q "video.example.com/embed/2" "$1/frame-post/index.html" && grep -q "action=\"/somewhere/\"" "$1/form-post/index.html"' _ "$SE"
+check "search export: control: so is the bare address's embed"  grep -q 'video.example.com/embed/1' "$SE/bare-address-post/index.html"
+check "search export: no batch holds an iframe, a form that posts, or a script of a post's" \
+  sh -c '! grep -lE "<iframe|action=\"/somewhere/\"|e2eScriptPost" "$1"/search/batch/*.html "$1"/search/shell/*.html' _ "$SE"
+check "search export: the embed's address shows in its result, as WordPress prints it with no embed" \
+  grep -q 'https://video.example.com/watch/1' "$SE/search/batch/$(se_post "$SE" "$SE_EMBED" batch).html"
+check "search export: ... and the bare address too"         grep -q 'https://video.example.com/watch/2' "$SE/search/batch/$(se_post "$SE" "$SE_BARE" batch).html"
+check "search export: control: the post with a script has its page, script and all" grep -q e2eScriptPost "$SE/script-post/index.html"
+check "search export: the post with a script is left out, and the export says so" \
+  contains "$EXPORT_OUT" "Warning: $PUBLIC/script-post/ is left out of the site's search: its search result would hold a script element, which search can't show."
+check "search export: ... and so is Find, whose own form is written into the page" \
+  contains "$EXPORT_OUT" "Warning: $PUBLIC/find/ is left out of the site's search: its search result would hold a form that does not send s by GET to /search/, which search can't show."
+check "search export: ... no other post is"                 equals "$(printf '%s\n' "$EXPORT_OUT" | grep -c "is left out of the site's search")" 2
 # The probe, as a publish runs it before each export, still works after one.
 sr_probe probe-after-export
 check "search export: the probe still works after it"    equals "$SR_STATUS" 0
@@ -1097,6 +1241,54 @@ check "search export: ... saying which, and what to do" \
 check "search export: ... and leaves no run"              sr_no_run
 wp post delete "$SE_CLASH" --force >/dev/null
 
+# WordPress refuses the run (it reads one as there already): the export stops before it starts, saying so.
+wp option update e2e_run_refused 1 >/dev/null
+se_export search-refused on
+check "search export: a run WordPress doesn't keep stops the export (1)" equals "$EXPORT_STATUS" 1
+check "search export: ... saying so"                     contains "$EXPORT_OUT" "Error: Search can't be made: WordPress did not keep its run (the option offprint_search_run)."
+check "search export: ... before it starts"              test ! -e "$SE"
+wp option delete e2e_run_refused >/dev/null
+
+# Which posts' own pages were exported (Search::exported()), asked of WordPress with the pages an export saved: a post
+# whose permalink has a query (plain permalinks, ?p=N, whose path is the home page's; a language's ?lang=) is no page of
+# its own, nor is a post whose permalink is another post's page (WordPress reads that address as the other's).
+se_exported() {
+  wp eval '$id = '"$1"'; $kind = "'"$2"'";
+    add_filter("post_link", function ($link, $post) use ($id, $kind) {
+      if ((int) $post->ID !== $id) { return $link; }
+      return $kind === "plain" ? home_url("/?p=" . $id) : ($kind === "lang" ? $link . "?lang=en" : ($kind === "other" ? home_url("/hello-static/") : $link));
+    }, 10, 2);
+    $e = Offprint\Search::exported(array("index.html", "hello-static/index.html", "plain-post/index.html"));
+    echo implode(" ", array_map(fn ($i, $u) => "$i:$u", $e["ids"], $e["urls"]));'
+}
+SE_E=$(se_exported "$SE_PLAIN" none)
+check "search exported: control: each post whose page was saved, at its page's address ($SE_E)" \
+  equals "$SE_E" "$SE_PLAIN:/plain-post/ $HELLO_ID:/hello-static/"
+check "search exported: a plain permalink (?p=N) is no page of its own" equals "$(se_exported "$SE_PLAIN" plain)" "$HELLO_ID:/hello-static/"
+check "search exported: nor one with a query (?lang=)"   equals "$(se_exported "$SE_PLAIN" lang)" "$HELLO_ID:/hello-static/"
+check "search exported: nor another post's page"         equals "$(se_exported "$SE_PLAIN" other)" "$HELLO_ID:/hello-static/"
+
+# A static front page and a posts page: the front page is a post found at /, by its own words; the posts page's
+# address is the list of the newest posts (WordPress reads it as no page of its own), so it is not one of search's.
+SE_FRONT=$(wp post create --post_type=page --post_title='Front' --post_name=front --post_status=publish --post_author=1 --porcelain \
+  --post_content='<!-- wp:paragraph --><p>FRONTWORDS</p><!-- /wp:paragraph -->')
+SE_BLOG=$(wp post create --post_type=page --post_title='Blog' --post_name=blog --post_status=publish --post_author=1 --porcelain \
+  --post_content='<!-- wp:paragraph --><p>BLOGPAGEWORDS</p><!-- /wp:paragraph -->')
+wp option update show_on_front page >/dev/null; wp option update page_on_front "$SE_FRONT" >/dev/null; wp option update page_for_posts "$SE_BLOG" >/dev/null
+se_export search-front on
+check "search export, a static front page: exits 0"      equals "$EXPORT_STATUS" 0
+[ "$EXPORT_STATUS" = 0 ] || printf '%s\n' "$EXPORT_OUT" | grep '^Error' | head -8 | sed 's/^/    /'
+check "search export, a static front page: it is found, at /" equals "$(se_post "$SE" "$SE_FRONT" url)" /
+check "search export, a static front page: ... by its own words" contains "$(se_post "$SE" "$SE_FRONT" content)" FRONTWORDS
+check "search export, a static front page: control: the posts page is exported" test -s "$SE/blog/index.html"
+check "search export, a static front page: the posts page is not one of search's posts" lacks " $(se_ids "$SE") " " $SE_BLOG "
+check "search export, a static front page: no post's words are another's" \
+  equals "$(sr_json "$SE/search/index.json" 'count(array_filter($j["posts"], fn ($p) => str_contains($p["content"], "BLOGPAGEWORDS") || ($p["id"] !== '"$SE_FRONT"' && str_contains($p["content"], "FRONTWORDS"))))')" 0
+SE_PROBLEMS=$(se_problems "$SE")
+check "search export, a static front page: the Mac's check of the index finds nothing ($SE_PROBLEMS)" equals "$SE_PROBLEMS" ""
+wp option update show_on_front posts >/dev/null; wp option update page_on_front 0 >/dev/null; wp option update page_for_posts 0 >/dev/null
+wp post delete "$SE_FRONT" "$SE_BLOG" --force >/dev/null
+
 # A classic theme: the same files, each batch its posts, marked.
 wp theme activate twentytwentyone >/dev/null
 se_export search-on-classic on
@@ -1110,12 +1302,14 @@ n=1; while [ "$n" -le "$SE_B" ]; do
   check "search export, twentytwentyone: batch $n shows its posts of the index, marked, in order" equals "$(sr_marks "$SE/search/batch/$n.html")" "$(se_batch_ids "$SE" "$n")"
   n=$((n + 1))
 done
+SE_INSERTED=$(se_inserted "$SE")
+check "search export, twentytwentyone: every result in every batch passes the Mac's check of what search's script inserts ($SE_INSERTED)" equals "$SE_INSERTED" ""
 check "search export, twentytwentyone: the stand-ins are the first two posts exported" \
   equals "$(sr_marks "$SE/search/shell/form-1.html")" "$(se_ids "$SE" | tr ' ' '\n' | head -2 | paste -sd' ' -)"
 wp theme activate twentytwentyfive >/dev/null
 
 # shellcheck disable=SC2086 # lists of ids
-wp post delete $SE_SAME_DATE "$SE_RENDERED" "$SE_PLAIN" "$SE_LOCKED" "$SE_NOTE" --force >/dev/null
+wp post delete $SE_SAME_DATE "$SE_RENDERED" "$SE_PLAIN" "$SE_LOCKED" "$SE_NOTE" "$SE_EMBED" "$SE_FRAME" "$SE_FORM" "$SE_BARE" "$SE_SCRIPT" --force >/dev/null
 wp option delete e2e_hidden_type >/dev/null
 wp rewrite flush >/dev/null
 

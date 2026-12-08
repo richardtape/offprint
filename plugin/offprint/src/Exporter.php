@@ -255,10 +255,10 @@ final class Exporter
         // "Of the addresses this export queued": the count covers the whole run, so it can be more than the "still to
         // fetch" beside it in the cap's error, and must not read as a part of that number.
         return sprintf(
-            ' Of the addresses this export queued, %d %s of paginated Query Loops, on %s: a loop in a template every'
-            . ' post uses gives every post its own.',
+            ' Of the addresses this export queued, %d %s, on %s: a loop in a template every post uses gives every post'
+            . ' its own.',
             $queued,
-            $queued === 1 ? 'was a version' : 'were versions',
+            $queued === 1 ? 'was a version of a paginated Query Loop' : 'were versions of paginated Query Loops',
             self::count_of(count($this->versions), 'page')
         );
     }

@@ -727,6 +727,22 @@ final class ExporterTest extends TestCase
         return $routes;
     }
 
+    public function test_the_request_ceiling_counts_one_version_in_the_singular(): void
+    {
+        // The 404 probe, /, /a/ (which queues its one version), /b/: the cap of 4 stops with /c/ and the version left.
+        $report = $this->export(
+            self::loop_versions('/a/', 'query-1-page', [2])
+            + ['/' => self::page('<a href="/a/">a</a><a href="/b/">b</a><a href="/c/">c</a>'),
+               '/b/' => self::page('<p>b</p>'), '/c/' => self::page('<p>c</p>')],
+            ['/'],
+            4
+        );
+        $this->assertStringEndsWith(
+            ' Of the addresses this export queued, 1 was a version of a paginated Query Loop, on 1 page: a loop in a template every post uses gives every post its own.',
+            $report->errors[0]
+        );
+    }
+
     public function test_a_page_with_100_versions_exports_them_all(): void
     {
         $report = $this->export(self::loop_versions('/loops/', 'query-1-page', range(2, 101)) + ['/' => self::page('<a href="/loops/">l</a>')]);

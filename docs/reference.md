@@ -993,8 +993,8 @@ the lists a page builder makes, are not covered. The site builder Offprint is fo
 - **A paginated loop in a template** (a single post's, say) gives every page that uses the template versions of its
   own: 500 posts, each with a loop of three pages, are 1,000 more pages to export. The publish's warnings say how many
   pages were saved as versions of paginated Query Loops, and on how many pages; an export stops at 20,000 requests,
-  and its error then says how many of the addresses queued were versions. Put such a loop on one page instead, take
-  its Pagination block away, or show more posts to a page.
+  and its error then says how many of the addresses the export queued were versions. Put such a loop on one page
+  instead, take its Pagination block away, or show more posts to a page.
 - **A path form that is also something of WordPress's own** (a category whose slug is a page number, a page slugged
   `query-1-page`, a custom post type's route) fails the publish: "ADDRESS is both a page of a paginated Query Loop on
   PAGE and an address of WordPress's own; rename one". Rename the object or the loop's page. The check asks

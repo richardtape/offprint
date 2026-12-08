@@ -52,6 +52,10 @@ lib/html.php                  a page read as a browser builds it, by PHP 8.4's o
                               one that runs scripts and as one that doesn't; what a finished tree can't show, found by
                               parsing again with markers (they locate, the parser decides); a file read as XML; what
                               the two check-site scripts and check-live-page.php read a page with
+lib/search.php                the Mac's reading of search's files before they are trusted: the region of a search
+                              page's version (what differs from the empty page, by one rule region.js shares), the
+                              marked results, whether a probe folder can be read (and why not, in words for the owner),
+                              the index's shape, and what a part the script inserts may not hold; no WordPress function
 lib/notify.sh                 how the owner is told what a fetch brought: a fixed list of channels (macos, the one),
                               each handed the site's name and two counts (comments, forms) and nothing else
 lib/pigeonhole.php            one opened submission checked (exact size, keys, types, lengths, its time), and sorted
@@ -284,7 +288,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1149 tests
+composer install && vendor/bin/phpunit      # 1303 tests
 node --test tests/*.test.js                 # 160 tests
 bash tests/check-site.test.sh               # 815
 bash tests/new.test.sh                      # 381

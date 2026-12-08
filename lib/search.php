@@ -1,0 +1,537 @@
+<?php
+/**
+ * The Mac's reading of search's files before anything of them is trusted: whether the theme's search page can be read
+ * as "an empty page, and a shell for each kind of search" (the part that differs, the region, which a script in the
+ * visitor's browser swaps), the shape of search/index.json, and what a part the script inserts may not hold. Required by
+ * bin/publish's probe and bin/check-site-search.php. No WordPress function is used, so this is unit-tested
+ * (tests/php/SearchTest.php, on tests/fixtures/search/, whose expected.json plugin/offprint/search/region.js's tests
+ * read as well).
+ *
+ * Pages are read as every page is, by lib/html.php (PHP 8.4's own HTML parser). Nothing here reads markup by hand: the
+ * parser decides what a tree is, and these functions compare trees.
+ *
+ * The region rule (one definition; region.js implements the same, on the same fixtures):
+ *   Compare the page's and the shell's body, ignoring its own attributes (and html's, and the head: WordPress's body
+ *   class differs between "no results" and "results" on every shell). Two nodes are equal when they are the same kind;
+ *   text and comments by their data; elements by name, the same attributes with the same values (order ignored) and equal
+ *   child node lists. Starting at body: when every child pair is equal there is no difference, so no region. Else, when
+ *   both child lists are as long, exactly one pair differs, and that pair is two elements of the same name and
+ *   attributes, descend into it and repeat; otherwise the element now at is the region. The region's path is its
+ *   element-child indexes (elements only) from body, the same in both pages by construction.
+ */
+
+declare(strict_types=1);
+
+/** The most bytes of any one file of a probe folder that is read (an honest theme's page is far smaller). */
+const OFFPRINT_SEARCH_MAX_FILE = 8388608;
+/** The most problems an index is reported to have (the rest are counted, never listed one by one). */
+const OFFPRINT_SEARCH_MAX_PROBLEMS = 20;
+/** The marker classes the plugin puts on a result: offprint-search-result, and offprint-search-result-ID. */
+const OFFPRINT_SEARCH_MARK = 'offprint-search-result';
+/** The most posts in a batch (WordPress's date order; the index's `batch` of the post at position i is i/20 + 1). */
+const OFFPRINT_SEARCH_BATCH = 20;
+/** A stand-in count's range: 987654300..987654399 (a form's number, which no site has that many posts to reach). */
+const OFFPRINT_SEARCH_NUMBER_MIN = 987654300;
+const OFFPRINT_SEARCH_NUMBER_MAX = 987654399;
+
+/** The attributes of an element, 'namespace|name' => value (order never matters). */
+function offprint_search_attrs( Dom\Element $el ): array {
+	$out = array();
+	foreach ( $el->attributes as $attr ) {
+		$out[ ( $attr->namespaceURI ?? '' ) . '|' . $attr->nodeName ] = $attr->value;
+	}
+	ksort( $out );
+	return $out;
+}
+
+/** Whether two elements are of one name (and namespace) with the same attributes: what descending into a pair needs. */
+function offprint_search_same_shell( Dom\Element $a, Dom\Element $b ): bool {
+	return $a->localName === $b->localName && $a->namespaceURI === $b->namespaceURI
+		&& offprint_search_attrs( $a ) === offprint_search_attrs( $b );
+}
+
+/**
+ * Whether two nodes are equal by the region rule. No recursion (a page can nest deeply): a stack of pairs. A template's
+ * content is out of childNodes in PHP, as in a browser, so it is never compared, here or in region.js.
+ */
+function offprint_search_equal( Dom\Node $a, Dom\Node $b ): bool {
+	$stack = array( array( $a, $b ) );
+	while ( array() !== $stack ) {
+		[ $x, $y ] = array_pop( $stack );
+		if ( $x->nodeType !== $y->nodeType ) {
+			return false;
+		}
+		if ( $x instanceof Dom\Element ) {
+			if ( ! offprint_search_same_shell( $x, $y ) || $x->childNodes->length !== $y->childNodes->length ) {
+				return false;
+			}
+			for ( $i = 0, $n = $x->childNodes->length; $i < $n; $i++ ) {
+				$stack[] = array( $x->childNodes->item( $i ), $y->childNodes->item( $i ) );
+			}
+		} elseif ( $x instanceof Dom\CharacterData ) {
+			if ( $x->data !== $y->data ) {
+				return false;
+			}
+		} elseif ( $x->nodeName !== $y->nodeName || $x->nodeValue !== $y->nodeValue ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/** The index among $parent's element children (elements only) of the child at node position $at. */
+function offprint_search_element_index( Dom\Element $parent, int $at ): int {
+	$k = 0;
+	for ( $i = 0; $i < $at; $i++ ) {
+		if ( $parent->childNodes->item( $i ) instanceof Dom\Element ) {
+			$k++;
+		}
+	}
+	return $k;
+}
+
+/**
+ * The region of a shell against the empty page (the rule in this file's header): array( 'path' => int[], 'page' =>
+ * element, 'shell' => element ), or null when the two bodies are equal. It stops a theme whose two pages can't be told
+ * apart from being swapped by a script that would then change nothing, and a script from swapping what isn't the
+ * search's own part, because the region is only what differs and a shell it can't be found in is refused by the caller.
+ */
+function offprint_search_region( Dom\HTMLDocument $page, Dom\HTMLDocument $shell ): ?array {
+	$a = $page->body;
+	$b = $shell->body;
+	if ( null === $a || null === $b ) {
+		return null;
+	}
+	$path = array();
+	$first = true;
+	while ( true ) {
+		$n = $a->childNodes->length;
+		if ( $n === $b->childNodes->length ) {
+			$differ = array();
+			for ( $i = 0; $i < $n && count( $differ ) < 2; $i++ ) {
+				if ( ! offprint_search_equal( $a->childNodes->item( $i ), $b->childNodes->item( $i ) ) ) {
+					$differ[] = $i;
+				}
+			}
+			if ( array() === $differ ) {
+				// Equal children: at the body there is no difference at all; below it can't happen (it was descended
+				// into because it differed), and if it did, there is nothing to swap.
+				return $first ? null : array( 'path' => $path, 'page' => $a, 'shell' => $b );
+			}
+			if ( 1 === count( $differ ) ) {
+				$x = $a->childNodes->item( $differ[0] );
+				$y = $b->childNodes->item( $differ[0] );
+				if ( $x instanceof Dom\Element && $y instanceof Dom\Element && offprint_search_same_shell( $x, $y ) ) {
+					$path[] = offprint_search_element_index( $a, $differ[0] );
+					$a = $x;
+					$b = $y;
+					$first = false;
+					continue;
+				}
+			}
+		}
+		return array( 'path' => $path, 'page' => $a, 'shell' => $b );
+	}
+}
+
+/**
+ * Each element under $root (itself too) whose class list holds $mark, as list of array( 'el' => element, 'id' => int|null
+ * ): the id of its `{$mark}-ID` class (ID digits, no leading zero, so a whole positive number), null when it has none
+ * (or more than one, or one that is not whole). Case counts: a class is a case-sensitive token. It lets a caller refuse
+ * a result that is marked and can't be told apart.
+ */
+function offprint_search_mark_elements( Dom\Element $root, string $mark ): array {
+	$out = array();
+	$check = static function ( Dom\Element $el ) use ( $mark, &$out ): void {
+		$tokens = preg_split( '/[\t\n\f\r ]+/', offprint_html_attr( $el, 'class' ), -1, PREG_SPLIT_NO_EMPTY );
+		if ( false === $tokens || ! in_array( $mark, $tokens, true ) ) {
+			return;
+		}
+		$ids = array();
+		foreach ( $tokens as $t ) {
+			if ( 1 === preg_match( '/\A' . preg_quote( $mark, '/' ) . '-([1-9][0-9]{0,17})\z/D', $t, $m ) ) {
+				$ids[ $m[1] ] = true;
+			}
+		}
+		$out[] = array( 'el' => $el, 'id' => 1 === count( $ids ) ? (int) array_key_first( $ids ) : null );
+	};
+	$check( $root );
+	foreach ( offprint_html_nodes( $root ) as $node ) {
+		if ( $node instanceof Dom\Element ) {
+			$check( $node );
+		}
+	}
+	return $out;
+}
+
+/** Post id => element of each result marked with $mark and a whole id (the first when an id is repeated). */
+function offprint_search_marked( Dom\Element $root, string $mark ): array {
+	$out = array();
+	foreach ( offprint_search_mark_elements( $root, $mark ) as $found ) {
+		if ( null !== $found['id'] && ! isset( $out[ $found['id'] ] ) ) {
+			$out[ $found['id'] ] = $found['el'];
+		}
+	}
+	return $out;
+}
+
+/**
+ * Problems in a plural table and its stand-in numbers (a probe's and an index's share them): 200 entries, one for each
+ * count 0..199, each naming a shell. It stops a table that sends a count to a file that isn't there, or to a name that
+ * is a path (names go into addresses), and a number that could be a real post count.
+ */
+function offprint_search_table_problems( mixed $table, mixed $numbers ): array {
+	$p = array();
+	if ( ! is_array( $table ) || ! array_is_list( $table ) || 200 !== count( $table ) ) {
+		return array( 'the table is not a list of 200 names' );
+	}
+	if ( ! is_array( $numbers ) ) {
+		return array( 'numbers is not an object' );
+	}
+	$used = array();
+	foreach ( $numbers as $name => $n ) {
+		$name = (string) $name;
+		if ( 1 !== preg_match( '/\Aform-(0|[1-9][0-9]{0,2})\z/D', $name ) ) {
+			$p[] = 'numbers holds a name that is not a form';
+		} elseif ( ! is_int( $n ) || $n < OFFPRINT_SEARCH_NUMBER_MIN || $n > OFFPRINT_SEARCH_NUMBER_MAX ) {
+			$p[] = 'numbers has a number that is not a stand-in (987654300 to 987654399)';
+		}
+	}
+	foreach ( $table as $i => $name ) {
+		if ( ! is_string( $name ) ) {
+			$p[] = "the table's entry $i is not a name";
+		} elseif ( 0 === $i ) {
+			if ( 'none' !== $name ) {
+				$p[] = 'the table\'s first entry is not none';
+			}
+		} elseif ( 1 === preg_match( '/\Acount-([1-9][0-9]?)\z/D', $name, $m ) ) {
+			if ( (int) $m[1] !== $i ) {
+				$p[] = "the table's entry $i is a count that is not its own";
+			}
+		} elseif ( 1 === preg_match( '/\Aform-(0|[1-9][0-9]{0,2})\z/D', $name ) ) {
+			if ( ! array_key_exists( $name, $numbers ) ) {
+				$p[] = "the table's entry $i is a form with no number in numbers";
+			}
+			$used[ $name ] = true;
+		} else {
+			$p[] = "the table's entry $i is not a shell's name";
+		}
+	}
+	foreach ( array_keys( $numbers ) as $name ) {
+		if ( ! isset( $used[ (string) $name ] ) ) {
+			$p[] = 'numbers has a form that no entry of the table uses';
+			break;
+		}
+	}
+	return array_values( array_unique( array_slice( $p, 0, OFFPRINT_SEARCH_MAX_PROBLEMS ) ) );
+}
+
+/** json_decode of $json as an object (array), or null when it isn't one; depth is limited, so nesting can't be a weapon. */
+function offprint_search_object( string $json ): ?array {
+	try {
+		$v = json_decode( $json, true, 8, JSON_THROW_ON_ERROR );
+	} catch ( JsonException ) {
+		return null;
+	}
+	// An object, not a list: JSON's {} and [] both decode to arrays; a list is told by its keys.
+	return is_array( $v ) && ( array() === $v ? '{}' === trim( $json ) || 1 === preg_match( '/\A\s*\{\s*\}\s*\z/', $json ) : ! array_is_list( $v ) ) ? $v : null;
+}
+
+/**
+ * The problems of the index's shape (R12), within $max_bytes. $exported is the export's page addresses (site-relative
+ * paths). Each problem is one short line that names a key or a post's place, never a value (the index holds the site's
+ * text). It stops a script from reading an index whose table sends a count to a shell that doesn't exist, whose posts
+ * link to a page the site doesn't have, or whose batch isn't where the batches put it; and a huge or deep file from being
+ * parsed at all. It does not look for files (bin/check-site-search.php does).
+ */
+function offprint_search_index_problems( string $json, array $exported, int $max_bytes ): array {
+	if ( strlen( $json ) > $max_bytes ) {
+		return array( 'the index is ' . strlen( $json ) . " bytes, over the $max_bytes allowed" );
+	}
+	$ix = offprint_search_object( $json );
+	if ( null === $ix ) {
+		return array( 'the index is not a JSON object' );
+	}
+	$keys = array( 'v', 'token', 'numbers', 'thousands', 'table', 'pageSize', 'stopwords', 'posts' );
+	$p = array();
+	foreach ( $keys as $k ) {
+		if ( ! array_key_exists( $k, $ix ) ) {
+			$p[] = "the index has no key $k";
+		}
+	}
+	$extra = count( array_diff( array_map( 'strval', array_keys( $ix ) ), $keys ) );
+	if ( $extra > 0 ) {
+		$p[] = "the index has $extra key" . ( 1 === $extra ? '' : 's' ) . ' that it should not have';
+	}
+	if ( array_key_exists( 'v', $ix ) && 1 !== $ix['v'] ) {
+		$p[] = 'v is not 1';
+	}
+	if ( array_key_exists( 'token', $ix ) && ( ! is_string( $ix['token'] ) || 1 !== preg_match( '/\A[0-9a-f]{24}\z/D', $ix['token'] ) ) ) {
+		$p[] = 'token is not 24 lowercase hex digits';
+	}
+	if ( array_key_exists( 'thousands', $ix ) && ( ! is_string( $ix['thousands'] ) || strlen( $ix['thousands'] ) > 8 ) ) {
+		$p[] = 'thousands is not a string of at most 8 bytes';
+	}
+	if ( array_key_exists( 'pageSize', $ix ) && ( ! is_int( $ix['pageSize'] ) || $ix['pageSize'] < 1 ) ) {
+		$p[] = 'pageSize is not a whole number of at least 1';
+	}
+	if ( array_key_exists( 'stopwords', $ix ) ) {
+		$ok = is_array( $ix['stopwords'] ) && array_is_list( $ix['stopwords'] );
+		if ( $ok ) {
+			foreach ( $ix['stopwords'] as $w ) {
+				$ok = $ok && is_string( $w );
+			}
+		}
+		if ( ! $ok ) {
+			$p[] = 'stopwords is not a list of strings';
+		}
+	}
+	if ( array_key_exists( 'table', $ix ) && array_key_exists( 'numbers', $ix ) ) {
+		$p = array_merge( $p, offprint_search_table_problems( $ix['table'], $ix['numbers'] ) );
+	}
+	if ( array_key_exists( 'posts', $ix ) ) {
+		$p = array_merge( $p, offprint_search_posts_problems( $ix['posts'], $exported ) );
+	}
+	$n = count( $p );
+	$p = array_slice( $p, 0, OFFPRINT_SEARCH_MAX_PROBLEMS );
+	if ( $n > OFFPRINT_SEARCH_MAX_PROBLEMS ) {
+		$p[] = 'and ' . ( $n - OFFPRINT_SEARCH_MAX_PROBLEMS ) . ' more';
+	}
+	return $p;
+}
+
+/** The problems of the index's posts: keys, types, ids, addresses, dates, and batches (position i is in batch i/20 + 1). */
+function offprint_search_posts_problems( mixed $posts, array $exported ): array {
+	if ( ! is_array( $posts ) || ! array_is_list( $posts ) ) {
+		return array( 'posts is not a list' );
+	}
+	$keys = array( 'id', 'url', 'title', 'excerpt', 'content', 'date', 'batch' );
+	$known = array_fill_keys( array_map( 'strval', $exported ), true );
+	$seen = array();
+	$p = array();
+	foreach ( $posts as $i => $post ) {
+		$at = 'post ' . ( $i + 1 );
+		if ( ! is_array( $post ) || array_is_list( $post ) && array() !== $post ) {
+			$p[] = "$at is not an object";
+			continue;
+		}
+		$have = array_map( 'strval', array_keys( $post ) );
+		sort( $have );
+		$want = $keys;
+		sort( $want );
+		if ( $have !== $want ) {
+			$p[] = "$at has not exactly the keys it should";
+			continue;
+		}
+		if ( ! is_int( $post['id'] ) || $post['id'] < 1 ) {
+			$p[] = "$at has an id that is not a positive whole number";
+		} elseif ( isset( $seen[ $post['id'] ] ) ) {
+			$p[] = "$at has an id that is used twice";
+		} else {
+			$seen[ $post['id'] ] = true;
+		}
+		foreach ( array( 'title', 'excerpt', 'content' ) as $k ) {
+			if ( ! is_string( $post[ $k ] ) ) {
+				$p[] = "$at has a $k that is not text";
+			}
+		}
+		$url = $post['url'];
+		if ( ! is_string( $url ) || '/' !== substr( $url, 0, 1 ) || '/' !== substr( $url, -1 ) || str_starts_with( $url, '//' ) ) {
+			$p[] = "$at has a url that is not a site path starting and ending with /";
+		} elseif ( ! isset( $known[ $url ] ) ) {
+			$p[] = "$at has a url that is not a page the export made (exported)";
+		}
+		$date = $post['date'];
+		if ( ! is_string( $date ) || 1 !== preg_match( '/\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\z/D', $date, $m )
+			|| ! checkdate( (int) $m[2], (int) $m[3], (int) $m[1] ) ) {
+			$p[] = "$at has a date that is not YYYY-MM-DDTHH:MM:SS";
+		}
+		if ( ! is_int( $post['batch'] ) || $post['batch'] !== intdiv( $i, OFFPRINT_SEARCH_BATCH ) + 1 ) {
+			$p[] = "$at has a batch that is not the one its place gives";
+		}
+	}
+	return $p;
+}
+
+/**
+ * What a part the script inserts into a page may not hold, one short line each (names of elements and attributes only,
+ * never the page's words): a script element of any namespace, an attribute starting `on` (an event handler runs when
+ * inserted; an imported script element doesn't, but is refused anyway), a frame, a base (it moves every address), a
+ * meta with http-equiv (a refresh), a form that doesn't send `s` by GET to /search/, a formaction, and a javascript: or
+ * vbscript: address in href, src, action, formaction or xlink:href (read as a browser reads a scheme).
+ */
+function offprint_search_inserted_problems( Dom\Element $root ): array {
+	$p = array();
+	$nodes = array( $root );
+	foreach ( offprint_html_nodes( $root ) as $node ) {
+		if ( $node instanceof Dom\Element ) {
+			$nodes[] = $node;
+		}
+	}
+	foreach ( $nodes as $el ) {
+		$name = strtolower( $el->localName );
+		if ( 'script' === $name ) {
+			$p[] = 'a script element';
+		} elseif ( in_array( $name, array( 'iframe', 'frame', 'object', 'embed' ), true ) ) {
+			$p[] = "a $name element";
+		} elseif ( 'base' === $name ) {
+			$p[] = 'a base element';
+		} elseif ( 'meta' === $name && $el->hasAttribute( 'http-equiv' ) ) {
+			$p[] = 'a meta element with http-equiv';
+		} elseif ( 'form' === $name && ! offprint_search_form_ok( $el ) ) {
+			$p[] = 'a form that does not send s by GET to /search/';
+		}
+		foreach ( $el->attributes as $attr ) {
+			$an = strtolower( $attr->localName );
+			$label = strtolower( preg_replace( '/[^A-Za-z0-9:_.-]/', '?', substr( $attr->nodeName, 0, 40 ) ) );
+			if ( str_starts_with( strtolower( $attr->nodeName ), 'on' ) || str_starts_with( $an, 'on' ) ) {
+				$p[] = "an attribute named $label";
+			} elseif ( 'formaction' === $an ) {
+				$p[] = 'a formaction attribute';
+			}
+			if ( in_array( $an, array( 'href', 'src', 'action', 'formaction' ), true ) && offprint_search_script_url( $attr->value ) ) {
+				$p[] = "a javascript: or vbscript: address in $an";
+			}
+		}
+	}
+	return array_values( array_unique( $p ) );
+}
+
+/** Whether an address's scheme, read as a browser reads it, is javascript or vbscript. */
+function offprint_search_script_url( string $value ): bool {
+	// A browser trims leading and trailing C0 controls and space, and removes tabs and newlines anywhere, before it
+	// reads a scheme; the scheme is case-insensitive.
+	$v = strtolower( str_replace( array( "\t", "\n", "\r" ), '', trim( $value, "\x00..\x20" ) ) );
+	return str_starts_with( $v, 'javascript:' ) || str_starts_with( $v, 'vbscript:' );
+}
+
+/** A form the script may insert: GET (or none: GET), to /search/, with a control named s. */
+function offprint_search_form_ok( Dom\Element $form ): bool {
+	if ( ! in_array( strtolower( trim( offprint_html_attr( $form, 'method' ), "\t\n\f\r " ) ), array( '', 'get' ), true )
+		|| '/search/' !== trim( offprint_html_attr( $form, 'action' ), "\t\n\f\r " ) ) {
+		return false;
+	}
+	foreach ( offprint_html_nodes( $form ) as $node ) {
+		if ( $node instanceof Dom\Element && 's' === offprint_html_attr( $node, 'name' ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** A readable file's bytes, or a reason: not there or not a plain file (a link is never followed), too large. */
+function offprint_search_file( string $path, string $what ): string|array {
+	if ( is_link( $path ) || ! is_file( $path ) ) {
+		return array( 'why' => "$what is not there" );
+	}
+	$size = filesize( $path );
+	if ( false === $size || $size > OFFPRINT_SEARCH_MAX_FILE ) {
+		return array( 'why' => "$what is too large" );
+	}
+	$bytes = file_get_contents( $path );
+	return false === $bytes ? array( 'why' => "$what could not be read" ) : $bytes;
+}
+
+/**
+ * Whether the theme's search page can be read as search needs (R15): the answer is array( 'on' => bool, 'why' => string
+ * ), `why` a plain sentence for the site's owner (no page content in it) when off. $dir holds probe.json, index.html and
+ * shell/NAME.html, which WordPress wrote and so everything in them is a stranger's: a link is never followed, a file is
+ * capped, a page with a NUL or ESC byte is refused as every page is, and each is read by lib/html.php. $limit: whether
+ * to give each file the reader's deadline (offprint_html_deadline() ends the process on a slow one; a unit test passes
+ * false).
+ */
+function offprint_search_readable( string $dir, bool $limit = true ): array {
+	$off = static fn( string $why ): array => array( 'on' => false, 'why' => $why );
+	$bytes = offprint_search_file( "$dir/probe.json", 'the search probe (probe.json)' );
+	if ( is_array( $bytes ) ) {
+		return $off( $bytes['why'] );
+	}
+	$probe = offprint_search_object( $bytes );
+	$keys = array( 'token', 'numbers', 'thousands', 'table' );
+	if ( null === $probe || array_keys( $probe ) !== array_values( array_intersect( array_keys( $probe ), $keys ) ) || count( $probe ) !== 4
+		|| ! is_string( $probe['token'] ?? null ) || 1 !== preg_match( '/\A[0-9a-f]{24}\z/D', $probe['token'] )
+		|| ! is_string( $probe['thousands'] ?? null ) || strlen( $probe['thousands'] ) > 8
+		|| array() !== offprint_search_table_problems( $probe['table'] ?? null, $probe['numbers'] ?? null ) ) {
+		return $off( 'the search probe (probe.json) is not in the shape it should be' );
+	}
+	$token = $probe['token'];
+	$names = array_values( array_unique( $probe['table'] ) );
+	$read = static function ( string $file, string $what ) use ( $dir, $limit ): Dom\HTMLDocument|array {
+		$bytes = offprint_search_file( "$dir/$file", $what );
+		if ( is_array( $bytes ) ) {
+			return $bytes;
+		}
+		if ( str_contains( $bytes, "\0" ) || str_contains( $bytes, "\x1b" ) ) {
+			return array( 'why' => "$what holds a NUL or ESC byte, which a page may not" );
+		}
+		if ( $limit ) {
+			offprint_html_deadline( strlen( $bytes ) );
+		}
+		try {
+			return offprint_html_parse( $bytes );
+		} catch ( Throwable ) {
+			return array( 'why' => "$what could not be parsed as a page" );
+		}
+	};
+	$page = $read( 'index.html', 'the empty search page (index.html)' );
+	if ( is_array( $page ) ) {
+		return $off( $page['why'] );
+	}
+	if ( null === $page->body ) {
+		return $off( 'the empty search page (index.html) has no body' );
+	}
+	if ( array() !== offprint_search_mark_elements( $page->body, OFFPRINT_SEARCH_MARK ) ) {
+		return $off( 'the empty search page holds a result mark' );
+	}
+	foreach ( $names as $name ) {
+		$none = 'none' === $name;
+		$shell = $read( "shell/$name.html", "the search page for $name" );
+		if ( is_array( $shell ) ) {
+			return $off( $shell['why'] );
+		}
+		if ( null === $shell->body ) {
+			return $off( "the search page for $name has no body" );
+		}
+		$for = $none ? 'a search with nothing found' : 'a search with results';
+		// The stand-in words stand in the page's own markup of html and body: a script that sets the body's class from
+		// the shell must never carry the visitor's words into an attribute it would copy.
+		foreach ( array( $shell->documentElement, $shell->body ) as $el ) {
+			foreach ( $el->attributes as $attr ) {
+				if ( str_contains( $attr->value, $token ) ) {
+					return $off( "the search page for $for has the search words in an attribute of the page's body or html" );
+				}
+			}
+		}
+		$marks = offprint_search_mark_elements( $shell->body, OFFPRINT_SEARCH_MARK );
+		$region = offprint_search_region( $page, $shell );
+		if ( $none ) {
+			if ( array() !== $marks ) {
+				return $off( 'the search page for a search with nothing found shows a result marked as one' );
+			}
+			continue; // identical to the empty page is fine: the script leaves the body as it is
+		}
+		if ( null === $region ) {
+			return $off( "the search page for $for is the same as the empty one" );
+		}
+		if ( array() === $marks ) {
+			return $off( "the search page for $for shows no result marked as one" );
+		}
+		$parent = null;
+		$ids = array();
+		foreach ( $marks as $m ) {
+			if ( null === $m['id'] || isset( $ids[ $m['id'] ] ) ) {
+				return $off( "the search page for $for has a result whose mark has no whole id, or an id used twice" );
+			}
+			$ids[ $m['id'] ] = true;
+			// No test that a mark is inside the region: a mark is a difference from the empty page (which holds none,
+			// checked above), and the region holds every difference, so it holds every mark by construction.
+		}
+		foreach ( $marks as $m ) {
+			$parent ??= $m['el']->parentNode;
+			if ( $m['el']->parentNode !== $parent ) {
+				return $off( "the results are in two places on the page for $for" );
+			}
+		}
+	}
+	return array( 'on' => true, 'why' => '' );
+}

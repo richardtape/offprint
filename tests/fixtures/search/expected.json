@@ -1,0 +1,18 @@
+{
+  "regions": {
+    "block": {"shell/none.html": [0, 1], "shell/form-1.html": [0, 1], "shell/count-1.html": [0, 1]},
+    "classic": {"shell/none.html": [0, 1, 0], "shell/form-1.html": [0, 1, 0], "shell/count-1.html": [0, 1, 0]},
+    "single": {"shell/none.html": [0, 1, 1], "shell/form-1.html": [0, 1, 1], "shell/count-1.html": [0, 1, 1]},
+    "two-diffs": {"shell/none.html": [0, 1], "shell/form-1.html": [0, 1], "shell/count-1.html": [0, 1]},
+    "body-region": {"shell/none.html": [], "shell/form-1.html": [], "shell/count-1.html": []},
+    "results-identical": {"shell/none.html": null, "shell/form-1.html": null, "shell/count-1.html": null},
+    "none-identical": {"shell/none.html": null, "shell/form-1.html": [0, 1], "shell/count-1.html": [0, 1]}
+  },
+  "readable": {
+    "block": true, "classic": true, "single": true, "two-diffs": true, "body-region": true, "none-identical": true,
+    "no-mark": false, "mark-beside-region": false, "marks-apart": false, "none-with-mark": false, "empty-with-mark": false,
+    "token-in-body": false, "results-identical": false, "mark-no-id": false, "mark-duplicate-id": false,
+    "probe-missing-key": false, "probe-short-table": false, "probe-not-json": false, "shell-missing": false,
+    "page-nul": false, "index-missing": false
+  }
+}

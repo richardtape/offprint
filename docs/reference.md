@@ -1017,8 +1017,8 @@ the lists a page builder makes, are not covered. The site builder Offprint is fo
 - **It changes the plugin**, so a site replaces its plugin copy before its next publish (the publish says how:
   [Upgrading Offprint](#upgrading-offprint)).
 
-It has run in WordPress and in the suites below, with core's blocks; no real site's publish has been checked in a
-browser yet.
+It has run in WordPress and in the suites below, with core's blocks; one real site's publish (the owner's own,
+on WordPress 7.1.5) has been checked in a browser, with both "Reload full page" settings and Back.
 
 ## Paginated Query Loops under themes and WordPress versions
 
@@ -1067,7 +1067,7 @@ block's `enhancedPagination`, 6.4), and the export's part of pagination (the key
 nothing core added after 6.4, which the versions run are evidence of, not a proof. In-place loading needs 6.4 or newer
 too, but the script checks links and files only, not what a browser does with them: in-place loading on such files has
 been seen in a browser once, on 7.1.5, in the spike before this was built (on a static copy made by hand as the export
-makes it), and on no other version; a browser check of a real publish is still to come. On the official image's PHP 8.3
+makes it), and after a real publish on one real site (the owner's own, 7.1.5, both "Reload full page" settings and Back), and on no other version. On the official image's PHP 8.3
 every run printed no `Deprecated` or `Notice` line (the script shows any it sees).
 
 ## Tests

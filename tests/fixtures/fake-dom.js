@@ -251,6 +251,16 @@ const nodeMethods = {
 		insert( parent, at, nodes );
 	},
 };
+// As a browser's: whether the node is in a document.
+const isConnected = { get() {
+	let n = this;
+	while ( n.parentNode ) {
+		n = n.parentNode;
+	}
+	return n instanceof FakeDocument;
+} };
+Object.defineProperty( FakeCharacterData.prototype, 'isConnected', isConnected );
+Object.defineProperty( FakeElement.prototype, 'isConnected', isConnected );
 Object.assign( FakeCharacterData.prototype, nodeMethods );
 Object.assign( FakeElement.prototype, nodeMethods, {
 	getAttribute( name ) {

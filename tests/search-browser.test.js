@@ -262,12 +262,22 @@ test( 'region.js: is a plain module: no markup, no selector, no network', () => 
 
 let mainRuns = 0;
 
-// A site whose files are FILES (path => text, bytes, a Response, a function of the request, or an Error to throw),
+// A redirect a file answers with: a browser follows it, but in same-origin mode one to another origin is a network
+// error before anything is sent there (the Fetch standard's main fetch: "request's mode is same-origin" and the URL's
+// origin is not the request's: a network error).
+class Redirect {
+	constructor( to ) {
+		this.to = to;
+	}
+}
+
+// A site whose files are FILES (path => text, bytes, a Response, a Redirect, a function of the request, or an Error),
 // and a visit to PATHNAME + QUERY with LIVE as the page (by default a parse of FILES['/search/']). main.js is run as a
 // browser runs it, its module anew; what it fetched, and the page, are given to BODY, with the site still there (a
 // press of the button fetches more).
 async function visit( { files, pathname = '/search/', query = '', live = null }, body ) {
 	const fetched = [];
+	const wrong = [];
 	const saved = { location: globalThis.location, fetch: globalThis.fetch };
 	const doc = live || parse( typeof files[ '/search/' ] === 'string' ? files[ '/search/' ] : '<!DOCTYPE html><title>x</title><body><p>page</p></body>' );
 	doc.location = null;
@@ -275,8 +285,20 @@ async function visit( { files, pathname = '/search/', query = '', live = null },
 	globalThis.location = { pathname, search: query, origin: ORIGIN, href: ORIGIN + pathname + query };
 	globalThis.fetch = async ( url, init ) => {
 		fetched.push( String( url ) );
-		const u = new URL( String( url ) );
-		const answer = u.origin === ORIGIN ? files[ u.pathname ] : undefined;
+		// every request of the script's: same-origin mode, and no Referer (the page's address holds the words)
+		if ( ! init || init.mode !== 'same-origin' || init.referrerPolicy !== 'no-referrer' ) {
+			wrong.push( String( url ) );
+		}
+		let u = new URL( String( url ) );
+		let answer = u.origin === ORIGIN ? files[ u.pathname ] : undefined;
+		for ( let hops = 0; answer instanceof Redirect && hops < 5; hops++ ) {
+			u = new URL( answer.to, u );
+			if ( u.origin !== ORIGIN && init && init.mode === 'same-origin' ) {
+				throw new TypeError( 'Failed to fetch' );
+			}
+			fetched.push( u.href );
+			answer = u.origin === ORIGIN ? files[ u.pathname ] : undefined;
+		}
 		const got = typeof answer === 'function' ? answer( u, init ) : answer;
 		if ( got instanceof Error ) {
 			throw got;
@@ -289,6 +311,7 @@ async function visit( { files, pathname = '/search/', query = '', live = null },
 	try {
 		await import( pathToFileURL( path.join( SEARCH, 'main.js' ) ).href + `?run=${ ++mainRuns }` );
 		await body( { doc, fetched } );
+		assert.deepEqual( wrong, [], 'every fetch in same-origin mode with no referrer' );
 	} finally {
 		undo();
 		globalThis.location = saved.location;
@@ -332,7 +355,7 @@ function makeIndex( n, { token = 'feedfacefeedfacefeedface', plural = ENGLISH, p
 }
 
 const group = ( n, sep ) => String( n ).replace( /\B(?=(\d{3})+(?!\d))/g, sep );
-const piece = ( id ) => `<li class="post ${ MARK } ${ MARK }-${ id }"><a href="/p${ id }/">Post ${ id }</a></li>`;
+const piece = ( id, tag = 'li', inside = '' ) => `<${ tag } class="post ${ MARK } ${ MARK }-${ id }"><a href="/p${ id }/">Post ${ id }</a>${ inside }</${ tag }>`;
 
 // The test theme's search page: the form in the region with the words in its box, the count printed plain and grouped,
 // a stand-in number in a longer number (never the count's), and the token in an address (no word goes there).
@@ -346,8 +369,11 @@ function themePage( { title = 'Search &#8211; Example', bodyClass = 'search', ma
 ${ MAIN_TAG }
 </body></html>`;
 }
-function themeSite( index, { batches = true, more = true, shellHead = '', batchHead = () => '' } = {} ) {
+// LIST: the results' parent, a ul of li (as core's post template) or a div of article; INSIDE: what each batch's result
+// holds besides its link; REGION: more of the results shells' region.
+function themeSite( index, { batches = true, more = true, shellHead = '', batchHead = () => '', list = 'ul', inside = '', region = '' } = {} ) {
 	const t = index.token;
+	const tag = list === 'ul' ? 'li' : 'article';
 	const form = ( v ) => `<form role="search" method="get" action="/search/"><input type="search" name="s" value="${ v }" placeholder="Search"></form>`;
 	const files = {
 		'/search/': themePage( { main: `${ form( '' ) }<h1>Search</h1>` } ),
@@ -364,7 +390,7 @@ function themeSite( index, { batches = true, more = true, shellHead = '', batchH
 			title: `${ n } results for &#8220;${ t }&#8221;`, bodyClass: 'search search-results', head: shellHead,
 			main: `${ form( t ) }<h1>Results for &#8220;${ t }&#8221;</h1><p class="count">${ group( n, index.thousands ) } results</p>`
 				+ `<p class="plain">${ n } found</p><p class="decoy">${ n }0, 1${ n }, ${ n }${ index.thousands }5 stay</p>`
-				+ `<a class="feed" href="${ t }">feed</a><ul class="results">${ piece( 1 ) }\n${ piece( 2 ) }</ul><p class="after">after</p>`,
+				+ `<a class="feed" href="${ t }">feed</a><${ list } class="results">${ piece( 1, tag ) }\n${ piece( 2, tag ) }</${ list }><p class="after">after</p>${ region }`,
 		} );
 	}
 	if ( batches ) {
@@ -372,7 +398,7 @@ function themeSite( index, { batches = true, more = true, shellHead = '', batchH
 		for ( let b = 1; b <= count; b++ ) {
 			const these = index.posts.filter( ( p ) => p.batch === b );
 			files[ `/search/batch/${ b }.html` ] = themePage( { bodyClass: 'search search-results', head: batchHead( b ),
-				main: `<ul class="results">${ these.map( ( p ) => piece( p.id ) ).join( '\n' ) }</ul>` } );
+				main: `<${ list } class="results">${ these.map( ( p ) => piece( p.id, tag, inside ) ).join( '\n' ) }</${ list }>` } );
 		}
 	}
 	if ( more ) {
@@ -575,34 +601,58 @@ test( 'main.js: thousands are grouped where the shell grouped them, with the sit
 	}
 } );
 
-test( 'main.js: the button comes after the last result, and each press adds the next page until all are shown', async () => {
-	const index = makeIndex( 45, { pageSize: 10 } );
-	const files = themeSite( index );
-	await visit( { files, query: '?s=apple' }, async ( { doc, fetched } ) => {
-		const list = doc.body.querySelector( 'ul.results' );
-		const buttons = () => doc.body.querySelectorAll( 'button' );
-		assert.deepEqual( shown( doc ), Array.from( { length: 10 }, ( _, i ) => 1000 + i ) );
-		assert.equal( buttons().length, 1 );
-		assert.equal( buttons()[ 0 ].textContent, 'Show more results' );
-		const after = ( el ) => {
-			const kids = el.parentNode.childNodes.filter( ( c ) => c instanceof dom.FakeElement );
-			return kids[ kids.indexOf( el ) + 1 ];
-		};
-		const last = () => byClass( list, MARK ).pop();
-		assert.ok( after( last() ).classList.contains( 'wp-block-buttons' ), 'right after the last result' );
-		assert.deepEqual( fetched.filter( ( u ) => u.includes( '/batch/' ) ), [ `${ ORIGIN }/search/batch/1.html` ] );
-		for ( const total of [ 20, 30, 40, 45 ] ) {
-			dom.fire( buttons()[ 0 ], 'click' );
-			await until( () => shown( doc ).length === total );
-			assert.deepEqual( shown( doc ), Array.from( { length: total }, ( _, i ) => 1000 + i ) );
-			if ( total < 45 ) {
-				assert.ok( after( last() ).classList.contains( 'wp-block-buttons' ) );
+// R31: after the list when the results are a ul's or an ol's items (a div is no list item), else right after the last
+// result; each press puts the next results right after the last one shown, in the list.
+for ( const list of [ 'ul', 'ol', 'div' ] ) {
+	test( `main.js: results in a ${ list }: the button goes ${ list === 'div' ? 'right after the last result' : 'after the list' }, and each press adds the next page until all are shown`, async () => {
+		const index = makeIndex( 45, { pageSize: 10 } );
+		const files = themeSite( index, { list } );
+		await visit( { files, query: '?s=apple' }, async ( { doc, fetched } ) => {
+			const results = doc.body.querySelector( '.results' );
+			assert.equal( results.localName, list );
+			const buttons = () => doc.body.querySelectorAll( 'button' );
+			assert.deepEqual( shown( doc ), Array.from( { length: 10 }, ( _, i ) => 1000 + i ) );
+			assert.equal( buttons().length, 1 );
+			assert.equal( buttons()[ 0 ].textContent, 'Show more results' );
+			const after = ( el ) => {
+				const kids = el.parentNode.childNodes.filter( ( c ) => c instanceof dom.FakeElement );
+				return kids[ kids.indexOf( el ) + 1 ];
+			};
+			const last = () => byClass( results, MARK ).pop();
+			const where = () => ( list === 'div' ? after( last() ) : after( results ) );
+			assert.ok( where().classList.contains( 'wp-block-buttons' ) );
+			// every child of the list is a result: the button is never one of its items
+			assert.ok( list === 'div' || results.childNodes.filter( ( c ) => c instanceof dom.FakeElement ).every( ( c ) => c.classList.contains( MARK ) ) );
+			assert.deepEqual( fetched.filter( ( u ) => u.includes( '/batch/' ) ), [ `${ ORIGIN }/search/batch/1.html` ] );
+			for ( const total of [ 20, 30, 40, 45 ] ) {
+				dom.fire( buttons()[ 0 ], 'click' );
+				await until( () => shown( doc ).length === total );
+				assert.deepEqual( shown( doc ), Array.from( { length: total }, ( _, i ) => 1000 + i ) );
+				assert.ok( byClass( results, MARK ).every( ( r ) => r.parentNode === results ), 'all in the list' );
+				if ( total < 45 ) {
+					assert.ok( where().classList.contains( 'wp-block-buttons' ) );
+				}
 			}
-		}
-		assert.equal( buttons().length, 0, 'gone once all are shown' );
-		// each batch fetched once, and only those needed
-		assert.deepEqual( fetched.filter( ( u ) => u.includes( '/batch/' ) ), [ 1, 2, 3 ].map( ( b ) => `${ ORIGIN }/search/batch/${ b }.html` ) );
+			assert.equal( buttons().length, 0, 'gone once all are shown' );
+			// each batch fetched once, and only those needed
+			assert.deepEqual( fetched.filter( ( u ) => u.includes( '/batch/' ) ), [ 1, 2, 3 ].map( ( b ) => `${ ORIGIN }/search/batch/${ b }.html` ) );
+		} );
 	} );
+}
+
+test( 'main.js: a press once a theme\'s script took the button or the last result away adds nothing', async () => {
+	for ( const take of [ ( doc ) => doc.body.querySelector( '.wp-block-buttons' ).remove(), ( doc ) => byClass( doc.body, MARK ).pop().remove() ] ) {
+		const index = makeIndex( 45, { pageSize: 10 } );
+		await visit( { files: themeSite( index ), query: '?s=apple' }, async ( { doc, fetched } ) => {
+			const button = doc.body.querySelector( 'button' );
+			take( doc );
+			const before = ser( doc );
+			dom.fire( button, 'click' );
+			await new Promise( ( r ) => setTimeout( r, 100 ) );
+			assert.equal( ser( doc ), before );
+			void fetched;
+		} );
+	}
 } );
 
 test( 'main.js: a press while one is being added adds one page, not two', async () => {
@@ -617,7 +667,7 @@ test( 'main.js: a press while one is being added adds one page, not two', async 
 	} );
 } );
 
-test( 'main.js: the shell\'s and the batches\' stylesheets and styles not on the page are added to its head, of this origin only', async () => {
+test( 'main.js: the shell\'s and the batches\' stylesheets and styles not on the page are added to its head, of this origin only, before the page\'s own', async () => {
 	const index = makeIndex( 25, { pageSize: 30 } );
 	const files = themeSite( index, {
 		shellHead: '<style>.shell{}</style><link rel="stylesheet" href="/wp-content/themes/t/style.css">',
@@ -626,15 +676,125 @@ test( 'main.js: the shell\'s and the batches\' stylesheets and styles not on the
 	} );
 	const live = parse( files[ '/search/' ] );
 	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
-		const links = doc.head.querySelectorAll( 'link' ).map( ( l ) => [ l.getAttribute( 'href' ), l.getAttribute( 'rel' ), l.getAttribute( 'media' ) ] );
-		assert.deepEqual( links, [
-			[ '/wp-content/themes/t/style.css', 'stylesheet', null ],
+		// in their own order, before the page's own stylesheet, so the theme's rules keep winning as WordPress prints them
+		const styles = doc.head.childNodes.filter( ( e ) => e instanceof dom.FakeElement && ( e.localName === 'link' || e.localName === 'style' ) )
+			.map( ( e ) => e.localName === 'style' ? [ 'style', e.textContent ] : [ e.getAttribute( 'href' ), e.getAttribute( 'rel' ), e.getAttribute( 'media' ) ] );
+		assert.deepEqual( styles, [
+			[ 'style', '.shell{}' ],
 			[ `${ ORIGIN }/wp-includes/blocks/b1.css`, 'stylesheet', 'print' ],
+			[ 'style', '.batch{}' ],
 			[ `${ ORIGIN }/wp-includes/blocks/b2.css`, 'stylesheet', 'print' ],
+			[ '/wp-content/themes/t/style.css', 'stylesheet', null ],
 		] );
-		assert.deepEqual( doc.head.querySelectorAll( 'style' ).map( ( s ) => s.textContent ), [ '.shell{}', '.batch{}' ] );
 		// made by the script, with no attribute of the file's but the address and the media
-		assert.ok( doc.head.querySelectorAll( 'link, style' ).slice( 1 ).every( ( e ) => e.attributes.every( ( a ) => [ 'rel', 'href', 'media' ].includes( a.name ) ) ) );
+		assert.ok( doc.head.querySelectorAll( 'link, style' ).slice( 0, -1 ).every( ( e ) => e.attributes.every( ( a ) => [ 'rel', 'href', 'media' ].includes( a.name ) ) ) );
+	} );
+} );
+
+test( 'main.js: a page whose head has no stylesheet or style gets the added ones at its end', async () => {
+	const index = makeIndex( 2 );
+	const files = themeSite( index, { shellHead: '<style>.shell{}</style>' } );
+	files[ '/search/' ] = files[ '/search/' ].replace( '<link rel="stylesheet" href="/wp-content/themes/t/style.css">', '' );
+	await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+		const kids = doc.head.childNodes.filter( ( e ) => e instanceof dom.FakeElement );
+		assert.equal( kids[ kids.length - 1 ].textContent, '.shell{}' );
+	} );
+} );
+
+// R33: a noscript's content is live only for a browser that runs no script. DOMParser (scripting disabled) holds it as
+// elements; in the live page (scripting on) the same noscript holds text. Nothing in one is copied or imported live.
+test( 'main.js: nothing inside a noscript of a shell, a batch or the button is added to the page as an element or a style', async () => {
+	const index = makeIndex( 25, { pageSize: 10 } );
+	const ns = ( k ) => `<noscript><img src="/${ k }.png"><link rel="stylesheet" href="/${ k }.css"><style>.${ k }{}</style></noscript>`;
+	const files = themeSite( index, {
+		shellHead: '<noscript><style>.lazyload{display:none}</style><link rel="stylesheet" href="/lazy.css"></noscript>',
+		batchHead: () => '<noscript><style>.batchlazy{display:none}</style></noscript>',
+		inside: ns( 'piece' ),
+		region: ns( 'region' ),
+	} );
+	files[ '/search/more.html' ] = files[ '/search/more.html' ].replace( '</button>', `</button>${ ns( 'more' ) }` );
+	await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+		assert.equal( shown( doc ).length, 10, 'control: swapped' );
+		assert.equal( doc.body.querySelectorAll( 'button' ).length, 1, 'control: the button is there' );
+		assert.equal( everyElement( doc.body ).filter( ( e ) => e.localName === 'noscript' && e.imported ).length, 0, 'no noscript imported' );
+		for ( const k of [ 'piece', 'region', 'more' ] ) {
+			assert.equal( doc.body.querySelectorAll( 'img' ).filter( ( i ) => i.getAttribute( 'src' ) === `/${ k }.png` ).length, 0, k );
+		}
+		assert.equal( everyElement( doc.body ).filter( ( e ) => e.imported && ( e.localName === 'link' || e.localName === 'style' ) ).length, 0 );
+		const css = doc.head.querySelectorAll( 'style, link' ).map( ( e ) => e.textContent + ( e.getAttribute( 'href' ) || '' ) ).join( ' ' );
+		assert.ok( ! css.includes( 'lazy' ), css );
+	} );
+} );
+
+test( 'main.js: a style in a noscript of the live page is no style the page has', async () => {
+	const index = makeIndex( 2 );
+	const files = themeSite( index, { shellHead: '<style>.q{}</style>' } );
+	files[ '/search/' ] = files[ '/search/' ].replace( '</head>', '<noscript><style>.q{}</style></noscript></head>' );
+	await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+		const live = doc.head.childNodes.filter( ( e ) => e instanceof dom.FakeElement && e.localName === 'style' );
+		assert.deepEqual( live.map( ( e ) => e.textContent ), [ '.q{}' ] );
+	} );
+} );
+
+test( 'main.js: a redirect to another origin is a network error: nothing is asked of it, and the page stays', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	files[ '/search/shell/form-1.html' ] = new Redirect( 'https://other.example.net/search/shell/form-1.html' );
+	files[ '/search/batch/1.html' ] = new Redirect( '/search/batch/1/' );
+	const live = parse( files[ '/search/' ] );
+	const before = unchanged( live );
+	await visit( { files, query: '?s=apple', live }, async ( { doc, fetched } ) => {
+		assert.ok( fetched.every( ( u ) => new URL( u ).origin === ORIGIN ), fetched.join( ' ' ) );
+		assert.deepEqual( unchanged( doc ), before );
+	} );
+} );
+
+test( 'main.js: control: a redirect within /search/ of this origin is followed (a host that drops .html)', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	const body = files[ '/search/batch/1.html' ];
+	files[ '/search/batch/1.html' ] = new Redirect( '/search/batch/1' );
+	files[ '/search/batch/1' ] = () => {
+		const r = new Response( body );
+		Object.defineProperty( r, 'url', { value: `${ ORIGIN }/search/batch/1` } );
+		return r;
+	};
+	await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+	} );
+} );
+
+test( 'main.js: the words go only into an attribute of no namespace: one of a namespace keeps the token', async () => {
+	const index = makeIndex( 2 );
+	const files = themeSite( index, { region: '<span class="ns-title" title="TOKEN">x</span>'.replace( 'TOKEN', index.token ) } );
+	const parseFromString = dom.FakeDOMParser.prototype.parseFromString;
+	// no HTML parse gives an attribute named title a namespace, but a document can hold one: the script never reads a
+	// name alone
+	dom.FakeDOMParser.prototype.parseFromString = function ( ...args ) {
+		const doc = parseFromString.apply( this, args );
+		for ( const e of everyElement( doc ) ) {
+			if ( e.getAttribute( 'class' ) === 'ns-title' ) {
+				e.attrs.set( 'title', { namespaceURI: 'urn:example', value: e.getAttribute( 'title' ) } );
+			}
+		}
+		return doc;
+	};
+	try {
+		await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+			assert.equal( doc.body.querySelector( '.ns-title' ).getAttribute( 'title' ), index.token );
+			assert.equal( doc.body.querySelector( 'input' ).getAttribute( 'value' ), 'apple', 'control' );
+		} );
+	} finally {
+		dom.FakeDOMParser.prototype.parseFromString = parseFromString;
+	}
+} );
+
+test( 'main.js: a none shell the same as the page, on a live page whose body is a frameset: the page stays, title too', async () => {
+	const index = makeIndex( 2 );
+	const files = themeSite( index );
+	files[ '/search/shell/none.html' ] = files[ '/search/' ].replace( '<title>Search &#8211; Example</title>', `<title>Nothing for ${ index.token }</title>` );
+	const live = parse( '<!DOCTYPE html><html><head><title>Search</title></head><frameset><frame src="/a/"></frameset></html>' );
+	const before = unchanged( live );
+	await visit( { files, query: '?s=zzz', live }, async ( { doc } ) => {
+		assert.deepEqual( unchanged( doc ), before );
 	} );
 } );
 
@@ -706,6 +866,15 @@ const FAILURES = [
 	[ 'the network fails on the shell', ( f ) => { f[ '/search/shell/form-1.html' ] = new TypeError( 'Failed to fetch' ); } ],
 	[ 'the shell is a 404', ( f ) => delete f[ '/search/shell/form-1.html' ] ],
 	[ 'the page\'s own file is a 500', ( f ) => { f[ '/search/' ] = () => new Response( 'x', { status: 500 } ); } ],
+	[ 'the index has a thousands separator of more than 8 characters', ( f ) => { const i = JSON.parse( f[ '/search/index.json' ] ); i.thousands = '123456789'; f[ '/search/index.json' ] = JSON.stringify( i ); } ],
+	[ 'a file answers from another origin, under /search/', ( f ) => {
+		const body = f[ '/search/shell/form-1.html' ];
+		f[ '/search/shell/form-1.html' ] = () => {
+			const r = new Response( body );
+			Object.defineProperty( r, 'url', { value: 'https://other.example.net/search/shell/form-1.html' } );
+			return r;
+		};
+	} ],
 	[ 'a file is redirected out of /search/', ( f ) => {
 		const body = f[ '/search/shell/form-1.html' ];
 		f[ '/search/shell/form-1.html' ] = () => {
@@ -847,7 +1016,7 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
 	'match.js': '8389db46713a7d75dc40f81e39bf2b2ff44c2be6cf19ace99d68f6686e102ba8',
-	'main.js': 'ad3e33c65e988dfdb2ea27d2de61cc039b50daeb81e8f51c1267b2d08c18b45f',
+	'main.js': '42f7345126fd2eb88941454a67e3011ee47fd6d9fd9cd3b71e5834b9bbbf1e76',
 	'region.js': 'ef061b71bc44ec99b6c5fecdcc89fdbc5a4298a2aeeda9cfa136a070358ae929',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };

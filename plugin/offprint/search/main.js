@@ -10,9 +10,14 @@
 //   - The visitor's words go only into text nodes, and into an attribute of a few that hold only the stand-in token
 //     (the search box's value): never into markup, a selector, a script's or a style's text, an address, or a request.
 //     No regular expression is built from them (match.js compares with includes()).
-//   - It fetches only its own fixed files, by path, under /search/ of the page's own origin, and refuses an answer that
-//     ends anywhere else, that is an error, or that is larger than a cap (the index 20 MB, any other file 8 MB, the
-//     Mac's own limit for a page of search's: lib/search.php's OFFPRINT_SEARCH_MAX_FILE).
+//   - It fetches only its own fixed files, by path, under /search/ of the page's own origin, in same-origin mode (a
+//     redirect to another origin is a network error before anything is sent there) and with no Referer (the page's
+//     address holds the words), and refuses an answer that ends outside /search/, that is an error, or that is larger
+//     than a cap (the index 20 MB, any other file 8 MB, the Mac's own limit for a page of search's: lib/search.php's
+//     OFFPRINT_SEARCH_MAX_FILE).
+//   - A noscript's content is live only for a browser that runs no script; a DOMParser document (scripting disabled)
+//     holds it as elements. So nothing inside a noscript of a file it reads is copied as a style, found as a result or
+//     imported: every noscript is taken out of what is imported (R33).
 //   - Every page it reads is parsed by the browser's DOMParser and imported (importNode), never written as markup. A
 //     DOMParser's document has scripting disabled, so a script element in it is marked already started when it is
 //     parsed, and a copy keeps that mark: no script from a shell or a batch runs (the HTML standard's "prepare the
@@ -53,6 +58,8 @@ function hasClass(el, name) {
   return !!el.classList && el.classList.contains(name);
 }
 
+const isNoscript = (el) => isHtml(el, 'noscript');
+
 // The nodes under ROOT in tree order (not ROOT), not going into an element SKIP says to leave whole. No recursion.
 function* under(root, skip = () => false) {
   const stack = [];
@@ -66,17 +73,28 @@ function* under(root, skip = () => false) {
   }
 }
 
-function* elementsUnder(root, skip) {
-  for (const node of under(root, skip)) {
-    if (node.nodeType === 1) yield node;
+// The elements under ROOT, never inside a noscript (nor inside an element SKIP says to leave whole).
+function* elementsUnder(root, skip = () => false) {
+  for (const node of under(root, (el) => isNoscript(el) || skip(el))) {
+    if (node.nodeType === 1 && !isNoscript(node)) yield node;
   }
+}
+
+// NODE imported into the page with every noscript in it taken out (R33): what it holds would be live elements here.
+function imported(node) {
+  const copy = document.importNode(node, true);
+  const gone = [...under(copy, isNoscript)].filter((n) => n.nodeType === 1 && isNoscript(n));
+  for (const n of gone) n.remove();
+  return copy;
 }
 
 // One of search's own files, by PATH (a fixed string, or one made of a checked name or a whole number), as text: from
 // this origin only, never past CAP bytes.
 async function read(path, cap) {
   const url = new URL(path, location.origin);
-  const response = await fetch(url.href);
+  // Same-origin mode: a redirect to another origin is a network error, never a request there (the Fetch standard).
+  // No referrer: the page's address holds the words, and no request of the script's carries them (R32, R33).
+  const response = await fetch(url.href, { mode: 'same-origin', credentials: 'same-origin', referrerPolicy: 'no-referrer' });
   // A host may redirect (a .html file to its address without one), but never out of /search/ of this origin.
   const at = new URL(response.url || url.href);
   if (at.origin !== location.origin || !at.pathname.startsWith('/search/')) throw new Error('moved');
@@ -213,9 +231,13 @@ function stylesOf({ doc, base }) {
 }
 
 // Adds to the page's head each stylesheet and style of PAGES that it doesn't have yet. Made here, with only an address
-// (or the style's text) and its media: nothing else of a file's element (an event handler on a link would run).
+// (or the style's text) and its media: nothing else of a file's element (an event handler on a link would run). They
+// go before the head's first stylesheet or style, in their own order: a block's styles come before the theme's own
+// and its global styles where WordPress prints a block theme's head, so the theme's rules keep winning as they do there.
 function addStyles(pages) {
   const head = document.head;
+  const anchor = [...head.childNodes].find((n) => isHtml(n, 'style') || (isHtml(n, 'link')
+    && (n.getAttribute('rel') || '').toLowerCase().split(/[\t\n\f\r ]+/).includes('stylesheet'))) || null;
   const have = new Set();
   for (const el of elementsUnder(document)) {
     if (isHtml(el, 'link') && (el.getAttribute('rel') || '').toLowerCase().split(/[\t\n\f\r ]+/).includes('stylesheet')) {
@@ -240,7 +262,8 @@ function addStyles(pages) {
       }
       if (s.media !== null) el.setAttribute('media', s.media);
       if (s.href === undefined) el.textContent = s.css;
-      head.append(el);
+      if (anchor !== null) anchor.before(el);
+      else head.append(el);
     }
   }
 }
@@ -288,7 +311,7 @@ async function start() {
     const nodes = ids.map((id) => {
       const { doc } = pages[wanted.indexOf(posts.get(id).batch)];
       for (const el of elementsUnder(doc)) {
-        if (hasClass(el, MARK) && hasClass(el, MARK + '-' + id)) return document.importNode(el, true);
+        if (hasClass(el, MARK) && hasClass(el, MARK + '-' + id)) return imported(el);
       }
       throw new Error('a result is not in its batch');
     });
@@ -304,16 +327,19 @@ async function start() {
     const { doc } = await page('/search/more.html');
     const top = doc.body && [...doc.body.childNodes].find((c) => c.nodeType === 1);
     if (!top) throw new Error('no button');
-    more = document.importNode(top, true);
+    more = imported(top);
     button = [more, ...elementsUnder(more)].find((el) => isHtml(el, 'button'));
     if (!button) throw new Error('no button');
   }
 
   let fresh = null;
   let target = null;
+  // The last result shown: each press puts the next ones right after it.
+  let last = first.nodes.length > 0 ? first.nodes[first.nodes.length - 1] : null;
   if (region === null) {
     // R15: a none shell the same as the page in its body: the body stays; any other shell always differs.
     if (name !== 'none' || count !== 0) throw new Error('no region');
+    if (!isHtml(document.body, 'body')) throw new Error('no body');
   } else {
     const live = isHtml(document.body, 'body') ? follow(document.body, region.path) : null;
     const want = follow(own.doc.body, region.path);
@@ -321,7 +347,7 @@ async function start() {
       throw new Error('the page is not as its file is');
     }
     target = live[live.length - 1];
-    fresh = document.importNode(region.shell, true);
+    fresh = imported(region.shell);
     const marks = [];
     const texts = [];
     const elements = [fresh];
@@ -347,9 +373,11 @@ async function start() {
       }
     }
     if (marks.length > 0) {
+      const list = marks[0].parentNode;
       marks[0].before(...first.nodes);
       for (const m of marks) m.remove();
-      if (more) first.nodes[first.nodes.length - 1].after(more);
+      // R31: after the list when the results are its items (a div is no list item), else right after the last result.
+      if (more) (isHtml(list, 'ul') || isHtml(list, 'ol') ? list : last).after(more);
     }
   }
 
@@ -377,8 +405,11 @@ async function start() {
       try {
         const next = found.slice(shown, shown + index.pageSize);
         const got = await resultsOf(next);
+        // A theme's script that took the button or the results away: nothing more is added.
+        if (!more.isConnected || !last.isConnected) return;
         addStyles(got.pages);
-        more.before(...got.nodes);
+        last.after(...got.nodes);
+        last = got.nodes[got.nodes.length - 1];
         shown += next.length;
         if (shown >= count) more.remove();
       } catch {

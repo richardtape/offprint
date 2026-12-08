@@ -112,6 +112,23 @@ import y from "@wordpress/interactivity"; import {q} from "./d.js";';
         ], Links::from_module($js, self::B));
     }
 
+    /**
+     * The exporter follows a module's imports: search's script names only the two modules beside it, never one of
+     * search's own files (/search/...), which are fetched by the script, not saved by a second crawl's following.
+     */
+    public function test_search_script_imports_only_its_two_modules(): void
+    {
+        $js = (string) file_get_contents(__DIR__ . '/../../plugin/offprint/search/main.js');
+        $base = 'https://www.example.com/wp-content/mu-plugins/offprint/search/main.js';
+        $this->assertSame([
+            'https://www.example.com/wp-content/mu-plugins/offprint/search/match.js',
+            'https://www.example.com/wp-content/mu-plugins/offprint/search/region.js',
+        ], Links::from_module($js, $base));
+        foreach (['match.js', 'region.js', 'forward.js'] as $file) {
+            $this->assertSame([], Links::from_module((string) file_get_contents(__DIR__ . "/../../plugin/offprint/search/$file"), $base), $file);
+        }
+    }
+
     public function test_forms(): void
     {
         $this->assertSame(

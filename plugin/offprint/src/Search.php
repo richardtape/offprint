@@ -145,9 +145,11 @@ final class Search
         add_action('loop_start', array(self::class, 'loop_start'));
         add_action('loop_end', array(self::class, 'loop_end'));
         add_filter('post_class', array(self::class, 'mark'), PHP_INT_MAX, 3);
-        // Printed alike on the search page and every version of it, the batches too (R14), so it is never a difference
-        // between them.
+        // Printed alike on the search page and every version of it, the batches too (R14), so they are never a
+        // difference between them: the line for a browser that runs no script, and the script (which acts only at
+        // /search/).
         add_action('wp_footer', array(self::class, 'noscript'));
+        add_action('wp_footer', array(self::class, 'print_script'));
         if ($page['kind'] === 'page') {
             // After WordPress's own main query (so its rewrite rules are all in), before anything is printed.
             add_action('wp', array(self::class, 'refuse_clash'), PHP_INT_MIN);
@@ -627,6 +629,16 @@ final class Search
         echo '<noscript><p class="offprint-search-noscript">'
             . esc_html__('Search needs JavaScript, which is turned off in your browser.', 'offprint')
             . "</p></noscript>\n";
+    }
+
+    /**
+     * wp_footer: search's script (search/main.js, a module, which imports match.js and region.js beside it: the
+     * exporter follows both), on the search page and each version alike (R14). It acts only when the page is at
+     * /search/ (or /search/index.html), so on a shell or a batch it does nothing. Never on any other page.
+     */
+    public static function print_script(): void
+    {
+        echo '<script type="module" src="' . esc_url(WPMU_PLUGIN_URL . '/offprint/search/main.js') . '"></script>', "\n";
     }
 
     /**

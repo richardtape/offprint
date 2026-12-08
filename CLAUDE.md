@@ -105,8 +105,12 @@ plugin/                       the WordPress plugin: offprint.php, offprint/{admi
                               the words: with search on, export mode points each at /search/ (the tag processor, after
                               the origins are public), the home page alone loads search/forward.js (an old /?s= address
                               sent to /search/?s=), and the exporter says what a form's extra fields lose;
-                              plugin/offprint/search/ holds search's browser scripts (forward.js: plain modules, no
-                              dependency);
+                              plugin/offprint/search/ holds search's browser scripts, plain modules, hand-written
+                              and committed, no dependency: main.js (every render of the search page loads it, alike;
+                              it acts only at /search/: the visitor's words matched by match.js, WordPress's rules,
+                              over index.json, the region region.js finds, lib/search.php's rule, swapped for a
+                              shell's, its stand-ins for the batches' results, the words as text only), match.js,
+                              region.js and forward.js;
                               src/Comments_View.php is what the admin bar says of comments and forms (counts of each
                               kind, and times);
                               offprint/pigeonhole.js and pigeonhole-loader.js are the scripts that page loads, built
@@ -146,7 +150,11 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               hashes; tests/pigeonhole-real.sh builds them again from a clean install and opens what
                               they encrypt with the real age, a comment and a form the committed script sends from a
                               fake page (not in CI); tests/fixtures/fake-dom.js is that page, as much of one as the
-                              two scripts use, for node;
+                              two scripts use, for node, and search's: its DOMParser builds the tree PHP's own HTML
+                              parser builds (tests/fixtures/html-tree.php);
+                              tests/search-match.test.js tests match.js; tests/search-browser.test.js the other
+                              three (region.js against lib/search.php on its fixtures and on pages changed at random),
+                              and holds the four scripts' hashes;
                               tests/fixtures/adapters/workflow is an adapter outside the tool, for tests/publish.test.sh;
                               tests/fixtures/forms-standin is a forms plugin's integration (the handler my-forms), for
                               tests/e2e.sh and tests/rehearsal.sh;
@@ -307,8 +315,8 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1543 tests
-node --test tests/*.test.js                 # 164 tests
+composer install && vendor/bin/phpunit      # 1544 tests
+node --test tests/*.test.js                 # 282 tests
 bash tests/check-site.test.sh               # 815
 bash tests/new.test.sh                      # 381
 bash tests/publish.test.sh                  # 1439 (slow: several minutes)
@@ -323,7 +331,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 886; needs Docker; not in CI
+bash tests/e2e.sh                           # 910; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh or rehearsal.sh

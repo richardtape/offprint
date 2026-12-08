@@ -47,3 +47,813 @@ test( 'forward.js: is a plain module with no import, no markup and no selector',
 	assert.doesNotMatch( js, /\bimport\b|innerHTML|insertAdjacent|document\.|querySelector|eval|Function\(|write\(/ );
 	assert.ok( js.length < 700, 'tiny' );
 } );
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The search page's own script (main.js) and the region rule it shares with lib/search.php (region.js). Run in node on
+// tests/fixtures/fake-dom.js, whose DOMParser builds the tree a browser's does by PHP's own HTML parser
+// (tests/fixtures/html-tree.php), so region.js is tested on the very trees lib/search.php judges; a fake fetch serves
+// a site's /search/ files.
+
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+const require = createRequire( import.meta.url );
+const dom = require( './fixtures/fake-dom.js' );
+const SEARCH = path.join( HERE, '../plugin/offprint/search' );
+const FIXTURES = path.join( HERE, 'fixtures/search' );
+const EXPECTED = JSON.parse( fs.readFileSync( path.join( FIXTURES, 'expected.json' ), 'utf8' ) );
+const ORIGIN = 'https://www.example.com';
+const MARK = 'offprint-search-result';
+const MAIN_TAG = `<script type="module" src="${ ORIGIN }/wp-content/mu-plugins/offprint/search/main.js"></script>`;
+
+const region = () => import( pathToFileURL( path.join( SEARCH, 'region.js' ) ).href );
+// A file's bytes as a browser decodes a UTF-8 file (a leading byte order mark is the encoding's, not text).
+const decoded = ( bytes ) => new TextDecoder().decode( bytes );
+const fixture = ( dir, file ) => decoded( fs.readFileSync( path.join( FIXTURES, dir, file ) ) );
+const parse = ( html ) => new dom.FakeDOMParser().parseFromString( html, 'text/html' );
+
+// A node as one string: names with their namespaces, attributes sorted, text and comments quoted. Two equal strings are
+// two equal trees.
+function ser( node ) {
+	if ( Array.isArray( node ) ) {
+		return node.map( ser ).join( '' );
+	}
+	if ( typeof node === 'string' || node instanceof dom.FakeText ) {
+		return JSON.stringify( typeof node === 'string' ? node : node.data );
+	}
+	if ( node instanceof dom.FakeComment ) {
+		return `<!--${ JSON.stringify( node.data ) }-->`;
+	}
+	if ( node instanceof dom.FakeDocument ) {
+		return ser( node.childNodes );
+	}
+	const attrs = node.attributes.map( ( a ) => ` ${ a.namespaceURI || '' }|${ a.name }=${ JSON.stringify( a.value ) }` ).sort().join( '' );
+	return `<${ node.namespaceURI }|${ node.localName }${ attrs }>${ ser( node.childNodes ) }</>`;
+}
+
+// Every element under NODE, in tree order.
+const everyElement = ( node ) => node.childNodes.filter( ( c ) => c instanceof dom.FakeElement ).flatMap( ( c ) => [ c, ...everyElement( c ) ] );
+
+// The element at PATH (element children only) from EL.
+function walk( el, pathTo ) {
+	for ( const i of pathTo ) {
+		el = el.childNodes.filter( ( c ) => c instanceof dom.FakeElement )[ i ];
+	}
+	return el;
+}
+
+const byClass = ( root, c ) => [ root, ...root.querySelectorAll( `.${ c }` ) ].filter( ( e ) => e.classList && e.classList.contains( c ) );
+// The post ids of the results under ROOT, in order (each result's offprint-search-result-ID class).
+const ids = ( root ) => byClass( root, MARK ).map( ( e ) => Number( e.getAttribute( 'class' ).split( /[\t\n\f\r ]+/ ).find( ( c ) => /^offprint-search-result-[0-9]+$/.test( c ) ).slice( MARK.length + 1 ) ) );
+
+// --- region.js: lib/search.php's rule, on the same fixtures -----------------------------------------------------------
+
+for ( const [ dir, shells ] of Object.entries( EXPECTED.regions ) ) {
+	for ( const [ file, want ] of Object.entries( shells ) ) {
+		test( `region.js: ${ dir } ${ file }: the region expected.json gives (as lib/search.php finds it)`, async () => {
+			const { findRegion } = await region();
+			const page = parse( fixture( dir, 'index.html' ) );
+			const shell = parse( fixture( dir, file ) );
+			const r = findRegion( page, shell );
+			if ( want === null ) {
+				assert.equal( r, null );
+				return;
+			}
+			assert.deepEqual( r.path, want );
+			assert.equal( r.page, walk( page.body, want ) );
+			assert.equal( r.shell, walk( shell.body, want ) );
+		} );
+	}
+}
+
+test( 'region.js: a frameset page has no body, so no region', async () => {
+	const { findRegion } = await region();
+	const page = parse( fixture( 'frameset', 'index.html' ) );
+	assert.equal( page.body.localName, 'frameset' );
+	assert.equal( findRegion( page, parse( fixture( 'frameset', 'shell/form-1.html' ) ) ), null );
+	assert.equal( findRegion( parse( fixture( 'block', 'index.html' ) ), page ), null );
+} );
+
+// Every pair of a page and its shell in tests/fixtures/search/ (readable or not), and pages made at random from a small
+// grammar and changed at random in one place or two: region.js and lib/search.php's offprint_search_region give the
+// same path (or none) for every one, on the same parsed trees.
+function regionsByPhp( pairs ) {
+	const code = `require $argv[1] . '/lib/html.php'; require $argv[1] . '/lib/search.php';
+		$out = array();
+		foreach (json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR) as [$a, $b]) {
+			$r = offprint_search_region(offprint_html_parse($a), offprint_html_parse($b));
+			$out[] = null === $r ? null : $r['path'];
+		}
+		echo json_encode($out);`;
+	return JSON.parse( execFileSync( 'php', [ '-r', code, path.join( HERE, '..' ) ], { input: JSON.stringify( pairs ), maxBuffer: 64 * 1024 * 1024 } ).toString() );
+}
+
+function fixturePairs() {
+	const pairs = [];
+	for ( const dir of fs.readdirSync( FIXTURES ) ) {
+		const shellDir = path.join( FIXTURES, dir, 'shell' );
+		if ( ! fs.existsSync( path.join( FIXTURES, dir, 'index.html' ) ) || ! fs.existsSync( shellDir ) ) {
+			continue;
+		}
+		for ( const f of fs.readdirSync( shellDir ) ) {
+			pairs.push( [ fixture( dir, 'index.html' ), fixture( dir, `shell/${ f }` ) ] );
+		}
+	}
+	return pairs;
+}
+
+// mulberry32: the same pages on every run.
+function random( seed ) {
+	return () => {
+		seed = ( seed + 0x6D2B79F5 ) | 0;
+		let t = Math.imul( seed ^ ( seed >>> 15 ), 1 | seed );
+		t = ( t + Math.imul( t ^ ( t >>> 7 ), 61 | t ) ) ^ t;
+		return ( ( t ^ ( t >>> 14 ) ) >>> 0 ) / 4294967296;
+	};
+}
+
+function randomPairs( n ) {
+	const rnd = random( 20261208 );
+	const pick = ( list ) => list[ Math.floor( rnd() * list.length ) ];
+	const ATTRS = [ '', ' class="a"', ' class="b"', ' id="x"', ' class="a" id="x"', ' id="x" class="a"', ' data-q="1"' ];
+	// a page as a list of nodes: [ name, attrs, kids ] or a string (text) or { c: text } (a comment)
+	const node = ( depth ) => {
+		const r = rnd();
+		if ( r < 0.2 || depth > 3 ) {
+			return pick( [ 'a', 'b', ' ', '\n', 'word' ] );
+		}
+		if ( r < 0.27 ) {
+			return { c: pick( [ 'x', 'y' ] ) };
+		}
+		const name = pick( [ 'div', 'div', 'section', 'p', 'span', 'ul', 'svg', 'main' ] );
+		const kids = Array.from( { length: Math.floor( rnd() * 4 ) }, () => node( depth + 1 ) );
+		return [ name, pick( ATTRS ), name === 'ul' ? kids.map( ( k ) => [ 'li', '', [ k ] ] ) : kids ];
+	};
+	const html = ( n ) => typeof n === 'string' ? n : n.c !== undefined ? `<!--${ n.c }-->` : `<${ n[ 0 ] }${ n[ 1 ] }>${ n[ 2 ].map( html ).join( '' ) }</${ n[ 0 ] }>`;
+	const copy = ( n ) => typeof n === 'string' || n.c !== undefined ? n : [ n[ 0 ], n[ 1 ], n[ 2 ].map( copy ) ];
+	// one change somewhere: a text, an attribute, a name, a child added or taken away
+	const change = ( kids ) => {
+		const i = Math.floor( rnd() * ( kids.length + 1 ) );
+		const at = kids[ i ];
+		if ( at && typeof at !== 'string' && at.c === undefined && rnd() < 0.6 ) {
+			return change( at[ 2 ] );
+		}
+		const r = rnd();
+		if ( ! at || r < 0.25 ) {
+			kids.splice( i, 0, node( 2 ) );
+		} else if ( r < 0.45 ) {
+			kids.splice( i, 1 );
+		} else if ( typeof at === 'string' || at.c !== undefined ) {
+			kids[ i ] = pick( [ 'changed', ' ', { c: 'z' } ] );
+		} else if ( r < 0.7 ) {
+			at[ 1 ] = pick( ATTRS );
+		} else {
+			at[ 0 ] = pick( [ 'article', 'div', 'p' ] );
+		}
+	};
+	const pairs = [];
+	for ( let k = 0; k < n; k++ ) {
+		const page = Array.from( { length: 1 + Math.floor( rnd() * 4 ) }, () => node( 0 ) );
+		const shell = page.map( copy );
+		change( shell );
+		if ( rnd() < 0.4 ) {
+			change( shell );
+		}
+		const body = ( kids ) => `<!DOCTYPE html><html><head><title>t</title></head><body class="${ pick( [ 'a', 'b' ] ) }">${ kids.map( html ).join( '' ) }</body></html>`;
+		pairs.push( [ body( page ), body( shell ) ] );
+	}
+	return pairs;
+}
+
+test( 'region.js: the same region as lib/search.php for every fixture pair and 400 pages changed at random', async () => {
+	const { findRegion } = await region();
+	const pairs = [ ...fixturePairs(), ...randomPairs( 400 ) ];
+	dom.prime( pairs.flat() );
+	const php = regionsByPhp( pairs );
+	let regions = 0;
+	pairs.forEach( ( [ a, b ], i ) => {
+		const r = findRegion( parse( a ), parse( b ) );
+		assert.deepEqual( r === null ? null : r.path, php[ i ], `pair ${ i }:\n${ a }\n${ b }` );
+		regions += r === null ? 0 : 1;
+	} );
+	// control: most differ somewhere, some don't (a change can be undone by the parser), and the paths are of every depth
+	assert.ok( regions > 300 && regions < pairs.length, `${ regions } of ${ pairs.length }` );
+	assert.ok( php.some( ( p ) => p && p.length >= 3 ) && php.some( ( p ) => p && p.length === 0 ) );
+} );
+
+test( 'region.js: elements are equal by namespace and local name, attributes by namespace and qualified name, in any order', async () => {
+	const { findRegion } = await region();
+	const two = ( a, b ) => findRegion( parse( `<body><div>${ a }</div></body>` ), parse( `<body><div>${ b }</div></body>` ) );
+	assert.equal( two( '<p class="a" id="b">x</p>', '<p id="b" class="a">x</p>' ), null );
+	assert.deepEqual( two( '<svg><a></a></svg>', '<svg><a/></svg><a></a>' ).path, [ 0 ] );
+	// an svg a and an html a are two names
+	assert.deepEqual( two( '<svg><a xlink:href="#q"></a></svg>', '<svg><a href="#q"></a></svg>' ).path, [ 0, 0 ] );
+	assert.equal( two( '<svg><a xlink:href="#q"></a></svg>', '<svg><a xlink:href="#q"></a></svg>' ), null );
+} );
+
+test( 'region.js: is a plain module: no markup, no selector, no network', () => {
+	const js = fs.readFileSync( path.join( SEARCH, 'region.js' ), 'utf8' );
+	assert.doesNotMatch( js, /\bimport\b|innerHTML|outerHTML|insertAdjacent|querySelector|getElementsBy|eval\(|Function\(|write\(|fetch\(|new RegExp/ );
+} );
+
+// --- main.js on a site ------------------------------------------------------------------------------------------------
+
+let mainRuns = 0;
+
+// A site whose files are FILES (path => text, bytes, a Response, a function of the request, or an Error to throw),
+// and a visit to PATHNAME + QUERY with LIVE as the page (by default a parse of FILES['/search/']). main.js is run as a
+// browser runs it, its module anew; what it fetched, and the page, are given to BODY, with the site still there (a
+// press of the button fetches more).
+async function visit( { files, pathname = '/search/', query = '', live = null }, body ) {
+	const fetched = [];
+	const saved = { location: globalThis.location, fetch: globalThis.fetch };
+	const doc = live || parse( typeof files[ '/search/' ] === 'string' ? files[ '/search/' ] : '<!DOCTYPE html><title>x</title><body><p>page</p></body>' );
+	doc.location = null;
+	const undo = dom.install( doc );
+	globalThis.location = { pathname, search: query, origin: ORIGIN, href: ORIGIN + pathname + query };
+	globalThis.fetch = async ( url, init ) => {
+		fetched.push( String( url ) );
+		const u = new URL( String( url ) );
+		const answer = u.origin === ORIGIN ? files[ u.pathname ] : undefined;
+		const got = typeof answer === 'function' ? answer( u, init ) : answer;
+		if ( got instanceof Error ) {
+			throw got;
+		}
+		if ( got instanceof Response ) {
+			return got;
+		}
+		return got === undefined ? new Response( 'Not found', { status: 404 } ) : new Response( got, { status: 200 } );
+	};
+	try {
+		await import( pathToFileURL( path.join( SEARCH, 'main.js' ) ).href + `?run=${ ++mainRuns }` );
+		await body( { doc, fetched } );
+	} finally {
+		undo();
+		globalThis.location = saved.location;
+		globalThis.fetch = saved.fetch;
+	}
+}
+
+// Waits for WHAT to be true (a press of the button fetches and parses before it adds anything).
+async function until( what ) {
+	for ( let i = 0; i < 1000; i++ ) {
+		if ( what() ) {
+			return;
+		}
+		await new Promise( ( r ) => setTimeout( r, 2 ) );
+	}
+	throw new Error( 'never happened' );
+}
+
+// English's table (the fixtures' probe.json): 0 none, 1 count-1, every other count form-1.
+const ENGLISH = { table: [ 'none', 'count-1', ...Array( 198 ).fill( 'form-1' ) ], numbers: { 'form-1': 987654321 }, thousands: ',' };
+// A language of three forms (Russian's rule): 1, 21, 101 one form; 2-4, 22-24 another; 0, 5-20, 11-14, 25-30 the third.
+// Every form is reached by a count in 100..199, so every count but 0 has a form's shell.
+const russian = ( n ) => n % 10 === 1 && n % 100 !== 11 ? 0 : n % 10 >= 2 && n % 10 <= 4 && ( n % 100 < 10 || n % 100 >= 20 ) ? 1 : 2;
+const THREE = {
+	table: [ 'none', ...Array.from( { length: 199 }, ( _, i ) => `form-${ russian( i + 1 ) }` ) ],
+	numbers: { 'form-0': 987654321, 'form-1': 987654322, 'form-2': 987654325 },
+	thousands: ' ',
+};
+
+// The index of N posts that "apple" finds, newest first, then OTHER that it doesn't; twenty a batch, as WordPress's
+// date order puts them.
+function makeIndex( n, { token = 'feedfacefeedfacefeedface', plural = ENGLISH, pageSize = 10, other = 3, content = () => '' } = {} ) {
+	const posts = [];
+	const total = n + other;
+	for ( let i = 0; i < total; i++ ) {
+		const id = 1000 + i;
+		const at = new Date( Date.UTC( 2026, 0, 1 ) + ( total - i ) * 60000 ).toISOString().slice( 0, 19 );
+		posts.push( { id, url: `/p${ id }/`, title: i < n ? `Apple ${ i }` : `Pear ${ i }`, excerpt: '', content: content( i ), date: at, batch: Math.floor( i / 20 ) + 1 } );
+	}
+	return { v: 1, token, numbers: plural.numbers, thousands: plural.thousands, table: plural.table, pageSize, stopwords: [], posts };
+}
+
+const group = ( n, sep ) => String( n ).replace( /\B(?=(\d{3})+(?!\d))/g, sep );
+const piece = ( id ) => `<li class="post ${ MARK } ${ MARK }-${ id }"><a href="/p${ id }/">Post ${ id }</a></li>`;
+
+// The test theme's search page: the form in the region with the words in its box, the count printed plain and grouped,
+// a stand-in number in a longer number (never the count's), and the token in an address (no word goes there).
+function themePage( { title = 'Search &#8211; Example', bodyClass = 'search', main, head = '' } ) {
+	return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>${ title }</title>
+<link rel="stylesheet" href="/wp-content/themes/t/style.css">${ head }
+</head>
+<body class="${ bodyClass }">
+<div class="site"><header><nav><a href="/">Home</a></nav></header><main class="site-main">${ main }</main><footer><p>Example site</p></footer></div>
+${ MAIN_TAG }
+</body></html>`;
+}
+function themeSite( index, { batches = true, more = true, shellHead = '', batchHead = () => '' } = {} ) {
+	const t = index.token;
+	const form = ( v ) => `<form role="search" method="get" action="/search/"><input type="search" name="s" value="${ v }" placeholder="Search"></form>`;
+	const files = {
+		'/search/': themePage( { main: `${ form( '' ) }<h1>Search</h1>` } ),
+		'/search/index.json': JSON.stringify( index ),
+		'/search/shell/none.html': themePage( { title: `Nothing for &#8220;${ t }&#8221;`, bodyClass: 'search search-no-results', head: shellHead,
+			main: `${ form( t ) }<h1>Nothing found for &#8220;${ t }&#8221;</h1><a class="feed" href="/search/${ t }/feed/">feed</a>` } ),
+	};
+	for ( const name of new Set( index.table ) ) {
+		if ( name === 'none' ) {
+			continue;
+		}
+		const n = name.startsWith( 'count-' ) ? Number( name.slice( 6 ) ) : index.numbers[ name ];
+		files[ `/search/shell/${ name }.html` ] = themePage( {
+			title: `${ n } results for &#8220;${ t }&#8221;`, bodyClass: 'search search-results', head: shellHead,
+			main: `${ form( t ) }<h1>Results for &#8220;${ t }&#8221;</h1><p class="count">${ group( n, index.thousands ) } results</p>`
+				+ `<p class="plain">${ n } found</p><p class="decoy">${ n }0, 1${ n }, ${ n }${ index.thousands }5 stay</p>`
+				+ `<a class="feed" href="${ t }">feed</a><ul class="results">${ piece( 1 ) }\n${ piece( 2 ) }</ul><p class="after">after</p>`,
+		} );
+	}
+	if ( batches ) {
+		const count = Math.max( 0, ...index.posts.map( ( p ) => p.batch ) );
+		for ( let b = 1; b <= count; b++ ) {
+			const these = index.posts.filter( ( p ) => p.batch === b );
+			files[ `/search/batch/${ b }.html` ] = themePage( { bodyClass: 'search search-results', head: batchHead( b ),
+				main: `<ul class="results">${ these.map( ( p ) => piece( p.id ) ).join( '\n' ) }</ul>` } );
+		}
+	}
+	if ( more ) {
+		files[ '/search/more.html' ] = '<div class="wp-block-buttons"><div class="wp-block-button"><button type="button" class="wp-block-button__link wp-element-button">Show more results</button></div></div>\n';
+	}
+	return files;
+}
+
+const shown = ( doc ) => {
+	const list = doc.body.querySelector( 'ul.results' ) || doc.body.querySelector( '.results' );
+	return list ? ids( list ) : [];
+};
+const text = ( doc, selector ) => ( doc.body.querySelector( selector ) || { textContent: null } ).textContent;
+const unchanged = ( doc ) => ( { tree: ser( doc ), title: doc.title } );
+const shellOf = ( fetched ) => fetched.filter( ( u ) => u.includes( '/search/shell/' ) ).map( ( u ) => new URL( u ).pathname.slice( 14, -5 ) );
+
+// Each readable theme fixture: the page swapped to each kind of shell, exactly as the shell is with the words and the
+// count in, the results in place of the stand-ins, and nothing else of the page changed.
+const READABLE = Object.entries( EXPECTED.readable ).filter( ( [ , on ] ) => on ).map( ( [ dir ] ) => dir );
+for ( const dir of READABLE ) {
+	const probe = JSON.parse( fs.readFileSync( path.join( FIXTURES, dir, 'probe.json' ), 'utf8' ) );
+	const index = {
+		v: 1, token: probe.token, numbers: probe.numbers, thousands: probe.thousands, table: probe.table, pageSize: 10, stopwords: [],
+		posts: [
+			{ id: 12, url: '/post-12/', title: 'apple one', excerpt: '', content: '', date: '2026-12-02T10:00:00', batch: 1 },
+			{ id: 7, url: '/post-7/', title: 'apple two', excerpt: '', content: '', date: '2026-12-01T10:00:00', batch: 1 },
+			{ id: 3, url: '/post-3/', title: 'pear', excerpt: '', content: '', date: '2026-11-30T10:00:00', batch: 1 },
+		],
+	};
+	const raw = ( f ) => fs.readFileSync( path.join( FIXTURES, dir, f ) );
+	const files = {
+		'/search/': raw( 'index.html' ),
+		'/search/index.json': JSON.stringify( index ),
+		'/search/batch/1.html': raw( 'shell/form-1.html' ),
+	};
+	for ( const f of fs.readdirSync( path.join( FIXTURES, dir, 'shell' ) ) ) {
+		files[ `/search/shell/${ f }` ] = raw( `shell/${ f }` );
+	}
+	for ( const [ words, shell, keep ] of [ [ 'apple', 'form-1', [ 12, 7 ] ], [ 'one', 'count-1', [ 12 ] ], [ 'zzz', 'none', [] ] ] ) {
+		test( `main.js: ${ dir }: "${ words }" shows shell/${ shell }.html with its results in, the page as the shell is`, async () => {
+			let want = fixture( dir, `shell/${ shell }.html` ).replaceAll( probe.token, words );
+			if ( shell.startsWith( 'form-' ) ) {
+				want = want.replaceAll( String( probe.numbers[ shell ] ), String( keep.length ) );
+			}
+			const expected = parse( want );
+			for ( const e of byClass( expected.body, MARK ) ) {
+				if ( ! keep.some( ( id ) => e.classList.contains( `${ MARK }-${ id }` ) ) ) {
+					e.remove();
+				}
+			}
+			const live = parse( fixture( dir, 'index.html' ) );
+			const outside = ser( live.head );
+			await visit( { files, query: `?s=${ words }`, live }, async ( { doc, fetched } ) => {
+				assert.deepEqual( shellOf( fetched ), [ shell ] );
+				assert.equal( ser( doc.body.childNodes ), ser( expected.body.childNodes ), 'the body as the shell is' );
+				assert.equal( doc.body.getAttribute( 'class' ), expected.body.getAttribute( 'class' ), "the body's class, the shell's" );
+				assert.equal( doc.title, expected.title );
+				assert.ok( ! doc.title.includes( probe.token ) );
+				assert.deepEqual( ids( doc.body ), keep );
+				// the head is the page's but for the title (and styles: the fixtures' are the page's own)
+				assert.equal( ser( doc.head ).replace( /<[^>]*\|title>.*?<\/>/, '' ), outside.replace( /<[^>]*\|title>.*?<\/>/, '' ) );
+			} );
+		} );
+	}
+}
+
+test( 'main.js: the region is swapped where the live page has it, and what is outside it is the very same nodes', async () => {
+	const index = makeIndex( 2 );
+	const files = themeSite( index );
+	const live = parse( files[ '/search/' ] );
+	const nav = live.body.querySelector( 'nav' );
+	const footer = live.body.querySelector( 'footer' );
+	const oldMain = live.body.querySelector( 'main' );
+	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+		assert.equal( doc.body.querySelector( 'nav' ), nav, "a menu outside the region is the page's own, untouched" );
+		assert.equal( doc.body.querySelector( 'footer' ), footer );
+		assert.notEqual( doc.body.querySelector( 'main' ), oldMain );
+		assert.equal( oldMain.parentNode, null );
+		assert.ok( doc.body.querySelector( 'main' ).imported, 'imported, never parsed from markup into the page' );
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+	} );
+} );
+
+test( 'main.js: the words <img src=x onerror=alert(1)> are text, in the heading, the box and the title, and no element', async () => {
+	const words = '<img src=x onerror=alert(1)>';
+	const index = makeIndex( 2 );
+	await visit( { files: themeSite( index ), query: `?s=${ encodeURIComponent( words ) }` }, async ( { doc } ) => {
+		assert.equal( text( doc, 'h1' ), `Nothing found for “${ words }”` );
+		assert.equal( doc.body.querySelector( 'input' ).getAttribute( 'value' ), words );
+		assert.equal( doc.title, `Nothing for “${ words }”` );
+		assert.equal( doc.body.querySelectorAll( 'img' ).length, 0 );
+		assert.ok( everyElement( doc ).every( ( e ) => e.attributes.every( ( a ) => ! a.name.startsWith( 'on' ) ) ) );
+	} );
+} );
+
+test( 'main.js: the token in the search box becomes the words, in results too, and an address keeps the token', async () => {
+	// every term of the words is in the three posts' content (a term of one letter is dropped, as WordPress drops it)
+	const index = makeIndex( 3, { content: ( i ) => i < 3 ? 'quoted & 50% \\ é' : '' } );
+	const words = 'apple "quoted" & 50% \\ é';
+	await visit( { files: themeSite( index ), query: `?s=${ encodeURIComponent( words ) }` }, async ( { doc } ) => {
+		const box = doc.body.querySelector( 'input' );
+		assert.equal( box.getAttribute( 'value' ), words );
+		assert.equal( box.getAttribute( 'placeholder' ), 'Search' );
+		assert.equal( text( doc, 'h1' ), `Results for “${ words }”` );
+		// an attribute that only holds the token, or is an address, never gets the words: it could be a request
+		assert.equal( doc.body.querySelector( 'a.feed' ).getAttribute( 'href' ), index.token );
+	} );
+	await visit( { files: themeSite( index ), query: '?s=zzz' }, async ( { doc } ) => {
+		assert.equal( doc.body.querySelector( 'a.feed' ).getAttribute( 'href' ), `/search/${ index.token }/feed/` );
+	} );
+} );
+
+test( 'main.js: the words never go into a style\'s or a script\'s text in the region (code, not words)', async () => {
+	const index = makeIndex( 2 );
+	const files = themeSite( index );
+	const t = index.token;
+	files[ '/search/shell/form-1.html' ] = files[ '/search/shell/form-1.html' ].replace( '<p class="after">after</p>',
+		`<style>.q::after{content:"${ t }"}</style><script type="application/json">{"q":"${ t }"}</script><svg><style>.r{}/*${ t }*/</style></svg><p class="after">${ t }</p>` );
+	await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+		const styles = doc.body.querySelectorAll( 'style' ).filter( ( e ) => e.namespaceURI === dom.XHTML );
+		assert.equal( styles.length, 1 );
+		assert.equal( styles[ 0 ].textContent, `.q::after{content:"${ t }"}` );
+		assert.equal( doc.body.querySelector( 'script[type="application/json"]' ).textContent, `{"q":"${ t }"}` );
+		const svgStyle = everyElement( doc.body ).find( ( e ) => e.localName === 'style' && e.namespaceURI === 'http://www.w3.org/2000/svg' );
+		assert.equal( svgStyle.textContent, `.r{}/*${ t }*/` );
+		assert.equal( text( doc, '.after' ), 'apple', 'control: the text beside them has the words' );
+	} );
+} );
+
+test( 'main.js: the last s in the address is the words, as PHP reads a query; + is a space', async () => {
+	const index = makeIndex( 2 );
+	await visit( { files: themeSite( index ), query: '?s=zzz&s=apple+0' }, async ( { doc } ) => {
+		assert.equal( doc.body.querySelector( 'input' ).getAttribute( 'value' ), 'apple 0' );
+		assert.deepEqual( shown( doc ), [ 1000 ] );
+	} );
+} );
+
+test( 'main.js: the words are put in once: words that hold the token or the stand-in number are left as typed', async () => {
+	const index = makeIndex( 2, { content: ( i ) => i < 2 ? 'apple 987654321 feedfacefeedfacefeedface' : '' } );
+	const words = 'apple 987654321 feedfacefeedfacefeedface';
+	await visit( { files: themeSite( index ), query: `?s=${ encodeURIComponent( words ) }` }, async ( { doc } ) => {
+		assert.equal( text( doc, 'h1' ), `Results for “${ words }”` );
+		assert.equal( doc.body.querySelector( 'input' ).getAttribute( 'value' ), words );
+		assert.equal( text( doc, '.plain' ), '2 found' );
+		assert.equal( doc.title, `2 results for “${ words }”` );
+	} );
+} );
+
+// The count and the shell: English's table and one of three forms.
+const COUNTS = [ 0, 1, 2, 5, 21, 111, 250 ];
+for ( const [ name, plural, want ] of [
+	[ 'English', ENGLISH, [ 'none', 'count-1', 'form-1', 'form-1', 'form-1', 'form-1', 'form-1' ] ],
+	[ 'three forms', THREE, [ 'none', 'form-0', 'form-1', 'form-2', 'form-0', 'form-2', 'form-2' ] ],
+] ) {
+	COUNTS.forEach( ( n, k ) => {
+		test( `main.js: ${ name }: ${ n } found shows shell/${ want[ k ] }.html, the count, and the first page of results`, async () => {
+			const index = makeIndex( n, { plural } );
+			await visit( { files: themeSite( index ), query: '?s=apple' }, async ( { doc, fetched } ) => {
+				assert.deepEqual( shellOf( fetched ), [ want[ k ] ] );
+				if ( n === 0 ) {
+					assert.equal( text( doc, 'h1' ), 'Nothing found for “apple”' );
+					assert.equal( doc.body.querySelector( 'ul.results' ), null );
+					return;
+				}
+				assert.equal( text( doc, '.count' ), `${ group( n, plural.thousands ) } results` );
+				assert.equal( text( doc, '.plain' ), `${ n } found` );
+				assert.equal( doc.title, `${ n } results for “apple”` );
+				assert.deepEqual( shown( doc ), Array.from( { length: Math.min( n, 10 ) }, ( _, i ) => 1000 + i ) );
+				assert.equal( doc.body.querySelectorAll( 'button' ).length, n > 10 ? 1 : 0 );
+				assert.equal( doc.body.getAttribute( 'class' ), 'search search-results' );
+			} );
+		} );
+	} );
+}
+
+test( 'main.js: 250 is read as 100 + 250 % 100 in the table, and a count past it as its last two digits say', async () => {
+	// a table whose entries 150 and 101 are a form of their own, so the index taken shows
+	const numbers = { 'form-1': 987654321, 'form-7': 987654307 };
+	const table = [ 'none', 'count-1', ...Array( 198 ).fill( 'form-1' ) ];
+	table[ 150 ] = 'form-7';
+	await visit( { files: themeSite( makeIndex( 250, { plural: { table, numbers, thousands: ',' } } ) ), query: '?s=apple' }, async ( { fetched, doc } ) => {
+		assert.deepEqual( shellOf( fetched ), [ 'form-7' ] );
+		assert.equal( text( doc, '.count' ), '250 results' );
+	} );
+	await visit( { files: themeSite( makeIndex( 150, { plural: { table, numbers, thousands: ',' } } ) ), query: '?s=apple' }, async ( { fetched } ) => {
+		assert.deepEqual( shellOf( fetched ), [ 'form-7' ] );
+	} );
+} );
+
+test( 'main.js: thousands are grouped where the shell grouped them, with the site\'s separator, and plain where plain', async () => {
+	for ( const [ sep, n ] of [ [ ',', 1234 ], [ ' ', 1234 ], [ '.', 12345 ], [ '', 4321 ] ] ) {
+		const plural = { ...ENGLISH, thousands: sep };
+		const index = makeIndex( n, { plural, other: 0 } );
+		await visit( { files: themeSite( index ), query: '?s=apple' }, async ( { doc } ) => {
+			assert.equal( text( doc, '.count' ), `${ group( n, sep ) } results` );
+			assert.equal( text( doc, '.plain' ), `${ n } found` );
+			// the stand-in inside a longer number is no count
+			assert.equal( text( doc, '.decoy' ), `9876543210, 1987654321, 987654321${ sep }5 stay` );
+		} );
+	}
+} );
+
+test( 'main.js: the button comes after the last result, and each press adds the next page until all are shown', async () => {
+	const index = makeIndex( 45, { pageSize: 10 } );
+	const files = themeSite( index );
+	await visit( { files, query: '?s=apple' }, async ( { doc, fetched } ) => {
+		const list = doc.body.querySelector( 'ul.results' );
+		const buttons = () => doc.body.querySelectorAll( 'button' );
+		assert.deepEqual( shown( doc ), Array.from( { length: 10 }, ( _, i ) => 1000 + i ) );
+		assert.equal( buttons().length, 1 );
+		assert.equal( buttons()[ 0 ].textContent, 'Show more results' );
+		const after = ( el ) => {
+			const kids = el.parentNode.childNodes.filter( ( c ) => c instanceof dom.FakeElement );
+			return kids[ kids.indexOf( el ) + 1 ];
+		};
+		const last = () => byClass( list, MARK ).pop();
+		assert.ok( after( last() ).classList.contains( 'wp-block-buttons' ), 'right after the last result' );
+		assert.deepEqual( fetched.filter( ( u ) => u.includes( '/batch/' ) ), [ `${ ORIGIN }/search/batch/1.html` ] );
+		for ( const total of [ 20, 30, 40, 45 ] ) {
+			dom.fire( buttons()[ 0 ], 'click' );
+			await until( () => shown( doc ).length === total );
+			assert.deepEqual( shown( doc ), Array.from( { length: total }, ( _, i ) => 1000 + i ) );
+			if ( total < 45 ) {
+				assert.ok( after( last() ).classList.contains( 'wp-block-buttons' ) );
+			}
+		}
+		assert.equal( buttons().length, 0, 'gone once all are shown' );
+		// each batch fetched once, and only those needed
+		assert.deepEqual( fetched.filter( ( u ) => u.includes( '/batch/' ) ), [ 1, 2, 3 ].map( ( b ) => `${ ORIGIN }/search/batch/${ b }.html` ) );
+	} );
+} );
+
+test( 'main.js: a press while one is being added adds one page, not two', async () => {
+	const index = makeIndex( 45, { pageSize: 10 } );
+	await visit( { files: themeSite( index ), query: '?s=apple' }, async ( { doc } ) => {
+		const button = doc.body.querySelector( 'button' );
+		dom.fire( button, 'click' );
+		dom.fire( button, 'click' );
+		await until( () => shown( doc ).length === 20 );
+		await new Promise( ( r ) => setTimeout( r, 50 ) );
+		assert.equal( shown( doc ).length, 20 );
+	} );
+} );
+
+test( 'main.js: the shell\'s and the batches\' stylesheets and styles not on the page are added to its head, of this origin only', async () => {
+	const index = makeIndex( 25, { pageSize: 30 } );
+	const files = themeSite( index, {
+		shellHead: '<style>.shell{}</style><link rel="stylesheet" href="/wp-content/themes/t/style.css">',
+		batchHead: ( b ) => `<link rel="stylesheet" media="print" href="/wp-includes/blocks/b${ b }.css"><link rel="stylesheet" href="https://cdn.example.net/x.css">`
+			+ '<link rel="alternate stylesheet" href="/alt.css"><link rel="preload" href="/p.css"><style>.shell{}</style><style>.batch{}</style>',
+	} );
+	const live = parse( files[ '/search/' ] );
+	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+		const links = doc.head.querySelectorAll( 'link' ).map( ( l ) => [ l.getAttribute( 'href' ), l.getAttribute( 'rel' ), l.getAttribute( 'media' ) ] );
+		assert.deepEqual( links, [
+			[ '/wp-content/themes/t/style.css', 'stylesheet', null ],
+			[ `${ ORIGIN }/wp-includes/blocks/b1.css`, 'stylesheet', 'print' ],
+			[ `${ ORIGIN }/wp-includes/blocks/b2.css`, 'stylesheet', 'print' ],
+		] );
+		assert.deepEqual( doc.head.querySelectorAll( 'style' ).map( ( s ) => s.textContent ), [ '.shell{}', '.batch{}' ] );
+		// made by the script, with no attribute of the file's but the address and the media
+		assert.ok( doc.head.querySelectorAll( 'link, style' ).slice( 1 ).every( ( e ) => e.attributes.every( ( a ) => [ 'rel', 'href', 'media' ].includes( a.name ) ) ) );
+	} );
+} );
+
+test( 'main.js: fetches only its own files under /search/ of this origin, never with the words', async () => {
+	const index = makeIndex( 45 );
+	const words = 'apple secretword';
+	const index2 = makeIndex( 45, { content: () => 'secretword' } );
+	await visit( { files: themeSite( index2 ), query: `?s=${ encodeURIComponent( words ) }` }, async ( { doc, fetched } ) => {
+		dom.fire( doc.body.querySelector( 'button' ), 'click' );
+		await until( () => shown( doc ).length === 20 );
+		assert.ok( fetched.length >= 5 );
+		for ( const u of fetched ) {
+			const url = new URL( u );
+			assert.equal( url.origin, ORIGIN );
+			assert.match( url.pathname, /^\/search\/(?:|index\.json|shell\/[a-z0-9-]+\.html|batch\/[1-9][0-9]*\.html|more\.html)$/ );
+			assert.equal( url.search + url.hash, '' );
+			assert.ok( ! u.includes( 'secretword' ) && ! u.includes( 'apple' ) );
+		}
+	} );
+	void index;
+} );
+
+test( 'main.js: does nothing off /search/, and nothing with no words', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	for ( const [ pathname, query ] of [ [ '/', '?s=apple' ], [ '/search/shell/none.html', '?s=apple' ], [ '/search/batch/1.html', '?s=apple' ],
+		[ '/search', '?s=apple' ], [ '/searchx/', '?s=apple' ], [ '/search/', '' ], [ '/search/', '?s=' ], [ '/search/', '?x=apple' ], [ '/search/', '?S=apple' ] ] ) {
+		const live = parse( files[ '/search/' ] );
+		const before = unchanged( live );
+		await visit( { files, pathname, query, live }, async ( { doc, fetched } ) => {
+			assert.deepEqual( fetched, [], `${ pathname }${ query }` );
+			assert.deepEqual( unchanged( doc ), before );
+		} );
+	}
+	await visit( { files, pathname: '/search/index.html', query: '?s=apple' }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+	} );
+} );
+
+// What goes wrong leaves the page exactly as it was.
+const big = ( n ) => new Uint8Array( n ).fill( 0x20 );
+const padded = ( text, size ) => {
+	const bytes = new TextEncoder().encode( text );
+	const out = new Uint8Array( size ).fill( 0x20 );
+	out.set( bytes );
+	return out;
+};
+const paddedShell = ( text, size ) => {
+	// the padding in a comment in the head, which no region reads
+	const [ a, b ] = text.split( '</head>' );
+	const head = new TextEncoder().encode( `${ a }<!--` );
+	const tail = new TextEncoder().encode( `--></head>${ b }` );
+	const out = new Uint8Array( size ).fill( 0x78 );
+	out.set( head );
+	out.set( tail, size - tail.length );
+	return out;
+};
+const FAILURES = [
+	[ 'the index is not there', ( f ) => delete f[ '/search/index.json' ] ],
+	[ 'the index is not JSON', ( f ) => { f[ '/search/index.json' ] = '{"v":1,' ; } ],
+	[ 'the index has a short table', ( f ) => { const i = JSON.parse( f[ '/search/index.json' ] ); i.table.pop(); f[ '/search/index.json' ] = JSON.stringify( i ); } ],
+	[ 'the index names a shell that is a path', ( f ) => { const i = JSON.parse( f[ '/search/index.json' ] ); i.table[ 2 ] = '../x'; f[ '/search/index.json' ] = JSON.stringify( i ); } ],
+	[ 'the index names none for a count but 0', ( f ) => { const i = JSON.parse( f[ '/search/index.json' ] ); i.table[ 25 ] = 'none'; f[ '/search/index.json' ] = JSON.stringify( i ); } ],
+	[ 'the index names a count shell for another count', ( f ) => { const i = JSON.parse( f[ '/search/index.json' ] ); i.table[ 25 ] = 'count-1'; f[ '/search/index.json' ] = JSON.stringify( i ); } ],
+	[ 'the index has no stand-in number for a form', ( f ) => { const i = JSON.parse( f[ '/search/index.json' ] ); i.numbers = { 'form-1': 12 }; f[ '/search/index.json' ] = JSON.stringify( i ); } ],
+	[ 'the index has a batch that is no number', ( f ) => { const i = JSON.parse( f[ '/search/index.json' ] ); i.posts[ 0 ].batch = '1/../../x'; f[ '/search/index.json' ] = JSON.stringify( i ); } ],
+	[ 'the index is over 20 MB, by its length', ( f ) => { f[ '/search/index.json' ] = new Response( f[ '/search/index.json' ], { headers: { 'content-length': '20971521' } } ); } ],
+	[ 'the index is over 20 MB, as it is read', ( f ) => { f[ '/search/index.json' ] = padded( f[ '/search/index.json' ], 20971521 ); } ],
+	[ 'the shell is over 8 MB', ( f ) => { f[ '/search/shell/form-1.html' ] = paddedShell( f[ '/search/shell/form-1.html' ], 8388609 ); } ],
+	[ 'the network fails on the shell', ( f ) => { f[ '/search/shell/form-1.html' ] = new TypeError( 'Failed to fetch' ); } ],
+	[ 'the shell is a 404', ( f ) => delete f[ '/search/shell/form-1.html' ] ],
+	[ 'the page\'s own file is a 500', ( f ) => { f[ '/search/' ] = () => new Response( 'x', { status: 500 } ); } ],
+	[ 'a file is redirected out of /search/', ( f ) => {
+		const body = f[ '/search/shell/form-1.html' ];
+		f[ '/search/shell/form-1.html' ] = () => {
+			const r = new Response( body );
+			Object.defineProperty( r, 'url', { value: `${ ORIGIN }/elsewhere/form-1.html` } );
+			return r;
+		};
+	} ],
+	[ 'a batch is not there', ( f ) => delete f[ '/search/batch/1.html' ] ],
+	[ 'a batch lacks a result', ( f ) => { f[ '/search/batch/1.html' ] = f[ '/search/batch/1.html' ].replace( `${ MARK }-1001`, `${ MARK }-9999` ); } ],
+	[ 'the button is not there', ( f ) => delete f[ '/search/more.html' ] ],
+	[ 'the button has no button', ( f ) => { f[ '/search/more.html' ] = '<div class="wp-block-buttons"></div>'; } ],
+	[ 'the shell has no stand-in result', ( f ) => { f[ '/search/shell/form-1.html' ] = f[ '/search/shell/form-1.html' ].replaceAll( `${ MARK } `, 'x ' ); } ],
+	[ 'the shell\'s stand-ins are in two places', ( f ) => { f[ '/search/shell/form-1.html' ] = f[ '/search/shell/form-1.html' ].replace( '<p class="after">after</p>', `<p class="after">${ piece( 3 ) }</p>` ); } ],
+	[ 'the shell is the same as the page', ( f ) => { f[ '/search/shell/form-1.html' ] = f[ '/search/' ]; } ],
+];
+for ( const [ what, breaks ] of FAILURES ) {
+	test( `main.js: ${ what }: the page is left exactly as it was`, async () => {
+		const files = themeSite( makeIndex( 25 ) );
+		breaks( files );
+		const live = parse( typeof files[ '/search/' ] === 'string' ? files[ '/search/' ] : themeSite( makeIndex( 25 ) )[ '/search/' ] );
+		const before = unchanged( live );
+		await visit( { files, query: '?s=apple', live }, async ( { doc, fetched } ) => {
+			assert.ok( fetched.length >= 1 );
+			assert.deepEqual( unchanged( doc ), before );
+		} );
+	} );
+}
+
+test( 'main.js: control: just under the caps, the index (20 MB) and a shell (8 MB) are read', async () => {
+	const files = themeSite( makeIndex( 25 ) );
+	files[ '/search/index.json' ] = padded( files[ '/search/index.json' ], 20971520 );
+	files[ '/search/shell/form-1.html' ] = paddedShell( files[ '/search/shell/form-1.html' ], 8388608 );
+	await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+		assert.equal( shown( doc ).length, 10 );
+	} );
+} );
+
+test( 'main.js: an over-cap file is not read to its end', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	let pulled = 0;
+	files[ '/search/index.json' ] = () => new Response( new ReadableStream( {
+		pull( c ) {
+			pulled++;
+			c.enqueue( big( 1024 * 1024 ) );
+			if ( pulled > 100 ) {
+				c.close();
+			}
+		},
+	} ) );
+	await visit( { files, query: '?s=apple' }, async () => {
+		assert.ok( pulled <= 23, `pulled ${ pulled } MB` );
+	} );
+} );
+
+test( 'main.js: a live page a theme\'s script changed so the region\'s path leads elsewhere is left as it is', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	for ( const change of [
+		( live ) => live.body.querySelector( 'div.site' ).before( new dom.FakeElement( 'p' ) ),
+		( live ) => live.body.querySelector( 'header' ).before( new dom.FakeElement( 'div' ) ),
+		( live ) => live.body.querySelector( 'main' ).remove(),
+		( live ) => live.body.querySelector( 'div.site' ).replaceWith( new dom.FakeElement( 'svg', {}, 'http://www.w3.org/2000/svg' ) ),
+	] ) {
+		const live = parse( files[ '/search/' ] );
+		change( live );
+		const before = unchanged( live );
+		await visit( { files, query: '?s=apple', live }, async ( { doc, fetched } ) => {
+			assert.ok( fetched.some( ( u ) => u.endsWith( '/search/' ) ), 'the page\'s own file is read, fresh' );
+			assert.deepEqual( unchanged( doc ), before );
+		} );
+	}
+	// control: a change that leaves the path's names as they were (a class a script adds) is swapped
+	const live = parse( files[ '/search/' ] );
+	live.body.querySelector( 'div.site' ).setAttribute( 'class', 'site menu-open' );
+	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+	} );
+} );
+
+test( 'main.js: a none shell the same as the page (R15): the body is left, its class and the title set', async () => {
+	const index = makeIndex( 2 );
+	const files = themeSite( index );
+	files[ '/search/shell/none.html' ] = files[ '/search/' ].replace( '<title>Search &#8211; Example</title>', `<title>Nothing for ${ index.token }</title>` )
+		.replace( '<body class="search">', '<body class="search search-no-results">' );
+	const live = parse( files[ '/search/' ] );
+	const before = ser( live.body.childNodes );
+	const main = live.body.querySelector( 'main' );
+	await visit( { files, query: '?s=zzz', live }, async ( { doc } ) => {
+		assert.equal( ser( doc.body.childNodes ), before );
+		assert.equal( doc.body.querySelector( 'main' ), main );
+		assert.equal( doc.body.getAttribute( 'class' ), 'search search-no-results' );
+		assert.equal( doc.title, 'Nothing for zzz' );
+	} );
+} );
+
+test( 'main.js: a body that is the region (R11): its children are the shell\'s, the body element the page\'s', async () => {
+	const index = makeIndex( 2 );
+	const files = themeSite( index );
+	for ( const k of Object.keys( files ) ) {
+		if ( typeof files[ k ] === 'string' && k !== '/search/more.html' && k !== '/search/index.json' ) {
+			// no wrapper, and a shell has one more child of the body's than the page: the body is the region
+			files[ k ] = files[ k ].replace( /<div class="site">(.*)<\/div>\n/s, '$1\n' );
+			if ( k.startsWith( '/search/shell/' ) ) {
+				files[ k ] = files[ k ].replace( '<main class="site-main">', '<p class="note">results</p><main class="site-main">' );
+			}
+		}
+	}
+	const live = parse( files[ '/search/' ] );
+	const body = live.body;
+	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+		const { findRegion } = await region();
+		assert.deepEqual( findRegion( parse( files[ '/search/' ] ), parse( files[ '/search/shell/form-1.html' ] ) ).path, [] );
+		assert.equal( doc.body, body );
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+		assert.equal( doc.body.getAttribute( 'class' ), 'search search-results' );
+	} );
+} );
+
+test( 'main.js: classes are read as tokens, exactly (a quirks-mode page\'s selectors would match another case)', async () => {
+	const index = makeIndex( 2 );
+	const files = themeSite( index );
+	files[ '/search/shell/form-1.html' ] = files[ '/search/shell/form-1.html' ].replace( '<!DOCTYPE html>\n', '' )
+		.replace( `<p class="after">after</p>`, `<p class="after OFFPRINT-SEARCH-RESULT ${ MARK.toUpperCase() }-5">after</p>` );
+	await visit( { files, query: '?s=apple', live: parse( files[ '/search/' ] ) }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+		assert.equal( text( doc, '.after' ), 'after', 'a class in other letters is no stand-in, so it stays' );
+	} );
+} );
+
+test( 'main.js: is a module with no markup written, no selector built and no regular expression of the words', () => {
+	const js = fs.readFileSync( path.join( SEARCH, 'main.js' ), 'utf8' );
+	assert.doesNotMatch( js, /innerHTML|outerHTML|insertAdjacent|setHTML|createContextualFragment|querySelector|getElementsBy|matches\(|closest\(|eval\(|Function\(|\.write(?:ln)?\(|new RegExp|createRange/ );
+	// the exporter follows a module's static and dynamic imports (Links::from_module): only the two scripts beside it
+	const followed = [ ...js.matchAll( /(?:\bfrom|\bimport\s*\(?)\s*(["'])([^"'\r\n]+)\1/g ) ].map( ( m ) => m[ 2 ] );
+	assert.deepEqual( followed, [ './match.js', './region.js' ] );
+} );
+
+// The committed scripts are the ones these hashes were taken of: a change to any is a change to this test too, and
+// bin/check-site holds an export's copies to the tool's.
+const HASHES = {
+	'match.js': '8389db46713a7d75dc40f81e39bf2b2ff44c2be6cf19ace99d68f6686e102ba8',
+	'main.js': 'ad3e33c65e988dfdb2ea27d2de61cc039b50daeb81e8f51c1267b2d08c18b45f',
+	'region.js': 'ef061b71bc44ec99b6c5fecdcc89fdbc5a4298a2aeeda9cfa136a070358ae929',
+	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
+};
+test( 'the committed scripts are the ones these hashes were taken of', () => {
+	for ( const [ file, hash ] of Object.entries( HASHES ) ) {
+		assert.equal( crypto.createHash( 'sha256' ).update( fs.readFileSync( path.join( SEARCH, file ) ) ).digest( 'hex' ), hash, file );
+	}
+	assert.deepEqual( fs.readdirSync( SEARCH ).sort(), Object.keys( HASHES ).sort() );
+} );

@@ -767,6 +767,10 @@ sr_run_on() {
 sr_run_off() { wp option delete offprint_search_run >/dev/null 2>&1; }
 sr_no_run() { [ -z "$(wp db query "SELECT option_name FROM wp_options WHERE option_name='offprint_search_run'" --skip-column-names)" ]; }
 SR_NOSCRIPT='<noscript><p class="offprint-search-noscript">Search needs JavaScript, which is turned off in your browser.</p></noscript>'
+# Search's script, a module, on the search page and every version of it alike (R14).
+SR_MAIN="<script type=\"module\" src=\"$PUBLIC/wp-content/mu-plugins/offprint/search/main.js\"></script>"
+# sr_once FILE: how many times FILE loads search's script (as SR_MAIN, exactly), and how many times it names main.js
+sr_once() { printf '%s %s' "$(grep -oF "$SR_MAIN" "$1" | wc -l | tr -d ' ')" "$(grep -o 'search/main\.js' "$1" | wc -l | tr -d ' ')"; }
 
 # A page of WordPress's own at /search/, made before the slug was reserved (written into the database: the filter
 # would make it search-2).
@@ -808,6 +812,9 @@ check "search: ... and no result"                        lacks "$SR_EMPTY" offpr
 check "search: ... and no words"                         lacks "$SR_EMPTY" "$SR_TOKEN"
 check "search: ... and is the search page"               sh -c 'printf "%s" "$1" | grep -Eq "<body[^>]* class=\"([^\"]* )?search( [^\"]*)?\""' _ "$SR_EMPTY"
 check "search: a version has the same line"              contains "$SR_FORM" "$SR_NOSCRIPT"
+check "search: /search/ loads search's script, once (R14)" equals "$(printf '%s' "$SR_EMPTY" | grep -oF "$SR_MAIN" | wc -l | tr -d ' ')" 1
+check "search: ... and each version the same tag, once"    equals "$(printf '%s\n%s\n' "$SR_NONE" "$SR_FORM" | grep -oF "$SR_MAIN" | wc -l | tr -d ' ')" 2
+check "search: ... after the line, as on the search page"  sh -c 'for p in "$1" "$2"; do printf "%s" "$p" | tr -d "\n" | grep -qF "$3$4" || exit 1; done' _ "$SR_EMPTY" "$SR_FORM" "$SR_NOSCRIPT" "$SR_MAIN"
 check "search: ... once"                                 equals "$(printf '%s' "$SR_FORM" | grep -o 'offprint-search-noscript' | wc -l | tr -d ' ')" 1
 check "search: the none version holds the words, and no result" sh -c 'printf "%s" "$1" | grep -q "$2" && ! printf "%s" "$1" | grep -q offprint-search-result' _ "$SR_NONE" "$SR_TOKEN"
 check "search: the form-1 version holds the words, and results" sh -c 'printf "%s" "$1" | grep -q "$2" && printf "%s" "$1" | grep -q offprint-search-result-' _ "$SR_FORM" "$SR_TOKEN"
@@ -820,6 +827,8 @@ for sr_path in /search/shell/form-0.html '/search/?s=x' /search/hello/ /search/i
 done
 check "search: control: without the export header, /search/hello/ is WordPress's own search" equals "$(status_of "" /search/hello/)" 200
 check "search: without the export header, /search/ has none of it" lacks "$(fetch_with "" /search/)" "$SR_NOSCRIPT"
+check "search: ... nor its script"                       lacks "$(fetch_with "" /search/)$(fetch_with "" /search/shell/form-1.html)" 'search/main.js'
+check "search: no other page loads search's script, with the run" lacks "$(fetch /hello-static/)$(fetch /)" 'search/main.js'
 check "search: ... nor a version"                        lacks "$(fetch_with "" /search/shell/form-1.html)" offprint-search-result
 check "search: ... nor its line"                         lacks "$(fetch_with "" /search/shell/form-1.html)" "$SR_NOSCRIPT"
 check "search: ... nor any other page with the header"   lacks "$(fetch /hello-static/)" "$SR_NOSCRIPT"
@@ -827,6 +836,7 @@ sr_run_off
 check "search: with the header and no run, a version is none of it" lacks "$(fetch /search/shell/form-1.html)" offprint-search-result
 check "search: ... nor its line"                         lacks "$(fetch /search/shell/form-1.html)" "$SR_NOSCRIPT"
 check "search: ... nor /search/"                         lacks "$(fetch /search/)" "$SR_NOSCRIPT"
+check "search: ... nor its script"                       lacks "$(fetch /search/)$(fetch /search/shell/form-1.html)" 'search/main.js'
 
 # The probe, on the block theme. The newest post has a password, so it is no result (WordPress's search for a visitor
 # leaves it out), nor is the draft or the private post.
@@ -851,6 +861,9 @@ for f in none count-1 form-1; do
   check "search, twentytwentyfive: ... and the line, as /search/ has it" grep -qF "$SR_NOSCRIPT" "$SR_DIR/shell/$f.html"
 done
 check "search, twentytwentyfive: index.html has the line" grep -qF "$SR_NOSCRIPT" "$SR_DIR/index.html"
+for f in index.html shell/none.html shell/count-1.html shell/form-1.html; do
+  check "search, twentytwentyfive: $f loads search's script, once, the same tag" equals "$(sr_once "$SR_DIR/$f")" "1 1"
+done
 check "search, twentytwentyfive: ... and neither the token nor a result" \
   sh -c '! grep -q "$1" "$2" && ! grep -q offprint-search-result "$2"' _ "$SR_T" "$SR_DIR/index.html"
 check "search, twentytwentyfive: shell/none.html shows no result" sh -c '! grep -q offprint-search-result "$1"' _ "$SR_DIR/shell/none.html"
@@ -1153,6 +1166,19 @@ check "search export: the shells' stand-in results are the first two posts the e
 check "search export: ... in shell/count-1.html too"      equals "$(sr_marks "$SE/search/shell/count-1.html")" "$SE_FIRST2"
 check "search export: shell/none.html and /search/ show none" sh -c 'test -s "$1/search/shell/none.html" && test -s "$1/search/index.html" && ! grep -q offprint-search-result "$1/search/shell/none.html" "$1/search/index.html"' _ "$SE"
 check "search export: the search page has the line"       grep -qF "$SR_NOSCRIPT" "$SE/search/index.html"
+# R14: search's script, on the search page and every version of it (the shells and the batches) alike, once each; the
+# button (a fragment) and every other page never.
+SE_MAIN_N=0
+for f in "$SE"/search/index.html "$SE"/search/shell/*.html "$SE"/search/batch/*.html; do
+  SE_MAIN_N=$((SE_MAIN_N + 1))
+  check "search export: ${f#"$SE"/} loads search's script, once, the same tag" equals "$(sr_once "$f")" "1 1"
+done
+check "search export: control: the search page, three shells and every batch were looked at ($SE_MAIN_N)" equals "$SE_MAIN_N" "$((SE_B + 4))"
+check "search export: the button does not load it"       equals "$(sr_once "$SE/search/more.html")" "0 0"
+check "search export: no page outside search/ loads it"  equals "$(grep -rlF 'search/main.js' --include='*.html' "$SE" | grep -vc "^$SE/search/")" 0
+for f in main.js match.js region.js; do
+  check "search export: $f is exported, the tool's own"   cmp -s "$SE/wp-content/mu-plugins/offprint/search/$f" "$TOOL/plugin/offprint/search/$f"
+done
 check "search export: a post's url is its page, site-relative" equals "$(se_post "$SE" "$HELLO_ID" url)" /hello-static/
 check "search export: ... its title as its page shows it" equals "$(se_post "$SE" "$HELLO_ID" title)" "Hello static"
 check "search export: a post with no excerpt of its own has none (not the one WordPress makes of its content)" \
@@ -1338,6 +1364,7 @@ check "search forms off: control: the search forms are there ($(sf_search_forms 
 check "search forms off: none goes to /search/"           equals "$(sf_search_forms "$SE" | grep -c 'action="/search/"')" 0
 check "search forms off: no page loads the forwarder"     equals "$(grep -rlF 'search/forward.js' --include='*.html' "$SE" | wc -l | tr -d ' ')" 0
 check "search forms off: ... and it is not exported"      test ! -e "$SE/wp-content/mu-plugins/offprint/search"
+check "search forms off: no page loads search's script"  equals "$(grep -rlF 'search/main.js' --include='*.html' "$SE" | wc -l | tr -d ' ')" 0
 check "search forms off: no search form is warned of as one that sends more" lacks "$EXPORT_OUT" "a search form on"
 check "search forms off: ... they are warned of as forms always were" contains "$EXPORT_OUT" "a form posting to $PUBLIC/ is on"
 wp post delete "$SF_BLOCK" "$SF_HAND" --force >/dev/null

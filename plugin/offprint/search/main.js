@@ -80,8 +80,10 @@ function* elementsUnder(root, skip = () => false) {
   }
 }
 
-// NODE imported into the page with every noscript in it taken out (R33): what it holds would be live elements here.
+// NODE imported into the page with every noscript in it taken out (R33): what it holds would be live elements here. A
+// noscript itself is nothing to import: the search stops.
 function imported(node) {
+  if (isNoscript(node)) throw new Error('a noscript');
   const copy = document.importNode(node, true);
   const gone = [...under(copy, isNoscript)].filter((n) => n.nodeType === 1 && isNoscript(n));
   for (const n of gone) n.remove();
@@ -334,6 +336,8 @@ async function start() {
 
   let fresh = null;
   let target = null;
+  // The button, when it goes beside the region itself (the region is the results' list): put in with it, at the swap.
+  let besideRegion = false;
   // The last result shown: each press puts the next ones right after it.
   let last = first.nodes.length > 0 ? first.nodes[first.nodes.length - 1] : null;
   if (region === null) {
@@ -377,7 +381,13 @@ async function start() {
       marks[0].before(...first.nodes);
       for (const m of marks) m.remove();
       // R31: after the list when the results are its items (a div is no list item), else right after the last result.
-      if (more) (isHtml(list, 'ul') || isHtml(list, 'ol') ? list : last).after(more);
+      // A list that is the region itself has no parent yet: the button goes in beside it when it is swapped in.
+      if (more && (isHtml(list, 'ul') || isHtml(list, 'ol'))) {
+        if (list === fresh) besideRegion = true;
+        else list.after(more);
+      } else if (more) {
+        last.after(more);
+      }
     }
   }
 
@@ -388,7 +398,8 @@ async function start() {
       // the body is the region: its children are the shell's, the element (and its listeners) the page's
       document.body.replaceChildren(...Array.from(fresh.childNodes));
     } else {
-      target.replaceWith(fresh);
+      if (besideRegion) target.replaceWith(fresh, more);
+      else target.replaceWith(fresh);
     }
   }
   // R10: the body's class (a checked file's value, which holds no word) and the title, the words in as text.

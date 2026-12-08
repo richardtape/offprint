@@ -640,6 +640,36 @@ for ( const list of [ 'ul', 'ol', 'div' ] ) {
 	} );
 }
 
+// R31 where the region is the list itself: the empty page prints the same empty list, the shells fill it. The list
+// has no parent until it is swapped in, so the button goes in beside it then.
+for ( const list of [ 'ul', 'ol' ] ) {
+	test( `main.js: a region that is the results' ${ list } itself: one button, right after the list, and pressing it pages to the end`, async () => {
+		const index = makeIndex( 45, { pageSize: 10 } );
+		const files = themeSite( index, { list } );
+		const page = ( items ) => themePage( { main: `<h1>Results</h1><${ list } class="results">${ items }</${ list }>` } );
+		files[ '/search/' ] = page( '' );
+		files[ '/search/shell/none.html' ] = page( '' );
+		files[ '/search/shell/form-1.html' ] = page( `${ piece( 1 ) }${ piece( 2 ) }` );
+		files[ '/search/shell/count-1.html' ] = files[ '/search/shell/form-1.html' ];
+		const { findRegion } = await region();
+		const r = findRegion( parse( files[ '/search/' ] ), parse( files[ '/search/shell/form-1.html' ] ) );
+		assert.equal( r.shell.localName, list, 'control: the region is the list' );
+		await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+			const results = doc.body.querySelector( '.results' );
+			const buttons = () => doc.body.querySelectorAll( 'button' );
+			assert.equal( buttons().length, 1 );
+			const kids = results.parentNode.childNodes.filter( ( c ) => c instanceof dom.FakeElement );
+			assert.ok( kids[ kids.indexOf( results ) + 1 ].classList.contains( 'wp-block-buttons' ), 'right after the list' );
+			for ( const total of [ 20, 30, 40, 45 ] ) {
+				dom.fire( buttons()[ 0 ], 'click' );
+				await until( () => shown( doc ).length === total );
+				assert.deepEqual( shown( doc ), Array.from( { length: total }, ( _, i ) => 1000 + i ) );
+			}
+			assert.equal( buttons().length, 0 );
+		} );
+	} );
+}
+
 test( 'main.js: a press once a theme\'s script took the button or the last result away adds nothing', async () => {
 	for ( const take of [ ( doc ) => doc.body.querySelector( '.wp-block-buttons' ).remove(), ( doc ) => byClass( doc.body, MARK ).pop().remove() ] ) {
 		const index = makeIndex( 45, { pageSize: 10 } );
@@ -887,6 +917,8 @@ const FAILURES = [
 	[ 'a batch lacks a result', ( f ) => { f[ '/search/batch/1.html' ] = f[ '/search/batch/1.html' ].replace( `${ MARK }-1001`, `${ MARK }-9999` ); } ],
 	[ 'the button is not there', ( f ) => delete f[ '/search/more.html' ] ],
 	[ 'the button has no button', ( f ) => { f[ '/search/more.html' ] = '<div class="wp-block-buttons"></div>'; } ],
+	// (text first, so the body is open: a noscript first would be the head's)
+	[ 'the button is a noscript\'s (its first element a noscript)', ( f ) => { f[ '/search/more.html' ] = `&#8203;<noscript>${ f[ '/search/more.html' ] }</noscript>`; } ],
 	[ 'the shell has no stand-in result', ( f ) => { f[ '/search/shell/form-1.html' ] = f[ '/search/shell/form-1.html' ].replaceAll( `${ MARK } `, 'x ' ); } ],
 	[ 'the shell\'s stand-ins are in two places', ( f ) => { f[ '/search/shell/form-1.html' ] = f[ '/search/shell/form-1.html' ].replace( '<p class="after">after</p>', `<p class="after">${ piece( 3 ) }</p>` ); } ],
 	[ 'the shell is the same as the page', ( f ) => { f[ '/search/shell/form-1.html' ] = f[ '/search/' ]; } ],
@@ -1016,7 +1048,7 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
 	'match.js': '8389db46713a7d75dc40f81e39bf2b2ff44c2be6cf19ace99d68f6686e102ba8',
-	'main.js': '42f7345126fd2eb88941454a67e3011ee47fd6d9fd9cd3b71e5834b9bbbf1e76',
+	'main.js': '94380eac01f3898f3899139c2955044b88baa0ef8b620164c9a612f055d28f81',
 	'region.js': 'ef061b71bc44ec99b6c5fecdcc89fdbc5a4298a2aeeda9cfa136a070358ae929',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };

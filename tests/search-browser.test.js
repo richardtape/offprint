@@ -1194,6 +1194,41 @@ test( 'main.js: the region itself must be as the file has it, its name and each 
 	} );
 } );
 
+// Before WordPress 7.0, core's skip link script gives the page's first main an id (wp--skip-link--target) and links to
+// it. When that main is the region, the shell's main, swapped in, has none: the link would point at nothing.
+test( 'main.js: an id a script gave the region (core\'s skip link target, before 7.0) is carried to the region swapped in; nothing else of the live element is', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	const live = parse( files[ '/search/' ] );
+	const main = live.body.querySelector( 'main' );
+	main.setAttribute( 'id', 'wp--skip-link--target' );
+	main.setAttribute( 'data-revealed', '1' );
+	live.body.querySelector( 'div.site' ).before( skipLink() );
+	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+		const now = doc.body.querySelector( 'main' );
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+		assert.notEqual( now, main, 'control: swapped' );
+		assert.equal( now.getAttribute( 'id' ), 'wp--skip-link--target', 'the skip link has its target' );
+		assert.equal( doc.getElementById( 'wp--skip-link--target' ), now );
+		assert.ok( ! now.hasAttribute( 'data-revealed' ), 'only the id' );
+		assert.equal( now.getAttribute( 'class' ), 'site-main' );
+	} );
+	// control: a live region with no id of a script's: the swapped-in one has none
+	await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+		assert.ok( ! doc.body.querySelector( 'main' ).hasAttribute( 'id' ) );
+	} );
+	// the words are never an id: an id the live element has from the file is the file's, and stays as the shell has it
+	const withId = themeSite( makeIndex( 2 ) );
+	for ( const k of Object.keys( withId ) ) {
+		if ( typeof withId[ k ] === 'string' ) {
+			withId[ k ] = withId[ k ].replace( '<main class="site-main">', '<main class="site-main" id="main">' );
+		}
+	}
+	await visit( { files: withId, query: '?s=apple' }, async ( { doc } ) => {
+		assert.equal( doc.body.querySelector( 'main' ).getAttribute( 'id' ), 'main' );
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+	} );
+} );
+
 // A search box in the footer, outside the results' part, whose ATTR holds the stand-in words in the versions (a theme's
 // footer widget): '' (or PAGE) on the search page and its batches, the token on each shell.
 function withFooterBox( files, token, attr = 'value', page = '' ) {
@@ -1349,7 +1384,7 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
 	'match.js': '3cc786c0d3fc8ec1468978cad51febcd59e3b125f9d40925b9c1163255c4b8d8',
-	'main.js': 'de0561e343e86f6adde1da3bec332797950037e5d321821100d941c2667be085',
+	'main.js': '9559503a985cca1c9c0c420d481306595bc5c1b60ffcfd300647c39456569b33',
 	'region.js': '28c70c5f11eb974c4219cfbb7e28ebde35b79b65d7e3f44d34cc4798c23b9d2d',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };

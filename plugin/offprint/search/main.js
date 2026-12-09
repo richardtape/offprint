@@ -386,6 +386,14 @@ async function start() {
     target = locate(document.body, own.doc.body, region.path);
     if (target === null) throw new Error('the page is not as its file is');
     fresh = imported(region.shell);
+    // An id a script gave the live region (before WordPress 7.0, core's skip link script gives the page's first main
+    // the id its link points at) goes with it to the region swapped in, when neither the file's region nor the shell's
+    // has one: else the link points at nothing after a search. Only the id, only the live element's own (a script's,
+    // never the words: no word is put into the live page's elements but a slot's).
+    const id = plainAttribute(target, 'id');
+    if (region.path.length > 0 && id !== null && plainAttribute(region.page, 'id') === null && plainAttribute(fresh, 'id') === null) {
+      fresh.setAttribute('id', id);
+    }
     const marks = [];
     const texts = [];
     const elements = [fresh];

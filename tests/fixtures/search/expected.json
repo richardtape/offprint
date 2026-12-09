@@ -1,4 +1,5 @@
 {
+ "token": "abcdef0123456789abcdef01",
  "regions": {
   "block": {
    "shell/none.html": [
@@ -153,7 +154,106 @@
     1
    ]
   },
-  "frameset": {}
+  "frameset": {},
+  "slot-outside": {
+   "shell/none.html": [
+    0,
+    1
+   ],
+   "shell/form-1.html": [
+    0,
+    1
+   ],
+   "shell/count-1.html": [
+    0,
+    1
+   ]
+  },
+  "slot-widens": {
+   "shell/none.html": [
+    0
+   ],
+   "shell/form-1.html": [
+    0
+   ],
+   "shell/count-1.html": [
+    0
+   ]
+  }
+ },
+ "slots": {
+  "slot-outside": {
+   "shell/none.html": [
+    [
+     [
+      0,
+      0,
+      1,
+      0
+     ],
+     "aria-label"
+    ],
+    [
+     [
+      0,
+      0,
+      1,
+      0
+     ],
+     "value"
+    ]
+   ],
+   "shell/form-1.html": [
+    [
+     [
+      0,
+      0,
+      1,
+      0
+     ],
+     "aria-label"
+    ],
+    [
+     [
+      0,
+      0,
+      1,
+      0
+     ],
+     "value"
+    ]
+   ],
+   "shell/count-1.html": [
+    [
+     [
+      0,
+      0,
+      1,
+      0
+     ],
+     "aria-label"
+    ],
+    [
+     [
+      0,
+      0,
+      1,
+      0
+     ],
+     "value"
+    ]
+   ]
+  },
+  "slot-widens": {
+   "shell/none.html": [],
+   "shell/form-1.html": [],
+   "shell/count-1.html": []
+  },
+  "block": {
+   "shell/none.html": [],
+   "shell/form-1.html": [],
+   "shell/count-1.html": []
+  }
  },
  "readable": {
   "block": true,
@@ -182,6 +282,8 @@
   "marked-body": false,
   "esc": false,
   "token-in-html": false,
-  "frameset": false
+  "frameset": false,
+  "slot-outside": true,
+  "slot-widens": true
  }
 }

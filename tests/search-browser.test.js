@@ -116,7 +116,7 @@ for ( const [ dir, shells ] of Object.entries( EXPECTED.regions ) ) {
 			const { findRegion } = await region();
 			const page = parse( fixture( dir, 'index.html' ) );
 			const shell = parse( fixture( dir, file ) );
-			const r = findRegion( page, shell );
+			const r = findRegion( page, shell, EXPECTED.token );
 			if ( want === null ) {
 				assert.equal( r, null );
 				return;
@@ -124,6 +124,17 @@ for ( const [ dir, shells ] of Object.entries( EXPECTED.regions ) ) {
 			assert.deepEqual( r.path, want );
 			assert.equal( r.page, walk( page.body, want ) );
 			assert.equal( r.shell, walk( shell.body, want ) );
+		} );
+	}
+}
+
+for ( const [ dir, shells ] of Object.entries( EXPECTED.slots ) ) {
+	for ( const [ file, want ] of Object.entries( shells ) ) {
+		test( `region.js: ${ dir } ${ file }: the token slots outside the region expected.json gives (as lib/search.php finds them)`, async () => {
+			const { findRegion } = await region();
+			const slots = [];
+			findRegion( parse( fixture( dir, 'index.html' ) ), parse( fixture( dir, file ) ), EXPECTED.token, slots );
+			assert.deepEqual( slots.map( ( s ) => [ s.path, s.name ] ), want );
 		} );
 	}
 }
@@ -143,11 +154,12 @@ function regionsByPhp( pairs ) {
 	const code = `require $argv[1] . '/lib/html.php'; require $argv[1] . '/lib/search.php';
 		$out = array();
 		foreach (json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR) as [$a, $b]) {
-			$r = offprint_search_region(offprint_html_parse($a), offprint_html_parse($b));
-			$out[] = null === $r ? null : $r['path'];
+			$slots = null;
+			$r = offprint_search_region(offprint_html_parse($a), offprint_html_parse($b), $argv[2], $slots);
+			$out[] = array(null === $r ? null : $r['path'], array_map(fn ($s) => array($s['path'], $s['name']), $slots));
 		}
 		echo json_encode($out);`;
-	return JSON.parse( execFileSync( 'php', [ '-r', code, path.join( HERE, '..' ) ], { input: JSON.stringify( pairs ), maxBuffer: 64 * 1024 * 1024 } ).toString() );
+	return JSON.parse( execFileSync( 'php', [ '-r', code, path.join( HERE, '..' ), EXPECTED.token ], { input: JSON.stringify( pairs ), maxBuffer: 64 * 1024 * 1024 } ).toString() );
 }
 
 function fixturePairs() {
@@ -177,7 +189,10 @@ function random( seed ) {
 function randomPairs( n ) {
 	const rnd = random( 20261208 );
 	const pick = ( list ) => list[ Math.floor( rnd() * list.length ) ];
-	const ATTRS = [ '', ' class="a"', ' class="b"', ' id="x"', ' class="a" id="x"', ' id="x" class="a"', ' data-q="1"' ];
+	// (and token slots: the stand-in words, or none, in an attribute of the five and in one that is not)
+	const T = EXPECTED.token;
+	const ATTRS = [ '', ' class="a"', ' class="b"', ' id="x"', ' class="a" id="x"', ' id="x" class="a"', ' data-q="1"',
+		' title=""', ` title="${ T }"`, ` value="${ T }" alt="${ T }"`, ' value=""', ` class="a" title="${ T }"`, ` data-q="${ T }"`, ` aria-label="${ T }"` ];
 	// a page as a list of nodes: [ name, attrs, kids ] or a string (text) or { c: text } (a comment)
 	const node = ( depth ) => {
 		const r = rnd();
@@ -207,8 +222,12 @@ function randomPairs( n ) {
 			kids.splice( i, 1 );
 		} else if ( typeof at === 'string' || at.c !== undefined ) {
 			kids[ i ] = pick( [ 'changed', ' ', { c: 'z' } ] );
-		} else if ( r < 0.7 ) {
+		} else if ( r < 0.55 ) {
 			at[ 1 ] = pick( ATTRS );
+		} else if ( r < 0.7 ) {
+			// the stand-in words in an attribute the page leaves empty, or doesn't have: a token slot (or, on an element
+			// with other attributes, a difference)
+			at[ 1 ] = at[ 1 ] === ' value=""' ? ` value="${ T }"` : `${ at[ 1 ] === ' title=""' ? '' : at[ 1 ] } title="${ T }"`;
 		} else {
 			at[ 0 ] = pick( [ 'article', 'div', 'p' ] );
 		}
@@ -220,6 +239,15 @@ function randomPairs( n ) {
 		change( shell );
 		if ( rnd() < 0.4 ) {
 			change( shell );
+		}
+		if ( rnd() < 0.3 ) {
+			// and the stand-in words in an attribute of one element anywhere (a search box outside the results)
+			const all = ( kids ) => kids.filter( ( k ) => typeof k !== 'string' && k.c === undefined ).flatMap( ( k ) => [ k, ...all( k[ 2 ] ) ] );
+			const els = all( shell );
+			if ( els.length > 0 ) {
+				const el = pick( els );
+				el[ 1 ] = el[ 1 ] === ' value=""' ? ` value="${ T }"` : `${ el[ 1 ] === ' title=""' ? '' : el[ 1 ] } title="${ T }"`;
+			}
 		}
 		const body = ( kids ) => `<!DOCTYPE html><html><head><title>t</title></head><body class="${ pick( [ 'a', 'b' ] ) }">${ kids.map( html ).join( '' ) }</body></html>`;
 		pairs.push( [ body( page ), body( shell ) ] );
@@ -233,14 +261,19 @@ test( 'region.js: the same region as lib/search.php for every fixture pair and 4
 	dom.prime( pairs.flat() );
 	const php = regionsByPhp( pairs );
 	let regions = 0;
+	let slotted = 0;
 	pairs.forEach( ( [ a, b ], i ) => {
-		const r = findRegion( parse( a ), parse( b ) );
-		assert.deepEqual( r === null ? null : r.path, php[ i ], `pair ${ i }:\n${ a }\n${ b }` );
+		const slots = [];
+		const r = findRegion( parse( a ), parse( b ), EXPECTED.token, slots );
+		assert.deepEqual( [ r === null ? null : r.path, slots.map( ( s ) => [ s.path, s.name ] ) ], php[ i ], `pair ${ i }:\n${ a }\n${ b }` );
 		regions += r === null ? 0 : 1;
+		slotted += slots.length > 0 ? 1 : 0;
 	} );
-	// control: most differ somewhere, some don't (a change can be undone by the parser), and the paths are of every depth
+	// control: most differ somewhere, some don't (a change can be undone by the parser), and the paths are of every depth;
+	// and some have slots outside their region
 	assert.ok( regions > 300 && regions < pairs.length, `${ regions } of ${ pairs.length }` );
-	assert.ok( php.some( ( p ) => p && p.length >= 3 ) && php.some( ( p ) => p && p.length === 0 ) );
+	assert.ok( php.some( ( [ p ] ) => p && p.length >= 3 ) && php.some( ( [ p ] ) => p && p.length === 0 ) );
+	assert.ok( slotted >= 25, `${ slotted } pairs with slots` );
 } );
 
 test( 'region.js: elements are equal by namespace and local name, attributes by namespace and qualified name, in any order', async () => {
@@ -1161,6 +1194,99 @@ test( 'main.js: the region itself must be as the file has it, its name and each 
 	} );
 } );
 
+// A search box in the footer, outside the results' part, whose ATTR holds the stand-in words in the versions (a theme's
+// footer widget): '' (or PAGE) on the search page and its batches, the token on each shell.
+function withFooterBox( files, token, attr = 'value', page = '' ) {
+	const box = ( v ) => `<footer><form role="search" method="get" action="/search/"><input type="search" name="s" class="foot" ${ attr }="${ v }"></form></footer>`;
+	for ( const k of Object.keys( files ) ) {
+		if ( typeof files[ k ] === 'string' && k !== '/search/more.html' && k !== '/search/index.json' ) {
+			files[ k ] = files[ k ].replace( '<footer><p>Example site</p></footer>', box( k.startsWith( '/search/shell/' ) ? token : page ) );
+		}
+	}
+	return files;
+}
+const footBox = ( doc ) => doc.body.querySelector( 'footer' ).querySelector( 'input' );
+
+test( 'main.js: a search box outside the region that holds the words (a token slot) is given them in the live page: the region stays the results\' part, the menu the page\'s own', async () => {
+	const index = makeIndex( 2 );
+	const files = withFooterBox( themeSite( index ), index.token );
+	const { findRegion } = await region();
+	assert.deepEqual( findRegion( parse( files[ '/search/' ] ), parse( files[ '/search/shell/form-1.html' ] ), index.token ).path, [ 0, 1 ], 'control: the main' );
+	assert.deepEqual( findRegion( parse( files[ '/search/' ] ), parse( files[ '/search/shell/form-1.html' ] ) ).path, [ 0 ], 'control: with no words, the whole wrapper' );
+	const live = parse( files[ '/search/' ] );
+	const nav = live.body.querySelector( 'nav' );
+	const footer = live.body.querySelector( 'footer' );
+	const box = footBox( live );
+	const main = live.body.querySelector( 'main' );
+	await visit( { files, query: '?s=Apple', live }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+		assert.equal( main.parentNode, null, 'the main is swapped' );
+		assert.equal( doc.body.querySelector( 'nav' ), nav, "the menu is the page's own, untouched" );
+		assert.equal( doc.body.querySelector( 'footer' ), footer );
+		assert.equal( footBox( doc ), box, "the box is the page's own" );
+		assert.equal( box.getAttribute( 'value' ), 'Apple', 'the words in it, as typed' );
+	} );
+	// markup in the words is an attribute's value, no element (the none shell has the slot too)
+	await visit( { files, query: `?s=${ encodeURIComponent( '"><b>zzz' ) }` }, async ( { doc } ) => {
+		assert.equal( footBox( doc ).getAttribute( 'value' ), '"><b>zzz' );
+		assert.equal( doc.body.querySelectorAll( 'b' ).length, 0 );
+		assert.equal( text( doc, 'h1' ), 'Nothing found for “"><b>zzz”', 'control: the none shell' );
+	} );
+} );
+
+test( 'main.js: a token slot the live page no longer has as its file has it is left as it is, and the page is searched all the same', async () => {
+	const index = makeIndex( 2 );
+	const files = withFooterBox( themeSite( index ), index.token, 'placeholder' );
+	for ( const [ what, change, after ] of [
+		[ 'a script set the box\'s placeholder', ( live ) => footBox( live ).setAttribute( 'placeholder', 'Search the site' ), ( doc ) => footBox( doc ).getAttribute( 'placeholder' ) === 'Search the site' ],
+		[ 'a script took the box\'s placeholder away', ( live ) => footBox( live ).removeAttribute( 'placeholder' ), ( doc ) => ! footBox( doc ).hasAttribute( 'placeholder' ) ],
+		[ 'a script took the footer away', ( live ) => live.body.querySelector( 'footer' ).remove(), ( doc ) => ! doc.body.querySelector( 'footer' ) ],
+		[ 'a script put in a copy of the box\'s form before it (which is the page\'s can\'t be told)', ( live ) => live.body.querySelector( 'footer' ).childNodes[ 0 ].before( made( '<form role="search" method="get" action="/search/"><input type="search" name="s" class="foot" placeholder=""></form>' ) ),
+			( doc ) => footBox( doc ).getAttribute( 'placeholder' ) === '' && doc.body.querySelector( 'footer' ).querySelectorAll( 'input' ).every( ( i ) => i.getAttribute( 'placeholder' ) === '' ) ],
+	] ) {
+		const live = parse( files[ '/search/' ] );
+		change( live );
+		await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+			assert.deepEqual( shown( doc ), [ 1000, 1001 ], what );
+			assert.ok( after( doc ), `${ what }: left as it was` );
+		} );
+	}
+	// control: unchanged, the slot is filled
+	await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+		assert.equal( footBox( doc ).getAttribute( 'placeholder' ), 'apple' );
+	} );
+} );
+
+test( 'main.js: an attribute that holds the words and is no token slot still widens the region (the whole wrapper is swapped)', async () => {
+	const index = makeIndex( 2 );
+	for ( const [ attr, page ] of [ [ 'data-q', '' ], [ 'value', 'x' ] ] ) {
+		const files = withFooterBox( themeSite( index ), index.token, attr, page );
+		const { findRegion } = await region();
+		assert.deepEqual( findRegion( parse( files[ '/search/' ] ), parse( files[ '/search/shell/form-1.html' ] ), index.token ).path, [ 0 ], attr );
+		const live = parse( files[ '/search/' ] );
+		const nav = live.body.querySelector( 'nav' );
+		await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+			assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+			assert.notEqual( doc.body.querySelector( 'nav' ), nav, `${ attr }: the menu is the shell's copy` );
+			assert.equal( footBox( doc ).getAttribute( attr ), attr === 'value' ? 'apple' : index.token, `${ attr }: as in any region` );
+		} );
+	}
+} );
+
+test( 'main.js: a none shell the same as the page but for a token slot: the body is left, the slot given the words', async () => {
+	const index = makeIndex( 2 );
+	const files = withFooterBox( themeSite( index ), index.token );
+	files[ '/search/shell/none.html' ] = files[ '/search/' ].replace( '<title>Search &#8211; Example</title>', `<title>Nothing for ${ index.token }</title>` )
+		.replace( 'class="foot" value=""', `class="foot" value="${ index.token }"` );
+	const live = parse( files[ '/search/' ] );
+	const main = live.body.querySelector( 'main' );
+	await visit( { files, query: '?s=zzz', live }, async ( { doc } ) => {
+		assert.equal( doc.body.querySelector( 'main' ), main );
+		assert.equal( footBox( doc ).getAttribute( 'value' ), 'zzz' );
+		assert.equal( doc.title, 'Nothing for zzz' );
+	} );
+} );
+
 test( 'main.js: a none shell the same as the page: the body is left, its class and the title set', async () => {
 	const index = makeIndex( 2 );
 	const files = themeSite( index );
@@ -1223,8 +1349,8 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
 	'match.js': '3cc786c0d3fc8ec1468978cad51febcd59e3b125f9d40925b9c1163255c4b8d8',
-	'main.js': 'de36ea70df4c4fe9d601874a294f676825f86e6c44bd4b01891b42ea0cc03b55',
-	'region.js': '20153060d044c1f653df02f5d5b76f99d32c75c32caf689295f5ad8d54c0f13b',
+	'main.js': 'de0561e343e86f6adde1da3bec332797950037e5d321821100d941c2667be085',
+	'region.js': '28c70c5f11eb974c4219cfbb7e28ebde35b79b65d7e3f44d34cc4798c23b9d2d',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };
 test( 'the committed scripts are the ones these hashes were taken of', () => {

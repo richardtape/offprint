@@ -16,10 +16,15 @@
  *   Compare the page's and the shell's body, ignoring its own attributes (and html's, and the head: WordPress's body
  *   class differs between "no results" and "results" on every shell). Two nodes are equal when they are the same kind;
  *   text and comments by their data; elements by namespace and local name, the same attributes (by namespace and
- *   qualified name) with the same values (order ignored) and equal child node lists. Starting at body: when every child pair is equal there is no difference, so no region. Else, when
- *   both child lists are as long, exactly one pair differs, and that pair is two elements of the same name and
- *   attributes, descend into it and repeat; otherwise the element now at is the region. The region's path is its
- *   element-child indexes (elements only) from body, the same in both pages by construction.
+ *   qualified name) with the same values (order ignored) and equal child node lists. Starting at body: when every child
+ *   pair is equal there is no difference, so no region. Else, when both child lists are as long, exactly one pair
+ *   differs, and that pair is two elements of the same name and attributes, descend into it and repeat; otherwise the
+ *   element now at is the region. The region's path is its element-child indexes (elements only) from body, the same in
+ *   both pages by construction.
+ *   Token slots: two elements also count as having the same attributes when the only ones that differ are among value,
+ *   placeholder, title, alt and aria-label, of no namespace, each empty or absent on the page and exactly the stand-in
+ *   words on the shell (a search box that holds the words, outside the results too). Such a slot outside the region is
+ *   listed (its path and name): the script puts the visitor's words there in the live page, as it does in the region.
  */
 
 declare(strict_types=1);
@@ -46,26 +51,71 @@ function offprint_search_attrs( Dom\Element $el ): array {
 	return $out;
 }
 
-/** Whether two elements are of one name (and namespace) with the same attributes: what descending into a pair needs. */
+/** Whether two elements are of one name (and namespace) with the same attributes, exactly. */
 function offprint_search_same_shell( Dom\Element $a, Dom\Element $b ): bool {
 	return $a->localName === $b->localName && $a->namespaceURI === $b->namespaceURI
 		&& offprint_search_attrs( $a ) === offprint_search_attrs( $b );
 }
 
+/** The attributes the visitor's words may go into, where the shell holds exactly the stand-in words (main.js's WORD_ATTRIBUTES). */
+const OFFPRINT_SEARCH_SLOTS = array( 'value', 'placeholder', 'title', 'alt', 'aria-label' );
+
 /**
- * Whether two nodes are equal by the region rule. No recursion (a page can nest deeply): a stack of pairs. A template's
- * content is out of childNodes in PHP, as in a browser, so it is never compared, here or in region.js.
+ * Whether a page's element and a shell's are alike by the region rule, and its token slots: null when they are not of
+ * one name (and namespace) with the same attributes, else the names of the attributes that differ only as a slot (sorted;
+ * none when they are the same exactly). A slot is one of OFFPRINT_SEARCH_SLOTS, of no namespace, empty or absent on the
+ * page, exactly the stand-in words ($token, never empty) on the shell: where the theme prints the words (a search box's
+ * value, outside the results too), which the script puts there in the live page. Any other difference is one, as ever:
+ * never an address, a style or an event handler.
  */
-function offprint_search_equal( Dom\Node $a, Dom\Node $b ): bool {
+function offprint_search_slots_of( Dom\Element $page, Dom\Element $shell, string $token ): ?array {
+	if ( $page->localName !== $shell->localName || $page->namespaceURI !== $shell->namespaceURI ) {
+		return null;
+	}
+	$x = offprint_search_attrs( $page );
+	$y = offprint_search_attrs( $shell );
+	$slots = array();
+	foreach ( $y as $k => $v ) {
+		if ( array_key_exists( $k, $x ) && $x[ $k ] === $v ) {
+			continue;
+		}
+		$name = substr( (string) $k, 1 );
+		if ( '' !== $token && $v === $token && '|' === ( (string) $k )[0] && in_array( $name, OFFPRINT_SEARCH_SLOTS, true ) && '' === ( $x[ $k ] ?? '' ) ) {
+			$slots[] = $name;
+			continue;
+		}
+		return null;
+	}
+	foreach ( array_keys( $x ) as $k ) {
+		if ( ! array_key_exists( $k, $y ) ) {
+			return null;
+		}
+	}
+	sort( $slots );
+	return $slots;
+}
+
+/**
+ * Whether two nodes are equal by the region rule (token slots are no difference: offprint_search_slots_of()). No
+ * recursion (a page can nest deeply): a stack of pairs. A template's content is out of childNodes in PHP, as in a
+ * browser, so it is never compared, here or in region.js. When they are equal, $found gets each slot as array( page
+ * element, attribute name ), in the order region.js finds them.
+ */
+function offprint_search_equal( Dom\Node $a, Dom\Node $b, string $token = '', array &$found = array() ): bool {
 	$stack = array( array( $a, $b ) );
+	$slots = array();
 	while ( array() !== $stack ) {
 		[ $x, $y ] = array_pop( $stack );
 		if ( $x->nodeType !== $y->nodeType ) {
 			return false;
 		}
 		if ( $x instanceof Dom\Element ) {
-			if ( ! offprint_search_same_shell( $x, $y ) || $x->childNodes->length !== $y->childNodes->length ) {
+			$own = offprint_search_slots_of( $x, $y, $token );
+			if ( null === $own || $x->childNodes->length !== $y->childNodes->length ) {
 				return false;
+			}
+			foreach ( $own as $name ) {
+				$slots[] = array( $x, $name );
 			}
 			for ( $i = 0, $n = $x->childNodes->length; $i < $n; $i++ ) {
 				$stack[] = array( $x->childNodes->item( $i ), $y->childNodes->item( $i ) );
@@ -78,6 +128,7 @@ function offprint_search_equal( Dom\Node $a, Dom\Node $b ): bool {
 			return false;
 		}
 	}
+	array_push( $found, ...$slots );
 	return true;
 }
 
@@ -92,13 +143,34 @@ function offprint_search_element_index( Dom\Element $parent, int $at ): int {
 	return $k;
 }
 
+/** The element-child indexes from $body down to $el (an element under it). */
+function offprint_search_path_to( Dom\Element $body, Dom\Element $el ): array {
+	$path = array();
+	while ( $el !== $body ) {
+		$k = 0;
+		for ( $c = $el->previousElementSibling; null !== $c; $c = $c->previousElementSibling ) {
+			$k++;
+		}
+		array_unshift( $path, $k );
+		$el = $el->parentElement;
+	}
+	return $path;
+}
+
 /**
  * The region of a shell against the empty page (the rule in this file's header): array( 'path' => int[], 'page' =>
- * element, 'shell' => element ), or null when the two bodies are equal. It stops a theme whose two pages can't be told
- * apart from being swapped by a script that would then change nothing, and a script from swapping what isn't the
- * search's own part, because the region is only what differs and a shell it can't be found in is refused by the caller.
+ * element, 'shell' => element ), or null when the two bodies are equal. $token is the stand-in words the shell was
+ * made with: an attribute that is a token slot (offprint_search_slots_of()) is no difference. $slots gets each slot
+ * outside the region (where the script puts the words in the live page, as it does in the region it swaps) as array(
+ * 'path' => the element's element-child indexes from body, 'name' => the attribute ), every one when there is no region.
+ * It stops a theme whose two pages can't be told apart from being swapped by a script that would then change nothing,
+ * and a script from swapping what isn't the search's own part, because the region is only what differs and a shell it
+ * can't be found in is refused by the caller. And a search box outside the results that holds the words (a footer's
+ * widget) no longer makes the whole page the region, which would replace the theme's menus with copies a script never
+ * set up.
  */
-function offprint_search_region( Dom\HTMLDocument $page, Dom\HTMLDocument $shell ): ?array {
+function offprint_search_region( Dom\HTMLDocument $page, Dom\HTMLDocument $shell, string $token = '', ?array &$slots = null ): ?array {
+	$slots = array();
 	$a = $page->body;
 	$b = $shell->body;
 	// A frameset is no body: there is no region of it (the caller refuses such a page before it asks).
@@ -107,24 +179,37 @@ function offprint_search_region( Dom\HTMLDocument $page, Dom\HTMLDocument $shell
 	}
 	$path = array();
 	$first = true;
+	$outside = array();
 	while ( true ) {
 		$n = $a->childNodes->length;
 		if ( $n === $b->childNodes->length ) {
 			$differ = array();
+			// the slots of the children that are equal: outside the region only when it is further down
+			$level = array();
 			for ( $i = 0; $i < $n && count( $differ ) < 2; $i++ ) {
-				if ( ! offprint_search_equal( $a->childNodes->item( $i ), $b->childNodes->item( $i ) ) ) {
+				if ( ! offprint_search_equal( $a->childNodes->item( $i ), $b->childNodes->item( $i ), $token, $level ) ) {
 					$differ[] = $i;
 				}
 			}
 			if ( array() === $differ ) {
 				// Equal children: at the body there is no difference at all; below it can't happen (it was descended
 				// into because it differed), and if it did, there is nothing to swap.
-				return $first ? null : array( 'path' => $path, 'page' => $a, 'shell' => $b );
+				if ( $first ) {
+					$slots = offprint_search_slot_paths( $page->body, array_merge( $outside, $level ) );
+					return null;
+				}
+				$slots = offprint_search_slot_paths( $page->body, $outside );
+				return array( 'path' => $path, 'page' => $a, 'shell' => $b );
 			}
 			if ( 1 === count( $differ ) ) {
 				$x = $a->childNodes->item( $differ[0] );
 				$y = $b->childNodes->item( $differ[0] );
-				if ( $x instanceof Dom\Element && $y instanceof Dom\Element && offprint_search_same_shell( $x, $y ) ) {
+				$own = $x instanceof Dom\Element && $y instanceof Dom\Element ? offprint_search_slots_of( $x, $y, $token ) : null;
+				if ( null !== $own ) {
+					array_push( $outside, ...$level );
+					foreach ( $own as $name ) {
+						$outside[] = array( $x, $name );
+					}
 					$path[] = offprint_search_element_index( $a, $differ[0] );
 					$a = $x;
 					$b = $y;
@@ -133,8 +218,14 @@ function offprint_search_region( Dom\HTMLDocument $page, Dom\HTMLDocument $shell
 				}
 			}
 		}
+		$slots = offprint_search_slot_paths( $page->body, $outside );
 		return array( 'path' => $path, 'page' => $a, 'shell' => $b );
 	}
+}
+
+/** Each slot, array( page element, name ), as array( 'path' => from $body, 'name' => name ). */
+function offprint_search_slot_paths( Dom\Element $body, array $found ): array {
+	return array_map( static fn( array $s ): array => array( 'path' => offprint_search_path_to( $body, $s[0] ), 'name' => $s[1] ), $found );
 }
 
 /**
@@ -535,7 +626,7 @@ function offprint_search_shell_reading( Dom\HTMLDocument $page, Dom\HTMLDocument
 		}
 	}
 	$marks = offprint_search_mark_elements( $shell->body, OFFPRINT_SEARCH_MARK );
-	$region = offprint_search_region( $page, $shell );
+	$region = offprint_search_region( $page, $shell, $token );
 	if ( $none ) {
 		if ( array() !== $marks ) {
 			return $no( 'the search page for a search with nothing found shows a result marked as one' );

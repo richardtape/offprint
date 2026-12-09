@@ -116,6 +116,9 @@ const label = ( el ) => {
 	return `${ el.localName }${ classes.slice( 0, 2 ).map( ( c ) => '.' + c ).join( '' ) }${ classes.length > 2 ? '(+' + ( classes.length - 2 ) + ')' : '' }${ el.getAttribute( 'id' ) ? '#' + el.getAttribute( 'id' ) : '' }`;
 };
 
+// The element at PATH (element-child indexes) from EL.
+const walkTo = ( el, at ) => at.reduce( ( e, i ) => e.childNodes.filter( ( c ) => c.nodeType === 1 )[ i ], el );
+
 // --- the region, and the style text of a shell against the page's --------------------------------------------------------
 const shellFile = ( name ) => decoded( path.join( ROOT, 'shell', `${ name }.html` ) );
 const names = [ ...new Set( index.table ) ];
@@ -123,7 +126,8 @@ const resultsShell = names.find( ( n ) => n !== 'none' );
 let region = null;
 if ( resultsShell ) {
 	const page = parse( pageHtml );
-	region = findRegion( page, parse( shellFile( resultsShell ) ) );
+	const slots = [];
+	region = findRegion( page, parse( shellFile( resultsShell ) ), index.token, slots );
 	out( region !== null, `the script finds a region between the page and shell/${ resultsShell }.html` );
 	if ( region ) {
 		const el = region.page;
@@ -132,6 +136,8 @@ if ( resultsShell ) {
 		// The page's menus: is a navigation or header/footer element inside the region?
 		const holds = [ 'nav', 'header', 'footer' ].filter( ( t ) => el.querySelectorAll( t ).length > 0 );
 		note( `region holds: ${ holds.length ? holds.join( ', ' ) : 'no nav, header or footer' }` );
+		// where the theme prints the words outside the region (a search box's value): the script puts them there
+		note( `token slots outside the region: ${ slots.length ? slots.map( ( s ) => `${ s.name } of ${ label( walkTo( page.body, s.path ) ) }` ).join( ', ' ) : 'none' }` );
 	}
 	// Style text only in a shell: whole, and with each render's layout class name taken out.
 	const norm = ( s ) => s.replace( /wp-container-[a-z0-9-]*?-is-layout-[0-9a-f]+/g, 'wp-container-X' ).replace( /wp-container-[0-9]+/g, 'wp-container-X' );

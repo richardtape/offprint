@@ -37,27 +37,31 @@ final class SearchTest extends TestCase
         return json_decode((string) file_get_contents(self::DIR . '/expected.json'), true, 16, JSON_THROW_ON_ERROR);
     }
 
-    private static function doc(string $dir, string $file): Dom\HTMLDocument
+    private static function doc(string $dir, string $file, string $reading = 'plain'): Dom\HTMLDocument
     {
-        // as a browser reads the file (a byte order mark is its encoding's, not text)
-        return offprint_html_readings((string) file_get_contents(self::DIR . "/$dir/$file"))['plain']['doc'];
+        // as a browser reads the file (a byte order mark is its encoding's, not text), by one that runs no script or by
+        // one that does
+        $r = offprint_html_readings((string) file_get_contents(self::DIR . "/$dir/$file"));
+        return ($r[$reading] ?? $r['plain'])['doc'];
     }
 
     public static function regions(): iterable
     {
         foreach (self::expected()['regions'] as $dir => $shells) {
             foreach ($shells as $file => $path) {
-                yield "$dir $file" => [$dir, $file, $path];
+                foreach (['plain', 'scripting'] as $reading) {
+                    yield "$dir $file $reading" => [$dir, $file, $path, $reading];
+                }
             }
         }
     }
 
     #[DataProvider('regions')]
-    public function testTheRegionOfEachFixtureAndItsPath(string $dir, string $file, ?array $path): void
+    public function testTheRegionOfEachFixtureAndItsPath(string $dir, string $file, ?array $path, string $reading): void
     {
-        $page = self::doc($dir, 'index.html'); // kept: a node of a document that is gone is gone
-        $shell = self::doc($dir, $file);
-        $region = offprint_search_region($page, $shell);
+        $page = self::doc($dir, 'index.html', $reading); // kept: a node of a document that is gone is gone
+        $shell = self::doc($dir, $file, $reading);
+        $region = offprint_search_region($page, $shell, self::expected()['token']);
         if (null === $path) {
             $this->assertNull($region);
             return;
@@ -69,6 +73,26 @@ final class SearchTest extends TestCase
         $this->assertSame(self::walk($page->body, $path), $region['page']);
         $this->assertSame(self::walk($shell->body, $path), $region['shell']);
         $this->assertSame($shell->body, self::top($region['shell'], $path));
+    }
+
+    public static function slotFixtures(): iterable
+    {
+        foreach (self::expected()['slots'] as $dir => $shells) {
+            foreach ($shells as $file => $slots) {
+                foreach (['plain', 'scripting'] as $reading) {
+                    yield "$dir $file $reading" => [$dir, $file, $slots, $reading];
+                }
+            }
+        }
+    }
+
+    /** The token slots outside the region (expected.json's, which tests/search-browser.test.js reads too), in both readings. */
+    #[DataProvider('slotFixtures')]
+    public function testTheSlotsOfEachFixtureOutsideTheRegion(string $dir, string $file, array $want, string $reading): void
+    {
+        $slots = null;
+        offprint_search_region(self::doc($dir, 'index.html', $reading), self::doc($dir, $file, $reading), self::expected()['token'], $slots);
+        $this->assertSame($want, array_map(static fn (array $s): array => [$s['path'], $s['name']], $slots));
     }
 
     private static function walk(Dom\Element $el, array $path): Dom\Element
@@ -125,6 +149,62 @@ final class SearchTest extends TestCase
         $region = offprint_search_region($a, $b);
         $this->assertSame([0], $region['path']);
         $this->assertSame('div', $region['shell']->localName);
+    }
+
+    /**
+     * Token slots: value, placeholder, title, alt and aria-label (of no namespace), empty or absent on the page and exactly
+     * the stand-in words on the shell, are no difference (the script puts the words there in the live page); any other
+     * attribute that differs still is.
+     */
+    public static function slotCases(): iterable
+    {
+        $t = 'abcdef0123456789abcdef01';
+        // a footer's search box beside the region: the region is the main, the box a slot outside it
+        yield 'a box beside the region' => ['<div id="w"><main><p>a</p></main><footer><input name="s" value=""></footer></div>',
+            "<div id=\"w\"><main><p>b</p></main><footer><input name=\"s\" value=\"$t\"></footer></div>", [0, 0, 0], [[[0, 1, 0], 'value']]];
+        yield 'each of the five, empty or absent' => ['<div><main>a</main><input value="" placeholder=""><img alt="" src="/i.png"><a href="/">x</a><b aria-label="">y</b></div>',
+            "<div><main>b</main><input value=\"$t\" placeholder=\"$t\"><img alt=\"$t\" src=\"/i.png\"><a href=\"/\" title=\"$t\">x</a><b aria-label=\"$t\">y</b></div>",
+            [0, 0], [[[0, 1], 'placeholder'], [[0, 1], 'value'], [[0, 2], 'alt'], [[0, 3], 'title'], [[0, 4], 'aria-label']]];
+        // a slot on an element the region is in (descended into): outside the region, which is swapped whole
+        yield 'a slot on the region\'s parent' => ['<div title=""><main>a</main><p>b</p></div>', "<div title=\"$t\"><main>c</main><p>b</p></div>", [0, 0], [[[0], 'title']]];
+        // inside the region (two of its children differ), a slot is the region's own: none is listed
+        yield 'a slot inside the region' => ['<main><input value=""><p>a</p><p>b</p></main>', "<main><input value=\"$t\"><p>c</p><p>d</p></main>", [0], []];
+        // nothing but slots differs: no region, the slots all listed
+        yield 'only slots differ' => ['<form><input value=""></form><main>x</main>', "<form><input value=\"$t\"></form><main>x</main>", null, [[[0, 0], 'value']]];
+        // not a slot: another attribute; a value the page doesn't leave empty; more than the words; another's namespace
+        yield 'another attribute' => ['<div><main>a</main><input data-q=""></div>', "<div><main>b</main><input data-q=\"$t\"></div>", [0], []];
+        yield 'a value the page has' => ['<div><main>a</main><input value="x"></div>', "<div><main>b</main><input value=\"$t\"></div>", [0], []];
+        yield 'more than the words' => ['<div><main>a</main><input value=""></div>', "<div><main>b</main><input value=\"$t!\"></div>", [0], []];
+        yield 'the words in other letters' => ['<div><main>a</main><input value=""></div>', '<div><main>b</main><input value="' . strtoupper($t) . '"></div>', [0], []];
+        yield 'a title of the xlink namespace' => ['<div><main>a</main><svg><a xlink:title=""></a></svg></div>', "<div><main>b</main><svg><a xlink:title=\"$t\"></a></svg></div>", [0], []];
+        yield 'the page has the words, the shell none' => ["<div><main>a</main><input value=\"$t\"></div>", '<div><main>b</main><input value=""></div>', [0], []];
+        yield 'the shell has it, the page has another attribute' => ['<div><main>a</main><input data-x=""></div>', "<div><main>b</main><input value=\"$t\"></div>", [0], []];
+    }
+
+    #[DataProvider('slotCases')]
+    public function testATokenSlotIsNoDifferenceAndIsListed(string $page, string $shell, ?array $path, array $slots): void
+    {
+        $got = null;
+        $region = offprint_search_region(offprint_html_parse("<body>$page</body>"), offprint_html_parse("<body>$shell</body>"), 'abcdef0123456789abcdef01', $got);
+        $this->assertSame($path, null === $region ? null : $region['path']);
+        $this->assertSame($slots, array_map(static fn (array $s): array => [$s['path'], $s['name']], $got));
+    }
+
+    public function testWithNoWordsThereIsNoSlot(): void
+    {
+        // the rule needs the stand-in words: with none, an attribute that differs is a difference, as ever
+        $page = offprint_html_parse('<body><div><main>a</main><input value=""></div></body>');
+        $shell = offprint_html_parse('<body><div><main>b</main><input value=""></div></body>');
+        $slots = null;
+        $this->assertSame([0, 0], offprint_search_region($page, $shell, '', $slots)['path']);
+        $this->assertSame([], $slots);
+        $this->assertSame([0], offprint_search_region($page, offprint_html_parse('<body><div><main>b</main><input value="x"></div></body>'), '', $slots)['path']);
+    }
+
+    public function testAThemeWhoseSearchBoxOutsideTheResultsHoldsTheWordsIsReadByItsNarrowRegion(): void
+    {
+        // the probe's reading of a folder whose header box holds the words: readable, the region the main
+        $this->assertSame(['on' => true, 'why' => ''], offprint_search_readable(self::DIR . '/slot-outside'));
     }
 
     public function testADifferentElementNameMakesTheParentTheRegion(): void

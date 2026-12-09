@@ -12,6 +12,10 @@
 // differs, and that pair is two elements of the same name and attributes, descend into it and repeat; otherwise the
 // element now at is the region. Its path is its element-child indexes (elements only) from body, the same in both
 // pages by construction. A template's content is out of childNodes, here as in PHP, so it is never compared.
+// Token slots: two elements also count as having the same attributes when the only ones that differ are among value,
+// placeholder, title, alt and aria-label, of no namespace, each empty or absent on the page and exactly the stand-in
+// words on the shell (a search box that holds the words, outside the results too). Such a slot outside the region is
+// listed, and the search script puts the visitor's words there in the live page.
 //
 // And locate(): where the search script finds that region in the live page, which scripts have changed since the
 // file was parsed (passing over what they put in, never guessing). That part is the script's alone: the Mac judges the
@@ -35,7 +39,7 @@ function attrs(el) {
   return out;
 }
 
-/** Whether two elements are of one name (and namespace) with the same attributes, in any order. */
+/** Whether two elements are of one name (and namespace) with the same attributes, in any order, exactly. */
 export function sameShell(a, b) {
   if (a.localName !== b.localName || a.namespaceURI !== b.namespaceURI) return false;
   const x = attrs(a);
@@ -47,14 +51,53 @@ export function sameShell(a, b) {
   return true;
 }
 
-/** Whether two nodes are equal by the rule. No recursion (a page can nest deeply): a stack of pairs. */
-function equal(a, b) {
+// The attributes the visitor's words may go into where the shell holds exactly the stand-in words (main.js's
+// WORD_ATTRIBUTES): text a visitor reads or a field holds, never an address, a style or an event handler.
+const SLOTS = ['value', 'placeholder', 'title', 'alt', 'aria-label'];
+
+/**
+ * Whether a page's element and a shell's are alike by the rule, and its token slots: null when they are not of one
+ * name (and namespace) with the same attributes, else the names of the attributes that differ only as a slot (sorted;
+ * none when they are the same exactly). A slot is one of SLOTS, of no namespace, empty or absent on the page, exactly
+ * the stand-in words (TOKEN, never empty) on the shell: where the theme prints the words (a search box's value, outside
+ * the results too). lib/search.php's offprint_search_slots_of().
+ */
+function slotsOf(page, shell, token) {
+  if (page.localName !== shell.localName || page.namespaceURI !== shell.namespaceURI) return null;
+  const x = attrs(page);
+  const y = attrs(shell);
+  const slots = [];
+  for (const [k, v] of y) {
+    if (x.has(k) && x.get(k) === v) continue;
+    const name = k.slice(1);
+    if (token !== '' && v === token && k[0] === '|' && SLOTS.includes(name) && (x.has(k) ? x.get(k) : '') === '') {
+      slots.push(name);
+      continue;
+    }
+    return null;
+  }
+  for (const k of x.keys()) {
+    if (!y.has(k)) return null;
+  }
+  // in the order PHP's sort() gives these names (by their bytes)
+  return slots.sort((p, q) => (p < q ? -1 : p > q ? 1 : 0));
+}
+
+/**
+ * Whether two nodes are equal by the rule (token slots are no difference). No recursion (a page can nest deeply): a
+ * stack of pairs. When they are equal, FOUND gets each slot as [page element, attribute name], in the order
+ * lib/search.php finds them.
+ */
+function equal(a, b, token, found) {
   const stack = [[a, b]];
+  const slots = [];
   while (stack.length > 0) {
     const [x, y] = stack.pop();
     if (x.nodeType !== y.nodeType) return false;
     if (x.nodeType === 1) {
-      if (!sameShell(x, y) || x.childNodes.length !== y.childNodes.length) return false;
+      const own = slotsOf(x, y, token);
+      if (own === null || x.childNodes.length !== y.childNodes.length) return false;
+      for (const name of own) slots.push([x, name]);
       for (let i = 0; i < x.childNodes.length; i++) stack.push([x.childNodes[i], y.childNodes[i]]);
     } else if (typeof x.data === 'string') {
       // text, comments (and CDATA and processing instructions, which an HTML page's body never holds): their data
@@ -63,6 +106,7 @@ function equal(a, b) {
       return false;
     }
   }
+  found.push(...slots);
   return true;
 }
 
@@ -75,32 +119,60 @@ function elementIndex(parent, at) {
   return k;
 }
 
+/** The element-child indexes from BODY down to EL (an element under it). */
+function pathTo(body, el) {
+  const path = [];
+  while (el !== body) {
+    const parent = el.parentNode;
+    path.unshift(elementIndex(parent, Array.prototype.indexOf.call(parent.childNodes, el)));
+    el = parent;
+  }
+  return path;
+}
+
 /**
  * The region of SHELL against PAGE (two documents): {path, page, shell}, the path and the element at it in each, or
- * null when the bodies are equal (or either has none).
+ * null when the bodies are equal (or either has none). TOKEN is the stand-in words the shell was made with: an
+ * attribute that is a token slot is no difference. SLOTS, when given, gets each slot outside the region as
+ * {path, name} (the element's path from body, the attribute): where the search script puts the visitor's words in the
+ * live page, as it does in the region it swaps; every one when there is no region.
  */
-export function findRegion(page, shell) {
+export function findRegion(page, shell, token = '', slots = []) {
   let a = page.body;
   let b = shell.body;
   if (!isBody(a) || !isBody(b)) return null;
   const path = [];
   let first = true;
+  const outside = [];
+  const give = (found) => {
+    for (const [el, name] of found) slots.push({ path: pathTo(page.body, el), name });
+  };
   for (;;) {
     const n = a.childNodes.length;
     if (n === b.childNodes.length) {
       const differ = [];
+      // the slots of the children that are equal: outside the region only when it is further down
+      const level = [];
       for (let i = 0; i < n && differ.length < 2; i++) {
-        if (!equal(a.childNodes[i], b.childNodes[i])) differ.push(i);
+        if (!equal(a.childNodes[i], b.childNodes[i], token, level)) differ.push(i);
       }
       if (differ.length === 0) {
         // Equal children: at the body there is no difference; below it can't happen (it was descended into because
         // it differed), and if it did, there is nothing to swap but it.
-        return first ? null : { path, page: a, shell: b };
+        if (first) {
+          give([...outside, ...level]);
+          return null;
+        }
+        give(outside);
+        return { path, page: a, shell: b };
       }
       if (differ.length === 1) {
         const x = a.childNodes[differ[0]];
         const y = b.childNodes[differ[0]];
-        if (x.nodeType === 1 && y.nodeType === 1 && sameShell(x, y)) {
+        const own = x.nodeType === 1 && y.nodeType === 1 ? slotsOf(x, y, token) : null;
+        if (own !== null) {
+          outside.push(...level);
+          for (const name of own) outside.push([x, name]);
           path.push(elementIndex(a, differ[0]));
           a = x;
           b = y;
@@ -109,6 +181,7 @@ export function findRegion(page, shell) {
         }
       }
     }
+    give(outside);
     return { path, page: a, shell: b };
   }
 }

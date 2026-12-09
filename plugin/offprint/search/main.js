@@ -8,8 +8,10 @@
 //
 // What it never does, and why:
 //   - The visitor's words go only into text nodes, and into an attribute of a few that hold only the stand-in token
-//     (the search box's value): never into markup, a selector, a script's or a style's text, an address, or a request.
-//     No regular expression is built from them (match.js compares with includes()).
+//     (the search box's value): in the region, where the shell has it; outside it (a token slot, region.js), where the
+//     live page's attribute is still the file's, empty or not there. Never into markup, a selector, a script's or a
+//     style's text, an address, or a request. No regular expression is built from them (match.js compares with
+//     includes()).
 //   - It fetches only its own fixed files, by path, under /search/ of the page's own origin, in same-origin mode (a
 //     redirect to another origin is a network error before anything is sent there) and with no Referer (the page's
 //     address holds the words), and refuses an answer that ends outside /search/, that is an error, or that is larger
@@ -59,6 +61,25 @@ function hasClass(el, name) {
 }
 
 const isNoscript = (el) => isHtml(el, 'noscript');
+
+// The value of EL's attribute NAME of no namespace, or null when it has none.
+function plainAttribute(el, name) {
+  for (const a of Array.from(el.attributes)) {
+    if (!a.namespaceURI && a.name === name) return a.value;
+  }
+  return null;
+}
+
+// The element at PATH (element-child indexes) from ROOT, or null.
+function elementAt(root, path) {
+  let el = root;
+  for (const at of path) {
+    const kids = Array.from(el.childNodes).filter((c) => c.nodeType === 1);
+    if (at >= kids.length) return null;
+    el = kids[at];
+  }
+  return el;
+}
 
 // The nodes under ROOT in tree order (not ROOT), not going into an element SKIP says to leave whole. No recursion.
 function* under(root, skip = () => false) {
@@ -296,7 +317,19 @@ async function start() {
   // the region is found by comparing the page's own file, parsed afresh, and the shell; then in the live page (which the
   // theme's scripts, and WordPress's, may have changed), by region.js's locate().
   const [own, shell] = await Promise.all([page('/search/'), page('/search/shell/' + name + '.html')]);
-  const region = findRegion(own.doc, shell.doc);
+  const slots = [];
+  const region = findRegion(own.doc, shell.doc, index.token, slots);
+  // The token slots outside the region (a search box in a footer or a header that holds the words in the shell): found
+  // in the live page as the region is, and given the words only where the live element's attribute is still the file's
+  // (empty, or not there). One that can't be found, or that a script changed, is left as it is: the theme's own part,
+  // which this script never guesses at. Only the five attributes the words may go into (region.js's rule).
+  const fills = [];
+  for (const slot of slots) {
+    if (!WORD_ATTRIBUTES.includes(slot.name)) throw new Error('not a slot');
+    const el = locate(document.body, own.doc.body, slot.path);
+    const was = elementAt(own.doc.body, slot.path);
+    if (el !== null && was !== null && plainAttribute(el, slot.name) === plainAttribute(was, slot.name)) fills.push([el, slot.name]);
+  }
 
   const posts = new Map(index.posts.map((p) => [p.id, p]));
   const batches = new Map();
@@ -394,6 +427,7 @@ async function start() {
 
   // Everything is read and made: now the page changes, in one go.
   addStyles([shell, ...first.pages]);
+  for (const [el, attribute] of fills) el.setAttribute(attribute, words);
   if (fresh !== null) {
     if (region.path.length === 0) {
       // the body is the region: its children are the shell's, the element (and its listeners) the page's

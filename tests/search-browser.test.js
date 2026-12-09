@@ -1264,6 +1264,55 @@ test( 'main.js: an id a script gave the region (core\'s skip link target, before
 	} );
 } );
 
+// A wide region (the whole wrapper) holds core's skip link target before 7.0: the main the script gave an id is inside
+// it, and swapped with it. An id a script gave an element inside the live region goes to the shell's element at the
+// same path from the region, when that is of the same name and has no id of its own.
+test( 'main.js: ids a script gave elements inside a wide region go to the shell\'s elements at the same path: the skip link keeps its target', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	for ( const k of Object.keys( files ) ) {
+		if ( k.startsWith( '/search/shell/' ) ) {
+			// the header differs too (another class): the region is the whole wrapper; the footer's paragraph is a span
+			files[ k ] = files[ k ].replace( '<header>', '<header class="searching">' ).replace( '<footer><p>Example site</p></footer>', '<footer><span>Example site</span></footer>' );
+		}
+	}
+	const { findRegion } = await region();
+	assert.deepEqual( findRegion( parse( files[ '/search/' ] ), parse( files[ '/search/shell/form-1.html' ] ), EXPECTED.token ).path, [ 0 ], 'control: the wrapper' );
+	const live = parse( files[ '/search/' ] );
+	const wrapper = live.body.querySelector( 'div.site' );
+	live.body.querySelector( 'main' ).setAttribute( 'id', 'wp--skip-link--target' );
+	live.body.querySelector( 'nav' ).setAttribute( 'id', 'menu' );
+	live.body.querySelector( 'footer' ).querySelector( 'p' ).setAttribute( 'id', 'note' );
+	wrapper.before( skipLink() );
+	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+		assert.equal( wrapper.parentNode, null, 'control: the wrapper is swapped' );
+		const main = doc.body.querySelector( 'main' );
+		assert.equal( doc.getElementById( 'wp--skip-link--target' ), main, 'the skip link has its target' );
+		assert.ok( main.imported );
+		assert.equal( doc.getElementById( 'menu' ), doc.body.querySelector( 'nav' ) );
+		assert.equal( doc.getElementById( 'note' ), null, 'a path whose element in the shell is of another name carries nothing' );
+		assert.equal( doc.body.querySelector( 'header' ).getAttribute( 'class' ), 'searching', 'only the id: the shell\'s attributes are the shell\'s' );
+		assert.ok( ! doc.body.querySelector( 'div.site' ).hasAttribute( 'id' ), 'nothing on the wrapper, which had no id' );
+	} );
+	// the shell's own id is never replaced, and an id the file's element has is no script's
+	const own = themeSite( makeIndex( 2 ) );
+	for ( const k of Object.keys( own ) ) {
+		if ( typeof own[ k ] === 'string' && k !== '/search/more.html' && k !== '/search/index.json' ) {
+			own[ k ] = own[ k ].replace( '<footer>', '<footer id="colophon">' );
+		}
+		if ( k.startsWith( '/search/shell/' ) ) {
+			own[ k ] = own[ k ].replace( '<header>', '<header class="searching">' ).replace( '<main class="site-main">', '<main class="site-main" id="results">' );
+		}
+	}
+	const live2 = parse( own[ '/search/' ] );
+	live2.body.querySelector( 'main' ).setAttribute( 'id', 'wp--skip-link--target' );
+	await visit( { files: own, query: '?s=apple', live: live2 }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+		assert.equal( doc.body.querySelector( 'main' ).getAttribute( 'id' ), 'results' );
+		assert.equal( doc.body.querySelector( 'footer' ).getAttribute( 'id' ), 'colophon' );
+	} );
+} );
+
 // "Show more results" is rendered by WordPress as a small document: its head carries what WordPress generated for that
 // render (the layout's rule for the Buttons block's container, the block's own stylesheet), which the search page
 // itself never loaded. The script adds them as it adds a shell's.
@@ -1449,7 +1498,7 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
 	'match.js': '3cc786c0d3fc8ec1468978cad51febcd59e3b125f9d40925b9c1163255c4b8d8',
-	'main.js': '4e6c1c3ce415e61ba70ba914eccc00a909c0667166f1a0da120d2e917326d50f',
+	'main.js': '05feceb1d977e87004b6435310b4bf575b00b9017bfbc027a7606f5d39391e4d',
 	'region.js': '197242af10f50829be9b831739790a247f60baa9b6fccdccddf75249bac64571',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };

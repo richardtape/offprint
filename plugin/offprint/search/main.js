@@ -71,6 +71,9 @@ function plainAttribute(el, name) {
   return null;
 }
 
+// Whether two elements are of one name and namespace.
+const sameName = (a, b) => a.localName === b.localName && a.namespaceURI === b.namespaceURI;
+
 // The element at PATH (element-child indexes) from ROOT, or null.
 function elementAt(root, path) {
   let el = root;
@@ -389,15 +392,32 @@ async function start() {
     // matching the file's elements with the page's, passing over what a script put in, and never guessed (region.js).
     target = locate(document.body, own.doc.body, region.path);
     if (target === null) throw new Error('the page is not as its file is');
-    fresh = imported(region.shell);
-    // An id a script gave the live region (before WordPress 7.0, core's skip link script gives the page's first main
-    // the id its link points at) goes with it to the region swapped in, when neither the file's region nor the shell's
-    // has one: else the link points at nothing after a search. Only the id, only the live element's own (a script's,
-    // never the words: no word is put into the live page's elements but a slot's).
-    const id = plainAttribute(target, 'id');
-    if (region.path.length > 0 && id !== null && plainAttribute(region.page, 'id') === null && plainAttribute(fresh, 'id') === null) {
-      fresh.setAttribute('id', id);
+    // Ids a script gave the live region or an element in it (before WordPress 7.0, core's skip link script gives the
+    // page's first main the id its link points at, and that main may be the region or inside a wide one): each goes to
+    // the shell's element at the same path from the region, so the link still has its target after the swap. Only where
+    // the file's element at that path has none (the script's, then, not the theme's), and the shell's element there is
+    // of the same name and has no id of its own. Only the id, only from the live page's own elements: never the words.
+    // Set on the shell's region, which the script parsed for itself, before it is imported: the page is not touched
+    // until everything is built.
+    const carried = [];
+    const stack = [[target, []]];
+    while (stack.length > 0) {
+      const [el, at] = stack.pop();
+      const id = plainAttribute(el, 'id');
+      // (a body that is the region keeps its own element and attributes: only its children are the shell's)
+      if (id !== null && (at.length > 0 || region.path.length > 0)) {
+        const was = elementAt(region.page, at);
+        const to = elementAt(region.shell, at);
+        if (was !== null && to !== null && sameName(was, el) && sameName(to, el)
+          && plainAttribute(was, 'id') === null && plainAttribute(to, 'id') === null) {
+          carried.push([to, id]);
+        }
+      }
+      const kids = Array.from(el.childNodes).filter((c) => c.nodeType === 1);
+      kids.forEach((c, i) => stack.push([c, [...at, i]]));
     }
+    for (const [to, id] of carried) to.setAttribute('id', id);
+    fresh = imported(region.shell);
     const marks = [];
     const texts = [];
     const elements = [fresh];

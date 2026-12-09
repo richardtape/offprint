@@ -54,8 +54,19 @@
 // How a page is read: as lib/html.php reads it (PHP 8.4's own HTML parser), by a browser that runs scripts and by one
 // that doesn't; each file is given the reader's deadline (offprint_html_deadline). A page this check can't read (a NUL
 // or ESC byte, one the parser fails on) is refused by bin/check-site-pigeonhole.php and skipped by 6 to 8 here; search's
-// own files are refused here too. Each line names a file and says what is wrong in this check's own words: never a word
-// a page holds (an attribute's name, cut and made plain, at most).
+// own files are refused here too. A page with no reading by a browser that runs scripts (a noframes beside a noscript,
+// noscripts that don't settle) is asked 6 to 8 of its other reading alone: that is safe because
+// bin/check-site-addresses.php refuses such a page on every site ("could not be read completely"), so it is never
+// published. Search's own files are refused here when they have none. And 6 to 8 look first at a page's bytes, as UTF-8:
+// one with neither "script" nor "form" in them has neither tag, and is passed by; so an .xml file in UTF-16 or UTF-32
+// (every character's bytes holding NUL bytes) is passed by here: a script or a form in one is not looked for.
+// Each line names a file and says what is wrong in this check's own words: never a word a page holds (an attribute's
+// name, cut and made plain, at most).
+//
+// Links: bin/check-site refuses every symbolic link in an export. Here too nothing is read through one: the export's
+// files are listed without going into a folder that is a link; search/ as a link is refused (its files are then
+// missing); a link on the way to the scripts' folder is refused and nothing there is read; and a file of search's is
+// read only when it is one of those listed.
 //
 // What this does not do: it trusts the theme no further than the region and the pieces it inserts; the theme's own
 // scripts on the search page run as on any page. A script that loads one of search's files by another way than a
@@ -127,7 +138,8 @@ function site_path( $address, $dir, $base, $host ) {
 	return '/' . strtolower( implode( '/', $out ) );
 }
 
-// What a page's first <base href> makes of a relative address, for site_path: array( its host or null, its folder ).
+// What a page's first <base href> makes of a relative address, for site_path: array( its host or null, its folder, its
+// own path as site_path gives one: what an address of only a query or a fragment leads to ).
 function base_of( Dom\Element $el, $dir, $host ) {
 	$href  = str_replace( '\\', '/', (string) preg_replace( '/[\x00-\x20\x7f]+/', '', offprint_html_attr( $el, 'href' ) ) );
 	$bhost = null;
@@ -136,7 +148,21 @@ function base_of( Dom\Element $el, $dir, $host ) {
 	}
 	$bpath = site_path( $href, $dir, null, null === $bhost ? $host : $bhost );
 	$bpath = null === $bpath ? '/' : $bpath;
-	return array( $bhost, '/' === substr( (string) preg_replace( '/[?\#].*\z/s', '', $href ), -1 ) ? rtrim( $bpath, '/' ) . '/' : rtrim( dirname( $bpath ), '/' ) . '/' );
+	return array( $bhost, '/' === substr( (string) preg_replace( '/[?\#].*\z/s', '', $href ), -1 ) ? rtrim( $bpath, '/' ) . '/' : rtrim( dirname( $bpath ), '/' ) . '/', $bpath );
+}
+
+// Where a form's address (or a button's formaction) sends it, as a browser resolves it: an empty attribute is the page
+// itself; otherwise the URL parser drops leading and trailing C0 controls and spaces and resolves what is left against
+// the document's base (the <base>, or else the page), so nothing left, or only a query or a fragment, is the base's own
+// path. As site_path: null for another host.
+function sends_to( $attr, $rel, $dir, $base, $host ) {
+	if ( '' === $attr ) { return self_of( $rel ); }
+	$a = trim( $attr, "\x00..\x20" );
+	if ( '' === $a || '?' === $a[0] || '#' === $a[0] ) {
+		if ( null === $base ) { return self_of( $rel ); }
+		return null === $base[0] || $base[0] === $host ? $base[2] : null;
+	}
+	return site_path( $a, $dir, $base, $host );
 }
 
 // The folder a page's relative addresses are written in, '/' or '/a/b/'; and the page's own path, as site_path gives
@@ -202,10 +228,10 @@ function by_get( $method ) {
 	return ! in_array( strtolower( (string) $method ), array( 'post', 'dialog' ), true );
 }
 
-// Whether a button sends its form (a submit button: a button of no type or type submit, or an input of type submit or
-// image).
+// Whether a button sends its form (a submit button: a button of no type or type submit, or of a type a browser doesn't
+// know; or an input of type submit or image). A browser trims no keyword: " button" is no type it knows, so a submit.
 function submits( Dom\Element $el ) {
-	$type = strtolower( trim( offprint_html_attr( $el, 'type' ) ) );
+	$type = strtolower( offprint_html_attr( $el, 'type' ) );
 	if ( offprint_html_is( $el, 'button' ) ) { return ! in_array( $type, array( 'button', 'reset' ), true ); }
 	return offprint_html_is( $el, 'input' ) && in_array( $type, array( 'submit', 'image' ), true );
 }
@@ -225,7 +251,8 @@ foreach ( is_dir( "$tool/search" ) ? scandir( "$tool/search" ) : array() as $ent
 	}
 }
 
-// --- every plain file of the export, by its path in it (a link is never followed: bin/check-site refuses each) ---
+// --- every plain file of the export, by its path in it: a link (bin/check-site refuses each) is never one, and no folder
+// that is a link is gone into, so a file listed here is the export's own ---
 $files = array();
 $it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ) );
 foreach ( $it as $file ) {
@@ -236,7 +263,20 @@ foreach ( $it as $file ) {
 // Served from the plugin copy WordPress can write: one that isn't the tool's would run whatever it says in a visitor's
 // browser. Where the export has the folder, it holds only the four, each the tool's byte for byte; with search on, all
 // four are there (main.js imports two of them; the home page loads the fourth).
-$copies = is_dir( "$root/" . SCRIPTS_AT ) && ! is_link( "$root/" . SCRIPTS_AT ) ? scandir( "$root/" . SCRIPTS_AT ) : array();
+// A folder on the way that is a link leads outside the export: nothing is read through it (bin/check-site refuses the
+// link too), and with search on the scripts are then not in the export.
+$copies = array();
+$way = '';
+$linked = false;
+foreach ( explode( '/', SCRIPTS_AT ) as $part ) {
+	$way .= ( '' === $way ? '' : '/' ) . $part;
+	$linked = $linked || is_link( "$root/$way" );
+}
+if ( $linked ) {
+	$found[ SCRIPTS_AT . ': a folder on the way to it is a link; the scripts are never read through one.' ] = true;
+} elseif ( is_dir( "$root/" . SCRIPTS_AT ) ) {
+	$copies = scandir( "$root/" . SCRIPTS_AT );
+}
 foreach ( $copies as $entry ) {
 	if ( '.' === $entry || '..' === $entry ) { continue; }
 	$rel = SCRIPTS_AT . "/$entry";
@@ -271,9 +311,14 @@ if ( ! $on ) {
 	}
 	$s = "$root/search";
 	$need = array( 'search/index.html' => true, 'search/index.json' => true, 'search/more.html' => true );
+	// A search/ that is a link leads outside the export: none of search's files is read through it (and each is then
+	// missing, below: every file is looked for among the export's own).
+	if ( is_link( $s ) ) {
+		$found['search/: is a link, not a folder: search\'s files are read from the export itself, never through a link.'] = true;
+	}
 	// 2: the index, read whole (no more than the script reads), and held to its shape against the export's pages.
 	$json = null;
-	if ( is_link( "$s/index.json" ) || ! is_file( "$s/index.json" ) ) {
+	if ( ! isset( $files['search/index.json'] ) ) {
 		$found['search/index.json: is not in the export as a file, and search needs it.'] = true;
 	} else {
 		$json = (string) file_get_contents( "$s/index.json", false, null, 0, MAX_INDEX + 1 );
@@ -301,7 +346,7 @@ if ( ! $on ) {
 	$loads_main['search/index.html'] = true;
 	// 1: every file search needs, and nothing else in search/.
 	foreach ( array_keys( $need ) as $rel ) {
-		if ( 'search/index.json' !== $rel && ( is_link( "$root/$rel" ) || ! is_file( "$root/$rel" ) ) ) {
+		if ( 'search/index.json' !== $rel && ! isset( $files[ $rel ] ) ) {
 			$found[ "$rel: is not in the export as a file, and search needs it." ] = true;
 		}
 	}
@@ -311,7 +356,7 @@ if ( ! $on ) {
 			$found[ $plain( "$rel: is in search/, but is none of search's files (the index names no such file)." ) ] = true;
 		}
 	}
-	if ( null !== $index ) {
+	if ( null !== $index && ! is_link( $s ) ) {
 		// 3: the search page and its versions, as the probe's are read (R25 and R33 there).
 		$why = offprint_search_shells_problem( $s, $index['token'], $index['table'] );
 		if ( '' !== $why ) { $found[ "search/: the search page and its versions can't be read as search needs them: $why." ] = true; }
@@ -382,8 +427,7 @@ foreach ( array_keys( $files ) as $rel ) {
 	$r = offprint_html_readings( $html );
 	$feed = is_feed( $html, $ext );
 	$dir  = dir_of( $rel );
-	$self = self_of( $rel );
-	foreach ( offprint_html_each( $r ) as $reading ) {
+		foreach ( offprint_html_each( $r ) as $reading ) {
 		$doc  = $reading['doc'];
 		$base = null;
 		foreach ( offprint_html_nodes( $doc ) as $node ) {
@@ -412,7 +456,7 @@ foreach ( array_keys( $files ) as $rel ) {
 				// With search off, nothing may send to /search/: the export has no page there.
 				foreach ( array( 'action', 'formaction' ) as $a ) {
 					if ( ( 'action' === $a ) !== offprint_html_is( $el, 'form' ) || ! $el->hasAttribute( $a ) ) { continue; }
-					$to = site_path( $el->getAttribute( $a ), $dir, $base, $host );
+					$to = sends_to( $el->getAttribute( $a ), $rel, $dir, $base, $host );
 					if ( '/search' === $to || '/search/index.html' === $to ) { $found[ $plain( "$rel: has a form or a button that sends to /search/, but search is off for this export: it would lead to a page the site doesn't have." ) ] = true; }
 				}
 				continue;
@@ -424,14 +468,11 @@ foreach ( array_keys( $files ) as $rel ) {
 			foreach ( $controls as $c ) { $s = $s || 's' === $c->getAttribute( 'name' ); }
 			if ( ! $s ) { continue; }
 			$home   = static fn( $to ): bool => '/' === $to || '/index.html' === $to;
-			$action = trim( offprint_html_attr( $el, 'action' ), "\t\n\f\r " );
-			$to     = '' === $action ? $self : site_path( $action, $dir, $base, $host );
-			$sends  = by_get( $el->getAttribute( 'method' ) ) && $home( $to );
+			$sends  = by_get( $el->getAttribute( 'method' ) ) && $home( sends_to( offprint_html_attr( $el, 'action' ), $rel, $dir, $base, $host ) );
 			foreach ( $controls as $c ) {
 				if ( ! submits( $c ) || ! $c->hasAttribute( 'formaction' ) ) { continue; }
-				$b = trim( $c->getAttribute( 'formaction' ), "\t\n\f\r " );
 				$sends = $sends || ( by_get( $c->hasAttribute( 'formmethod' ) ? $c->getAttribute( 'formmethod' ) : $el->getAttribute( 'method' ) )
-					&& $home( '' === $b ? $self : site_path( $b, $dir, $base, $host ) ) );
+					&& $home( sends_to( $c->getAttribute( 'formaction' ), $rel, $dir, $base, $host ) ) );
 			}
 			if ( $sends ) {
 				$found[ $plain( "$rel: has a search form that still sends the words to the home page (by GET, with a field named s): search is on, and Offprint points every search form at /search/; this one was missed, and would show the home page." ) ] = true;

@@ -488,6 +488,13 @@ check "$t: published, search off" "0|1" "$code|$(grep -c 'export --out=/var/www/
 contains "$t: the warning says why" "$(search_off "the search probe left no folder to read")" "$(js warnings)"
 check "$t: the link is gone, and what it led to is untouched" "no|no|yes" "$(exists "$c/var/export/.probe")|$(exists "$c/var/search-probe")|$(exists "$tmp/case$n/elsewhere/probe.json")"
 # The Mac reads the probe with the tool's own lib/search.php: when it can't, nothing is published.
+# ... nor when it takes too long (a page built to keep the parser busy): stopped, with everything it started.
+newcase; toolcopy; printf '<?php\nsleep( 30 );\n' > "$T/lib/search.php"; start=$SECONDS; PUBLISH_PROBE_READ_TIMEOUT=1 pub --no-push; t="search: the Mac's reading of the probe takes too long"
+check "$t: the publish fails, saying so" "1|Reading the theme's search page took longer than 1 seconds and was stopped; nothing was published." "$code|$(js message)"
+check "$t: within 15 seconds" yes "$([ $((SECONDS - start)) -le 15 ] && echo yes)"
+check "$t: the export never ran" 0 "$(grep -c 'wp offprint export' "$S/docker.calls")"; nocommit "$t"
+check "$t: nothing of it is left running" "" "$(pgrep -f "$c/var/search-probe" 2>/dev/null)"
+check "$t: the probe's folder is left nowhere" "no|no" "$(exists "$c/var/export/.probe")|$(exists "$c/var/search-probe")"
 newcase; toolcopy; printf '<?php\nexit( 5 );\n' > "$T/lib/search.php"; pub --no-push; t="search: the Mac can't read the probe"
 check "$t: the publish fails" "1|The theme's search page couldn't be read on this Mac (see var/publish.log); nothing was published." "$code|$(js message)"
 check "$t: the export never ran" 0 "$(grep -c 'wp offprint export' "$S/docker.calls")"; nocommit "$t"

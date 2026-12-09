@@ -1341,9 +1341,37 @@ warns "search on: an index over 2,000,000 bytes compressed" "warning: search/ind
 contains_err() { if printf '%s' "$err" | grep -qF -- "$2"; then ok "$1"; else bad "$1 (no '$2' in '$err')"; fi; }
 contains_err "search on: the warning says the limit" "bytes compressed, over 2000000: a visitor's first search downloads all of it"
 ss_site; run; if [ -z "$err" ]; then ok "search on: no warning for a small index"; else bad "search on: no warning for a small index ($err)"; fi
+# Fix round 1. R29 as a browser resolves a form's address: only a query or a fragment, or white space under a base, is
+# the base's (or the page's) own path; a button's type is never trimmed (" button" is no type a browser knows: submit).
+ss_site; ss_load '<form action="?"><input name="s"></form>' index.html
+fails "search on: a search form on the home page whose address is only a query" "index.html: has a search form that still sends the words to the home page"
+ss_site; ss_load '<form action="#top"><input name="s"></form>' index.html
+fails "search on: ... only a fragment" "index.html: has a search form that still sends the words to the home page"
+ss_site; ss_load '<base href="https://www.example.com/"><form action=" "><input name="s"></form>'
+fails "search on: ... white space, under a base that is the home page" "hello/index.html: has a search form that still sends the words to the home page"
+ss_site; ss_load '<form action=" "><input name="s"></form>'; passes "search on: control: white space with no base is the page itself (/hello/)"
+ss_site; ss_load '<form action="/search/"><input name="s"><button type=" button" formaction="/">Go</button></form>'
+fails "search on: a button whose type has a space before it sends its form (to the home page)" "hello/index.html: has a search form that still sends the words to the home page"
+ss_site; ss_load '<form action="/search/"><input name="s"><button type="button" formaction="/">Go</button></form>'
+passes "search on: control: a button of type button sends nothing"
+# A folder that is a link leads outside the export: search's files and the scripts are never read through one.
+ss_site; mv "$site/search" "$tmp/s$n-search"; ln -s "$tmp/s$n-search" "$site/search"
+fails "search on: search/ a link to a folder that holds every search file" "search/: is a link, not a folder: search's files are read from the export itself, never through a link."
+ss_site; mv "$site/search/batch" "$tmp/s$n-batch"; ln -s "$tmp/s$n-batch" "$site/search/batch"
+fails "search on: search/batch/ a link" "search/batch/1.html: is not in the export as a file, and search needs it."
+ss_site; mv "$site/wp-content/mu-plugins" "$tmp/s$n-mu"; ln -s "$tmp/s$n-mu" "$site/wp-content/mu-plugins"
+fails "search on: a link on the way to the scripts' folder" "wp-content/mu-plugins/offprint/search: a folder on the way to it is a link; the scripts are never read through one."
+# bin/check-site holds the search check's exit: 1 fails the check whatever its lines say (a file's name can make a
+# problem's line start "warning: "), and any exit but 0, 1 or 2 is a check that could not run (its deadline).
+ss_site; ss_load '<script type="module" src="/wp-content/mu-plugins/offprint/search/main.js"></script>' "warning: x.html"; run
+if [ "$code" -eq 1 ] && printf '%s' "$err" | grep -qF "warning: x.html: loads search's script main.js"; then ok "search on: a problem whose line starts 'warning: ' (a file's name) still fails the check"
+else bad "search on: a problem whose line starts 'warning: ' (exit $code, output: $out, stderr: $err)"; fi
 # Search off: none of search's files, nothing that loads its scripts, nothing that sends to /search/.
 export CHECK_SITE_SEARCH=off
 newsite; passes "search off: a site with no search"
+newsite; php -r 'echo str_repeat("<div>", 200000), "<script src=\"/x.js\"></script>";' > "$site/index.html"; start=$SECONDS
+fails "search off: a page nested 200,000 deep: the search check gives up" "the search check could not run"
+if [ $((SECONDS - start)) -le 60 ]; then ok "... within 60 seconds"; else bad "the deep page took $((SECONDS - start)) seconds"; fi
 ss_site; fails "search off: an export with search's files" "search/: the export has a search folder, but search is off for it"
 ss_site; fails "search off: ... and its pages loading main.js" "search/index.html: loads search's script main.js, but search is off for this export."
 ss_site; fails "search off: ... and the home page loading forward.js" "index.html: loads search's script forward.js, but search is off for this export."

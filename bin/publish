@@ -43,6 +43,7 @@ POLL="${PUBLISH_POLL_SECONDS:-5}"
 GH="${PUBLISH_GH:-gh}"   # GitHub's command-line tool, asked whether the repo is private
 GH_TIMEOUT="${PUBLISH_GH_TIMEOUT_SECONDS:-10}"   # how long gh may take to answer
 CHECK_TIMEOUT="${PUBLISH_CHECK_TIMEOUT:-300}"     # how long bin/check-site may take
+PROBE_READ_TIMEOUT="${PUBLISH_PROBE_READ_TIMEOUT:-120}"   # how long the Mac's reading of the search probe may take
 # Bringing git's own index in line after the commit: tries, and seconds between them, while something holds its lock.
 RESET_TRIES="${PUBLISH_RESET_TRIES:-20}"; RESET_WAIT="${PUBLISH_RESET_WAIT:-0.5}"
 
@@ -177,7 +178,7 @@ fi
 
 mkdir -p "$VAR"
 HAVE_LOCK=0; FINAL=0; COMMIT=""; WARNINGS=""
-cpid=""; ghpid=""   # the check and gh, while they run in the background
+cpid=""; ghpid=""; rpid=""   # the check, gh and the reading of the search probe, while they run in the background
 BUSY=75
 
 # big_file PATH...: print the first file over 95 MB (GitHub refuses 100 MB) that git would not ignore. (An ignored
@@ -258,7 +259,7 @@ check_github() {
 cleanup() {
   # Whatever this left running in the background (the check, gh, an adapter function or the adapter's load) stops with
   # it, and the adapter's private folder (lib/adapter.sh: the copy of adapter.sh, any answer) goes, on every exit.
-  for p in ${cpid:-} ${ghpid:-} ${OFFPRINT_ADAPTER_PID:-}; do kill -0 "$p" 2>/dev/null && kill_tree "$p"; done
+  for p in ${cpid:-} ${ghpid:-} ${rpid:-} ${OFFPRINT_ADAPTER_PID:-}; do kill -0 "$p" 2>/dev/null && kill_tree "$p"; done
   offprint_adapter_cleanup
   [ -z "${LIVE_DIR:-}" ] || rm -rf "$LIVE_DIR"   # what check_live_comments fetched
   if [ "$HAVE_LOCK" = 1 ]; then
@@ -267,7 +268,7 @@ cleanup() {
     remove site.new
     [ -z "$IDX" ] || rm -f "$IDX" "$IDX.lock"
     rm -f "$VAR/tree.txt" "$VAR/ignored.z" "$VAR/gh.out" "$VAR/gh.err" "$VAR/check.out" "$VAR/check.err"
-    remove "$VAR/search-probe"   # the search probe's folder, once moved out of var/export
+    remove "$VAR/search-probe"; rm -f "$VAR/probe.out"   # the search probe's folder, once moved out of var/export
     # The readable dump, and an encrypted one not yet in backup/, never outlive the publish that made them.
     rm -f "$VAR/db.sql.tmp" "$VAR/db.sql.age.tmp"
     rm -rf "$LOCK"
@@ -459,7 +460,8 @@ out="$VAR/export.out"
 # its search boxes go on showing the home page). The probe's exit 3 is WordPress saying search can't be made, for a
 # reason of the site's: off, with the reason matched against the plugin's own lines (WordPress is untrusted, and its
 # line would reach status.json); any other failure fails the publish, as the export's does. A probe folder this Mac
-# can't read at all (php not there, or stopped at a file's deadline) fails it too, before anything is exported.
+# can't read at all (php not there, stopped at a file's deadline or at its memory, or not done within
+# PUBLISH_PROBE_READ_TIMEOUT seconds) fails it too, before anything is exported.
 SEARCH=on; SEARCH_WHY=""; PROBE="$VAR/search-probe"
 remove "$PROBE"
 rc=0
@@ -481,10 +483,23 @@ else
   if [ -L "$PROBE" ] || [ ! -d "$PROBE" ]; then
     SEARCH=off; SEARCH_WHY="the search probe left no folder to read"
   else
-    answer="$(php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
+    # In the background, given the memory the checks are given, and stopped (with everything it started) after
+    # PROBE_READ_TIMEOUT seconds: pages built to keep the parser busy must not hang the publish, and the agent behind it
+    # (each file has its own deadline too, offprint_html_deadline, but files can be many).
+    php -d memory_limit=512M -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
       offprint_html_require_parser();
       $r = offprint_search_readable( $argv[2] );
-      echo $r["on"] ? "on" : "off\t" . $r["why"], "\n";' "$TOOL" "$PROBE" 2>>"$LOG" < /dev/null)" || answer=""
+      echo $r["on"] ? "on" : "off\t" . $r["why"], "\n";' "$TOOL" "$PROBE" > "$VAR/probe.out" 2>>"$LOG" < /dev/null &
+    rpid=$!
+    waited=0
+    while kill -0 "$rpid" 2>/dev/null && [ "$waited" -lt $((PROBE_READ_TIMEOUT * 10)) ]; do sleep 0.1; waited=$((waited + 1)); done
+    if kill -0 "$rpid" 2>/dev/null; then
+      kill_tree "$rpid"; wait "$rpid" 2>/dev/null; rpid=""; rm -f "$VAR/probe.out"; remove "$PROBE"
+      fail "Reading the theme's search page took longer than $PROBE_READ_TIMEOUT seconds and was stopped; nothing was published."
+    fi
+    prc=0; wait "$rpid" || prc=$?; rpid=""
+    answer="$(cat "$VAR/probe.out" 2>/dev/null)"; rm -f "$VAR/probe.out"
+    [ "$prc" -eq 0 ] || answer=""
     case "$answer" in
       on) ;;
       "off	"?*) SEARCH=off; SEARCH_WHY="$(printf '%s' "${answer#off?}" | head -n 1 | printable | cut -c1-300)" ;;

@@ -63,11 +63,13 @@ flowchart LR
   subgraph UNTRUSTED["Untrusted: the WordPress container"]
     A["You publish a post or press Publish Site in wp-admin"]
     B["The plugin writes a request into var/inbox"]
+    P["WordPress writes its search page and the page's versions (the search probe) into var/export"]
     E["WordPress exports itself into var/export"]
   end
   subgraph MAC["Your Mac: Offprint"]
     C["The launchd agent takes the request: moved out, read as data"]
-    D["offprint publish asks WordPress to export itself"]
+    D["offprint publish asks WordPress for its search page, then to export itself"]
+    Q["The probe's folder is moved out and read: search on or off"]
     F["The export is copied to a private folder, site.new"]
     G["The checks"]
     H["site/ replaced, database dumped, encrypted to backup/db.sql.age"]
@@ -82,7 +84,9 @@ flowchart LR
   A --> B
   B --> C
   C --> D
-  D --> E
+  D --> P
+  P -- "moved out of its reach" --> Q
+  Q -- "the export is told search on or off" --> E
   E -- "lands in var/export" --> F
   F --> G
   G -- "pass" --> H
@@ -109,21 +113,27 @@ Step by step:
 1. You publish in wp-admin, or press Publish Site. The plugin writes a request into `var/inbox`, and the launchd agent
    (once `offprint install-agent` has installed it) moves it out and reads it as data. The agent runs
    `offprint publish`.
-2. WordPress (in Docker, on this Mac) is told to export itself; the exporter runs in the container and writes
+2. Before the export, WordPress is asked for its search page (`wp offprint search-probe`): it writes the theme's search
+   page and the page's versions (for no results and for results, with two of the newest posts whose results can be
+   shown standing in) into `var/export/.probe`. The publish moves that folder out of WordPress's reach and reads it on
+   the Mac with the tool's own `lib/search.php`. Search is on when the page can be read; otherwise it is off, with a
+   warning saying why, and the publish goes on. The export and the checks are told which.
+3. WordPress (in Docker, on this Mac) is told to export itself (with search on, it makes search's files under
+   `search/` too, and points every search form at `/search/`); the exporter runs in the container and writes
    `var/export`. It starts from the home page, the feed, `robots.txt` and the sitemaps (WordPress's own, or those
    `robots.txt` names: see [Plugins that replace WordPress's sitemaps](reference.md#plugins-that-replace-wordpresss-sitemaps)), and
    follows every link. The export is copied to a private folder, `site.new`: WordPress can still write `var/export`, so
    only the private copy is checked and published.
-3. `bin/check-site` checks the copy: no local address, no admin, login, XML-RPC or REST links, no symlinks, no git
-   files, none of the files the publish or the host writes at the root (for Cloudflare: `offprint.json`, `_headers`
-   and `_redirects`), nor one the host would read as its own (`.assetsignore`, `_worker.js`), and the host's limits.
-   If it refuses, nothing is published and the admin bar says why.
-4. `site/` is replaced by the copy. The database is dumped, and the dump is encrypted with `age` to the public keys
+4. `bin/check-site` checks the copy (and, for search, `bin/check-site-search.php`): no local address, no admin, login,
+   XML-RPC or REST links, no symlinks, no git files, none of the files the publish or the host writes at the root (for
+   Cloudflare: `offprint.json`, `_headers` and `_redirects`), nor one the host would read as its own (`.assetsignore`,
+   `_worker.js`), and the host's limits. If it refuses, nothing is published and the admin bar says why.
+5. `site/` is replaced by the copy. The database is dumped, and the dump is encrypted with `age` to the public keys
    in `site.json`'s `backup` block, as `backup/db.sql.age`: no readable dump is committed. (See
    [The database backup](reference.md#the-database-backup).)
-5. One commit is made of `site/`, `wp-content/` and `backup/`, with `git commit-tree`, so no commit hooks run. It is
+6. One commit is made of `site/`, `wp-content/` and `backup/`, with `git commit-tree`, so no commit hooks run. It is
    refused unless the plugin in it is exactly this Offprint's own.
-6. The commit is pushed to `origin`. Then the site's host adapter makes it live: `cloudflare-workers` uploads exactly
+7. The commit is pushed to `origin`. Then the site's host adapter makes it live: `cloudflare-workers` uploads exactly
    the committed `site/` to the Worker, from this Mac, with wrangler. The publish asks the live site for its
    `offprint.json` until it names this publish (for Cloudflare, for 60 seconds at most), and then says Live. With no
    host set up (the adapter `none`), the publish ends at the push: "Saved".

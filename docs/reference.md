@@ -1066,9 +1066,10 @@ tags (the `query-N-page` key, 5.8; the `cst` filler of the page-number links, 5.
 block's `enhancedPagination`, 6.4), and the export's part of pagination (the key, the filler, the block's links) needs
 nothing core added after 6.4, which the versions run are evidence of, not a proof. In-place loading needs 6.4 or newer
 too, but the script checks links and files only, not what a browser does with them: in-place loading on such files has
-been seen in a browser once, on 7.1.5, in the spike before this was built (on a static copy made by hand as the export
-makes it), and after a real publish on one real site (the owner's own, 7.1.5, both "Reload full page" settings and Back), and on no other version. On the official image's PHP 8.3
-every run printed no `Deprecated` or `Notice` line (the script shows any it sees).
+been seen in a browser on 7.1.5, in the spike before this was built (on a static copy made by hand as the export makes
+it), and after a real publish on one real site (the owner's own, 7.1.5, both "Reload full page" settings and Back), and
+on no other version. On the official image's PHP 8.3 every run printed no `Deprecated` or `Notice` line (the script
+shows any it sees).
 
 ## Search
 
@@ -1085,24 +1086,31 @@ empty search page and a line saying search needs JavaScript).
 
 Before the export, a publish asks WordPress for the theme's search page: `wp offprint search-probe` writes the search
 page for no words and its versions (one for no results, one for each plural form of the site's language, with a stand-in
-number and a stand-in word) into `var/export/.probe`, the one folder WordPress can write. The publish moves that folder
-out of WordPress's reach (`var/search-probe`) and reads it on the Mac, with the tool's own `lib/search.php`: it is
-untrusted data like everything WordPress writes, never run, and each file is read as a browser reads it (by the script and
-by the one that doesn't). The page is **readable** when there is one place on it, the region, that differs between the
-empty page and each version, the version's results sit together inside it, and what the script would insert holds no
-script, event handler, frame, or form but a search form to `/search/`. Search is then on, and the export is told
-(`--search=on`, and `CHECK_SITE_SEARCH=on` for the checks).
+number and a stand-in word) into `var/export/.probe`, the one folder WordPress can write. The results a version shows
+are the two newest published posts whose search result can be shown (asked of export mode as the export asks, twenty
+posts at a time), so the probe judges the theme, never one post that holds an embed or a script. The publish moves that
+folder out of WordPress's reach (`var/search-probe`) and reads it on the Mac, with the tool's own `lib/search.php`: it
+is untrusted data like everything WordPress writes, never run, and each file is read as a browser reads it (by a browser
+that runs scripts and by one that doesn't). The page is **readable** when there is one place on it, the region, that
+differs between the empty page and each version, the version's results sit together inside it, and what the script would
+insert holds no script, event handler, frame, `meta`, `referrerpolicy` attribute, or form but a search form to
+`/search/`. Search is then on, and the export is told (`--search=on`, and `CHECK_SITE_SEARCH=on` for the checks).
 
-When it isn't readable, search is **off**: the publish carries on, says "Warning: search is off: ... (reason). Search
-boxes show the home page, as before.", and the export makes none of search's files and rewrites no form (`bin/check-site`
-refuses an export that has search files when search is off). The reasons the publish gives are the probe's own: the part
-of the page that changes holds something the script may not insert (a script element, an event handler, ...), the results
-are in two places, there is no changing part, the page can't be parsed as a browser does, and, from WordPress itself (the
-probe exits 3 with one fixed line): "Search needs WordPress 6.5 or newer.", "No published post to show as a search
-result.", "The site language's plural rule can't be read." and "The site language's plural rule has a form search can't
-show.". A probe that fails to run at all stops the publish ("The search probe failed"); so does a reading on the Mac that
-takes more than 120 seconds. With `wp offprint export --search=on` run by hand on a WordPress before 6.5, the command
-says "Error: Search needs WordPress 6.5 or newer." and stops.
+When it isn't readable, search is **off**: the publish carries on, says "Warning: search is off: REASON. Search boxes
+show the home page, as before. See docs/known-limitations.md.", and the export makes none of search's files and rewrites
+no form (`bin/check-site` refuses an export that has search files when search is off). REASON is a whole clause of the
+tool's own, never WordPress's words. When the Mac can't read the theme's page it is "the theme's search page can't be
+read: " and the reading's own words: the part of the page that changes holds something the script may not insert (a
+script element, an event handler, ...), the results are in two places, there is no changing part, the page can't be
+parsed as a browser does. When the probe exits 3, WordPress saying search can't be made for a reason of the site's (one
+fixed line, matched), it is one of: "this WordPress is older than 6.5, which search needs", "there is no published post
+to show as a search result", "no published post can be shown as a search result: each holds what search can't show",
+"the site language's plural rule can't be read", "the site language's plural rule has a form search can't show", or, for
+a line this Offprint doesn't know, "WordPress said search can't be made, for a reason this Offprint doesn't know". A
+probe that ends well but leaves no folder (or a link) gives "the search probe left no folder to read". A probe that
+fails to run at all stops the publish ("The search probe failed"); so does a reading on the Mac that can't finish (PHP
+missing, a file's deadline or memory, or more than 120 seconds). With `wp offprint export --search=on` run by hand on a
+WordPress before 6.5, the command says "Error: Search needs WordPress 6.5 or newer." and stops.
 
 ### What the export makes
 
@@ -1122,15 +1130,17 @@ the tool's own and hand-written; `bin/check-site` refuses an export whose copies
 Every search form in the site that sends `s` by GET to the home page is pointed at `/search/`; fields it sends besides
 `s` are ignored, and the publish warns once for each such form.
 
-Posts are indexed only if their own page was exported; each is asked for, twenty at a time, as its page shows it. A post
-whose result would hold what the script may not insert is left out, with a warning naming it. The slug `search` is kept
-free at the top level for every post type; a page or route of WordPress's own at `/search/` stops the export ("rename it").
+Posts are indexed only if their own page was exported; each is asked for, twenty at a time, as its page shows it. In a
+result, a block that holds what the script may not insert is dropped (an embed shows as its address), and the post stays
+findable; only a post whose result still holds such a thing (a frame or a script written into classic content, outside
+any block) is left out, with a warning naming it. The slug `search` is kept free at the top level for every post type; a
+page or route of WordPress's own at `/search/` stops the export ("rename it").
 
 ### What the publish says, and what stops it
 
 | Message | What it means |
 | --- | --- |
-| `Warning: search is off: the theme's search page can't be read (REASON). Search boxes show the home page, as before.` | The probe's answer, above. The site publishes. |
+| `Warning: search is off: REASON. Search boxes show the home page, as before. See docs/known-limitations.md.` | The probe's answer, above (REASON a whole clause: "the theme's search page can't be read: ...", "this WordPress is older than 6.5, which search needs", ...). The site publishes. |
 | `ADDRESS is left out of the site's search: its search result would hold WHAT, which search can't show.` | One post is not in the index or the batches. |
 | `a search form on PAGE sends FIELDS as well as the words; the static site's search ignores them` | Extra fields in a search form. |
 | `warning: search/index.json is N bytes compressed, over 2000000: ...` | A slow first search on a phone. |
@@ -1142,19 +1152,32 @@ free at the top level for every post type; a page or route of WordPress's own at
 
 `main.js` acts only on `/search/` and `/search/index.html`. It reads the words from the page's address (`?s=`, as PHP
 reads a query), finds the changing part by comparing the page's own file (fetched afresh) with the version for that many
-results, and replaces it with the version's markup, imported node by node (never `innerHTML`; a `noscript`'s content is
-not imported), with each stand-in result replaced by the real results' markup, the words as text only (into text nodes
-and into the attribute values `value`, `placeholder`, `title`, `alt` and `aria-label` that held the stand-in word exactly;
-never a URL attribute, a selector or markup), and the count where the theme printed it. Every request it makes is
-same-origin, to a file under `/search/` or the script's own folder, with no referrer and no words. Matching is
-`match.js`: WordPress's own terms, stop words and order, over the index.
+results, finds that part in the live page (matching the file's elements with the page's level by level, passing over
+elements a script put in, such as WordPress's skip link before 7.0 or a cookie banner; when it can't tell which element
+is the file's, or a script changed the part's own attributes, it leaves the page as it is), and replaces it with the
+version's markup, imported node by node (never `innerHTML`; a `noscript`'s content is not imported), with each stand-in
+result replaced by the real results' markup, the words as text only (into text nodes and into the attribute values
+`value`, `placeholder`, `title`, `alt` and `aria-label` that held the stand-in word exactly; never a URL attribute, a
+selector or markup), and the count where the theme printed it. Every request it makes is same-origin, to a file under
+`/search/` or the script's own folder, with no referrer and no words. Matching is `match.js`: WordPress's own terms,
+stop words and order, over the index.
 
 ### What has been tested
 
-The script runs in node on a fake page built by PHP's own HTML parser (`tests/fixtures/fake-dom.js`); no browser has run
-it. The suites hold it to WordPress: `tests/e2e.sh` runs 17 searches over a throwaway WordPress and compares the static
-search's posts, in order, with `WP_Query`'s; `tests/compat-search.sh` does the same under themes (the next section). It
-has not been used on a real site.
+The script runs in the suites in node, on a fake page built by PHP's own HTML parser (`tests/fixtures/fake-dom.js`). The
+suites hold it to WordPress: `tests/e2e.sh` runs 17 searches over a throwaway WordPress and compares the static search's
+posts, in order, with `WP_Query`'s; `tests/compat-search.sh` does the same under themes (the next section).
+
+It has run in a browser once, on 8 December 2026: the owner's own Chrome, on scratch copies of two throwaway exports
+(Twenty Twenty-Five and Twenty Twenty-One, on WordPress 7.2), each copy's public address replaced by the local one so
+that its absolute addresses loaded (the exports themselves passed `bin/check-site` unchanged). Seen: results in
+WordPress's order, and the count in the singular and the plural; "Show more results" paging to the end; Back; the `/?s=`
+forwarder; the Find page's Search block; a search for markup (`<b>` and an `<img onerror>`) shown as text only; a post's
+embed without its frame in its result; only same-origin fetches. Not seen: a browser with JavaScript turned off (the
+line for it is in the page's source); Twenty Twenty-One's menus after a search (the throwaway had no menu); Astra and
+GeneratePress in a browser; a WordPress before 7.0 in a browser. It has not been used on a real site.
+
+Checked again after the fix: (to be filled)
 
 ## Search under themes and WordPress versions
 
@@ -1182,28 +1205,35 @@ holds, and the run does not decide it), and whether each shell's style text diff
 whether only in layout class names. On a WordPress before 6.5 the probe says "Search needs WordPress 6.5 or newer."
 (exit 3) and nothing else is tried of search: the run checks that line, that the probe wrote nothing, that `export
 --search=on` by hand says it (`Error: ` and the line, exit 1) and stops, and then the search-off checks above, plus that
-the export's output holds no PHP fatal error. The script runs in node, not in a browser; no browser has run it on any of these.
+the export's output holds no PHP fatal error. On a WordPress before 7.0 the node run first does to the page what core's
+skip link script does there before search's script runs (a link put in before the `.wp-site-blocks` wrapper, and the
+first `main` given an id when it has none), and says so in a note. The script runs in node, not in a browser (what a
+browser has run is under [What has been tested](#what-has-been-tested)).
 Its last line is the table's row. It needs Docker, the network and PHP 8.4 or newer (as the checks do), and exits 0
 only when no check failed.
 
 | Theme | Version | WordPress | Tested | Result | Region |
 | --- | --- | --- | --- | --- | --- |
-| Twenty Twenty-Five (`twentytwentyfive`) | 1.6 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group` (the page's main) |
+| Twenty Twenty-Five (`twentytwentyfive`) | 1.6 | 7.2 | 9 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group` (the page's main) |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group.alignfull` |
 | Twenty Twenty-Three (`twentytwentythree`) | 1.8 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group` |
 | Twenty Twenty-One (`twentytwentyone`) | 2.9 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.site#page`: the whole wrapper, header and footer included |
 | Twenty Twenty (`twentytwenty`) | 3.3 | 7.2 | 8 December 2026 | search off: the part of the page that changes holds a script element; 6 ok, 0 FAIL | none |
-| Astra (`astra`) | 4.14.4 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.content-area.primary#primary`, holding a `nav` |
-| GeneratePress (`generatepress`) | 3.6.1 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.site-content#content`, holding a `header` |
+| Astra (`astra`) | 4.14.4 | 7.2 | 9 December 2026 | search on, 48 ok, 0 FAIL | `div.content-area.primary#primary`, holding a `nav` |
+| GeneratePress (`generatepress`) | 3.6.1 | 7.2 | 9 December 2026 | search on, 48 ok, 0 FAIL | `div.site-content#content`, holding a `header` |
 | Kadence (`kadence`) | 1.6.0.2 | 7.2 | 8 December 2026 | search off: the results are in two places on the page for a search with results; 6 ok, 0 FAIL | none |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.7 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.7 | 9 December 2026 | search on, 48 ok, 0 FAIL, with core's skip link put in first | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.4 | 8 December 2026 | search off: Search needs WordPress 6.5 or newer.; 9 ok, 0 FAIL | none |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.5 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.5 | 9 December 2026 | search on, 48 ok, 0 FAIL, with core's skip link put in first | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included |
+| Twenty Twenty-Five (`twentytwentyfive`) | 1.6 | 6.9 | 9 December 2026 | search on, 48 ok, 0 FAIL, with core's skip link put in first (and the id it gives the page's main) | `main.wp-block-group` (the page's main) |
 
-What was run: each theme above on the WordPress the throwaway's image installed that day (7.2), and `twentytwentyfour` on
-6.7, 6.5 and 6.4; nothing on 6.6, 6.8, 6.9, 7.0 or 7.1.x. A theme shows its version as installed from wordpress.org that
-day. Only a block theme's or a classic theme's default search page was tried, with core's blocks, and one site of plain
-posts: no plugin changes the page, and a theme's own search-page template edited in the site editor was not tried.
+What was run: each theme above on the WordPress the throwaway's image installed that day (7.2), `twentytwentyfour` on
+6.7, 6.5 and 6.4, and `twentytwentyfive` on 6.9; nothing on 6.6, 6.8, 7.0 or 7.1.x. The runs of 9 December were after
+the script learned to find its region in a page another script changed (before 7.0, core's skip link goes in before the
+wrapper, and without that a search on these would have shown the empty page); the rest are of 8 December, before it. A
+theme shows its version as installed from wordpress.org that day. Only a block theme's or a classic theme's default
+search page was tried, with core's blocks, and one site of plain posts: no plugin changes the page, and a theme's own
+search-page template edited in the site editor was not tried.
 
 What the runs found:
 

@@ -245,15 +245,21 @@ browser or on a real site. `docs/reference.md#search` says what it does; `docs/k
   right number of results, finds the smallest element that holds every difference (one rule, written twice: `region.js`
   and `lib/search.php`, tested on the same fixtures), and swaps that element for the version's. A theme whose search
   page has no such place, or two, or one that holds a script, is unreadable: search is off, said plainly. A wide region
-  (the whole wrapper) works but replaces the theme's menus with copies.
+  (the whole wrapper) works but replaces the theme's menus with copies. In the live page the script finds the region by
+  matching the file's elements with the page's, level by level, passing over what other scripts put in (WordPress's
+  skip link before 7.0, a banner), and never guessing: the Mac's rule is about the files, this is the script's alone.
+  The probe stands two posts in for results, the newest whose result can be shown, so it judges the theme, not a post.
 - **What can go wrong.** A theme that can't be read (a warning, no search). A page or route of WordPress's own at
-  `/search/` (an error: rename it). A post whose result can't be shown safely (left out, named). A very large site (the
+  `/search/` (an error: rename it). A post whose result holds what can't be shown safely: the block holding it is
+  dropped (an embed shows as its address) and the post is still found; it is left out, with a warning naming it, only
+  when that can't be done (a script or a frame in classic content). A very large site (the
   index is one file; the export stops if WordPress won't keep it). A change to `main.js`, `match.js`, `region.js` or
   `forward.js` without its hash in `tests/search-browser.test.js`. A change to the region rule in only one of its two
   places. WordPress before 6.5 (search off). The static search stands on WordPress's own matching rules, which `e2e.sh`
   compares search by search: a WordPress update that changes `WP_Query`'s search is found there, not by users.
-- **What is not built.** Anything in a browser: no browser has run the script. A search address with a path
-  (`/search/WORDS/`). Typo tolerance or ranking (by decision). Media, comments or taxonomies in the results.
+- **What is not built, or not yet seen.** A browser has run the script once only (Chrome, on two throwaway exports, on
+  WordPress 7.2: `docs/reference.md`'s "What has been tested" says what was seen and what was not); no real site has
+  used it. A search address with a path (`/search/WORDS/`). Typo tolerance or ranking (by decision). Media, comments or taxonomies in the results.
 
 ## Known gaps, as of 4 December 2026
 

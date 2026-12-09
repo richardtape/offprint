@@ -52,11 +52,11 @@ A core Query Loop block that doesn't take over the page's main list pages with a
 The export's part of pagination ran in WordPress and in the suites, with core's blocks, under eight themes on
 WordPress 7.1.5 and, for the older versions, Twenty Twenty-Four on 6.4, 6.6 and 6.7 and Twenty Twenty-Five on 6.9
 (the table in [docs/reference.md](reference.md#paginated-query-loops-under-themes-and-wordpress-versions) is the
-record). Nothing was run on 6.5, 6.8, 7.0 or 7.1 before 7.1.5, though it is expected to work from 6.4.
-The suites check links and files, not what a browser does with them. In a browser, a loop's pages have been seen in the spike before this was
-built (in-place loading, on a static copy made by hand as the export makes it, on 7.1.5), and after a real publish on
-one real site, the owner's own, on 7.1.5, with both of the Query Loop's "Reload full page" settings (on and off) and
-the Back button. No other WordPress version or theme has been checked in a browser.
+record). Nothing was run on 6.5, 6.8, 7.0 or 7.1 before 7.1.5, though it is expected to work from 6.4. The suites
+check links and files, not what a browser does with them. In a browser, a loop's pages have been seen in the spike
+before this was built (in-place loading, on a static copy made by hand as the export makes it, on 7.1.5), and after a
+real publish on one real site, the owner's own, on 7.1.5, with both of the Query Loop's "Reload full page" settings (on
+and off) and the Back button. No other WordPress version or theme has been checked in a browser.
 
 ## Search
 
@@ -67,18 +67,22 @@ posts above applies to it too. How it works and what it makes is in [docs/refere
 ### What it needs
 
 - **Search is off when the theme's search page can't be read.** A publish asks WordPress for the theme's search page
+  (with two of your newest posts whose results can be shown standing in for results, so one post can't turn search off)
   and reads it on your Mac. When the part of the page that changes can't be found or can't be trusted, the publish says
-  "search is off" with the reason, goes ahead, and your search boxes show the home page, as they did before. Found so
-  far: Twenty Twenty (the part of its search page that changes holds a script element) and Kadence (its results are in
-  two places on the page). What to do: use a theme whose search page can be read, or, on a block theme, edit the
-  Search template in the Site Editor. The other themes tried are in the table in
+  "Warning: search is off: the theme's search page can't be read: REASON", goes ahead, and your search boxes show the
+  home page, as they did before. Found so far: Twenty Twenty (the part of its search page that changes holds a script
+  element) and Kadence (its results are in two places on the page). What to do: use a theme whose search page can be
+  read, or, on a block theme, edit the Search template in the Site Editor. The other themes tried are in the table in
   [docs/reference.md](reference.md#search-under-themes-and-wordpress-versions).
 - **It needs WordPress 6.5 or newer.** It reads markup with a part of WordPress's HTML tag processor that 6.4 lacks. On
-  6.4 the publish warns that search is off for that reason and goes ahead without it. What to do: update WordPress.
+  6.4 the publish warns that search is off ("this WordPress is older than 6.5, which search needs") and goes ahead
+  without it. What to do: update WordPress.
 - **It needs JavaScript in the visitor's browser.** Without it, `/search/` shows the theme's empty search page and one
   line saying search needs JavaScript. Nothing to do.
 - **A site with no published post to show as a result has no search yet.** The probe needs one; the publish says so,
-  and search comes on at the first publish after the first post.
+  and search comes on at the first publish after the first post. The same when every published post holds something
+  search can't show in a result (a frame or a script written into its content): the publish says "no published post
+  can be shown as a search result".
 - **A translation plugin that replaces WordPress's translations object for the site's language turns search off**
   ("the site language's plural rule can't be read"), because the tool will not guess how that language counts. What to
   do: leave that plugin's replacement off for the site's language, or go without search.
@@ -108,13 +112,19 @@ posts above applies to it too. How it works and what it makes is in [docs/refere
   for, a plural form the theme doesn't have may show. A theme that prints the count or the visitor's words inside a
   longer attribute value (an `aria-label` such as "N results") shows a stand-in there.
 - **Results come as many at a time as Settings, Reading says**, then a "Show more results" button (a core Button
-  block, centred under the results by WordPress's own layout; a classic theme may not style it, or may show it
-  differently if it doesn't load the block styles).
+  block, in a Buttons block that carries WordPress's own centring: the end-to-end suite checks the exported button has
+  WordPress's class for it; whether it sits centred has not been checked in a browser yet; a classic theme may not
+  style it, or may show it differently if it doesn't load the block styles).
 - **On some themes the part of the page that changes is wider than the results.** Twenty Twenty-One (and Twenty
-  Twenty-Four on WordPress 6.7) swap the whole page wrapper, header and footer included, so their menus are replaced by
-  the search page's own copy of them, and a menu that relies on a script may not open after a search. What to do: see the
-  region note in reference.md's table; a theme with a narrower region doesn't have this. This was not looked at in a
-  browser.
+  Twenty-Four on WordPress 6.5 and 6.7) swap the whole page wrapper, header and footer included, so their menus are
+  replaced by the search page's own copy of them, and a menu that relies on a script may not open after a search. What
+  to do: see the region note in reference.md's table; a theme with a narrower region doesn't have this. Twenty
+  Twenty-One's menus after a search were not looked at in a browser (the site it was checked on had no menu).
+- **A script that changes the page before search's runs.** Search finds the part to swap in the page as the browser
+  has it then: an element a script put in (WordPress's own skip link, before 7.0; a cookie banner) is passed over, and
+  so is a class a script added on the way. But when a script put in an element just like one on the way, or changed
+  the part itself (its class, say), search can't tell which is which, and shows the empty search page rather than
+  guess. What to do: nothing, or have that script leave the search page alone.
 - **Old addresses.** `/?s=WORDS` (a bookmark, a search engine's structured data) is forwarded from the home page to
   `/search/?s=WORDS`. WordPress's pretty address `/search/WORDS/` is not served: it is a 404 on the static site.
 - **A search form with more fields is pointed at `/search/` like the rest, and the extra fields are ignored** (a post
@@ -141,5 +151,16 @@ posts above applies to it too. How it works and what it makes is in [docs/refere
 The suites: PHPUnit; node, with the script run on a fake page built by PHP's own HTML parser; the checks; the publish
 suite; and the end-to-end suite, where 17 searches over a throwaway WordPress gave the same posts, in the same order,
 as WordPress's own search. Under themes: the table in [docs/reference.md](reference.md#search-under-themes-and-wordpress-versions)
-(eight themes on WordPress 7.2, and one on 6.4, 6.5 and 6.7). **No browser has run the script yet, and no real site has
-used it**; a check in a browser will follow, and this section will say what it found.
+(eight themes on WordPress 7.2, Twenty Twenty-Four on 6.4, 6.5 and 6.7, and Twenty Twenty-Five on 6.9; on a
+WordPress before 7.0, with core's skip link put into the page first, as WordPress does).
+
+In a browser, once, on 8 December 2026: the owner's own Chrome, on scratch copies of two throwaway exports (Twenty
+Twenty-Five and Twenty Twenty-One, on WordPress 7.2), each copy's public address replaced by the local one so that its
+absolute addresses loaded (the exports themselves passed `bin/check-site` unchanged). Seen: results in WordPress's
+order, and the count in the singular and the plural; "Show more results" paging to the end; Back; an old `/?s=` address
+forwarded; the Find page's Search block; a search for markup (`<b>` and an `<img onerror>`) shown as text only; a post's
+embed without its frame in its result; and only same-origin fetches. Not seen: a browser with JavaScript turned off (the
+line for it is in the page's source); Twenty Twenty-One's menus after a search (the throwaway had no menu); Astra or
+GeneratePress in a browser; a WordPress before 7.0 in a browser. **No real site has used it.**
+
+Checked again after the fix: (to be filled)

@@ -15,11 +15,13 @@ flowchart LR
   subgraph UNTRUSTED["Untrusted: the WordPress container"]
     A["You publish a post or press Publish Site in wp-admin"]
     B["The plugin writes a request into var/inbox"]
+    P["WordPress writes its search page and the page's versions (the search probe) into var/export"]
     E["WordPress exports itself into var/export"]
   end
   subgraph MAC["Your Mac: Offprint"]
     C["The launchd agent takes the request: moved out, read as data"]
-    D["offprint publish asks WordPress to export itself"]
+    D["offprint publish asks WordPress for its search page, then to export itself"]
+    Q["The probe's folder is moved out and read: search on or off"]
     F["The export is copied to a private folder, site.new"]
     G["The checks"]
     H["site/ replaced, database dumped, encrypted to backup/db.sql.age"]
@@ -34,7 +36,9 @@ flowchart LR
   A --> B
   B --> C
   C --> D
-  D --> E
+  D --> P
+  P -- "moved out of its reach" --> Q
+  Q -- "the export is told search on or off" --> E
   E -- "lands in var/export" --> F
   F --> G
   G -- "pass" --> H
@@ -46,8 +50,9 @@ flowchart LR
 ```
 
 1. **Ask.** You publish a post, or press Publish Site in wp-admin (or type `offprint publish`).
-2. **Export.** WordPress, in Docker on your Mac, is crawled from the inside as a logged-out visitor: the home page, the
-   feed, `robots.txt`, the sitemaps, and every link from there.
+2. **Export.** First the theme's search page is asked for and read on the Mac, which decides whether the static site
+   gets search. Then WordPress, in Docker on your Mac, is crawled from the inside as a logged-out visitor: the home
+   page, the feed, `robots.txt`, the sitemaps, and every link from there.
 3. **Check.** On the Mac, outside the container: no link to `wp-admin`, the login page, XML-RPC or the REST API, no
    local address, and within the host's limits. If a check refuses, nothing is published and the admin bar says why.
 4. **Back up and commit.** The database is dumped and encrypted with `age`. The static copy, `wp-content/` and the
@@ -70,8 +75,8 @@ detail.
 - Three ways to host: Cloudflare Workers (`cloudflare-workers`, uploaded from your Mac); no host at all (`none`, where
   a publish ends at the push); or an adapter of the site's own, for a host that deploys when the repository is pushed.
 - Search on the static site, in the visitor's browser, from the theme's own search page, where the theme's search page can
-  be read ([what it does and can't](docs/known-limitations.md#search)). It has run in the suites and under a handful of
-  themes, not yet in a browser or on a real site.
+  be read ([what it does and can't](docs/known-limitations.md#search)). It has run in the suites, under a handful of
+  themes, and in one browser on two throwaway sites; not yet on a real site.
 - Checking and restoring the backup (`offprint backup verify`, `offprint backup restore`).
 
 ## What doesn't

@@ -342,10 +342,11 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   Docker: the script in node on a fake page, not a browser); no browser has run the scripts' forms part. Describe it
   as no more than that. Search on the static site (8 December 2026): built, run in the suites (PHPUnit, node on a fake page,
   `tests/e2e.sh`, which compares 17 searches with WordPress's own) and under the themes and WordPress versions in
-  `docs/reference.md`'s table (`tests/compat-search.sh`), **not yet in a browser or on a real site**: describe it as no
-  more than that. Not built: any place to send the backup but the site's repository; the
-  `ssh` adapter; a top-level `setup`, `doctor` or `upgrade`; any forms plugin's integration. Do not describe those as
-  if they were.
+  `docs/reference.md`'s table (`tests/compat-search.sh`), and in a browser once (the owner's Chrome, on scratch copies of
+  two throwaway exports, Twenty Twenty-Five and Twenty Twenty-One on WordPress 7.2: `docs/reference.md` says what was
+  seen and what was not), **not yet on a real site**: describe it as no more than that. Not built: any place to send
+  the backup but the site's repository; the `ssh` adapter; a top-level `setup`, `doctor` or `upgrade`; any forms
+  plugin's integration. Do not describe those as if they were.
 
 ## Tests
 

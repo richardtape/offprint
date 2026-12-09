@@ -30,7 +30,7 @@
 // No dependency. The two modules beside it are the tool's own, as this is.
 
 import { search } from './match.js';
-import { findRegion, follow } from './region.js';
+import { findRegion, locate } from './region.js';
 
 const HTML = 'http://www.w3.org/1999/xhtml';
 // The marks the plugin puts on a result (Search::MARK): this, and this plus "-ID".
@@ -290,8 +290,8 @@ async function start() {
     swap.numbers = [[group(n, swap.sep), group(count, swap.sep)], [String(n), String(count)]];
   }
 
-  // the region is found by comparing the page's own file, parsed afresh, and the shell; the live page (which the theme's
-  // scripts may have changed) must have the same element names along its path.
+  // the region is found by comparing the page's own file, parsed afresh, and the shell; then in the live page (which the
+  // theme's scripts, and WordPress's, may have changed), by region.js's locate().
   const [own, shell] = await Promise.all([page('/search/'), page('/search/shell/' + name + '.html')]);
   const region = findRegion(own.doc, shell.doc);
 
@@ -345,12 +345,10 @@ async function start() {
     if (name !== 'none' || count !== 0) throw new Error('no region');
     if (!isHtml(document.body, 'body')) throw new Error('no body');
   } else {
-    const live = isHtml(document.body, 'body') ? follow(document.body, region.path) : null;
-    const want = follow(own.doc.body, region.path);
-    if (live === null || live.some((el, i) => el.namespaceURI !== want[i].namespaceURI || el.localName !== want[i].localName)) {
-      throw new Error('the page is not as its file is');
-    }
-    target = live[live.length - 1];
+    // The region in the live page, which scripts ran on before this one (WordPress's skip link, a banner): found by
+    // matching the file's elements with the page's, passing over what a script put in, and never guessed (region.js).
+    target = locate(document.body, own.doc.body, region.path);
+    if (target === null) throw new Error('the page is not as its file is');
     fresh = imported(region.shell);
     const marks = [];
     const texts = [];

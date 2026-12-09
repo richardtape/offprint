@@ -253,6 +253,29 @@ test( 'region.js: elements are equal by namespace and local name, attributes by 
 	assert.equal( two( '<svg><a xlink:href="#q"></a></svg>', '<svg><a xlink:href="#q"></a></svg>' ), null );
 } );
 
+test( 'region.js: locate() finds the region a fixture pair has in a fresh parse of the page (no script changed it), the body for no path, and nothing past the page', async () => {
+	const { findRegion, locate } = await region();
+	let found = 0;
+	for ( const [ a, b ] of fixturePairs() ) {
+		const file = parse( a );
+		const r = findRegion( file, parse( b ) );
+		if ( r === null || ! file.body || file.body.localName !== 'body' ) {
+			continue;
+		}
+		const live = parse( a );
+		assert.equal( locate( live.body, file.body, r.path ), walk( live.body, r.path ) );
+		found++;
+	}
+	assert.ok( found > 5, `${ found } pairs` );
+	const page = parse( '<body><div class="w"><main>x</main></div></body>' );
+	assert.equal( locate( page.body, parse( '<body><p>y</p></body>' ).body, [] ), page.body );
+	assert.equal( locate( page.body, page.body, [ 0, 5 ] ), null );
+	assert.equal( locate( page.body, page.body, [ 1 ] ), null );
+	// a frameset is no body
+	const frames = parse( fixture( 'frameset', 'index.html' ) );
+	assert.equal( locate( frames.body, page.body, [] ), null );
+} );
+
 test( 'region.js: is a plain module: no markup, no selector, no network', () => {
 	const js = fs.readFileSync( path.join( SEARCH, 'region.js' ), 'utf8' );
 	assert.doesNotMatch( js, /\bimport\b|innerHTML|outerHTML|insertAdjacent|querySelector|getElementsBy|eval\(|Function\(|write\(|fetch\(|new RegExp/ );
@@ -965,8 +988,6 @@ test( 'main.js: an over-cap file is not read to its end', async () => {
 test( 'main.js: a live page a theme\'s script changed so the region\'s path leads elsewhere is left as it is', async () => {
 	const files = themeSite( makeIndex( 2 ) );
 	for ( const change of [
-		( live ) => live.body.querySelector( 'div.site' ).before( new dom.FakeElement( 'p' ) ),
-		( live ) => live.body.querySelector( 'header' ).before( new dom.FakeElement( 'div' ) ),
 		( live ) => live.body.querySelector( 'main' ).remove(),
 		( live ) => live.body.querySelector( 'div.site' ).replaceWith( new dom.FakeElement( 'svg', {}, 'http://www.w3.org/2000/svg' ) ),
 	] ) {
@@ -981,6 +1002,91 @@ test( 'main.js: a live page a theme\'s script changed so the region\'s path lead
 	// control: a change that leaves the path's names as they were (a class a script adds) is swapped
 	const live = parse( files[ '/search/' ] );
 	live.body.querySelector( 'div.site' ).setAttribute( 'class', 'site menu-open' );
+	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+	} );
+} );
+
+// An element of the page's own markup, made as a script makes one (parsed here, then moved into the live page).
+const made = ( html ) => parse( `<!DOCTYPE html><body>${ html }` ).body.childNodes.find( ( c ) => c instanceof dom.FakeElement );
+// What core's footer script does before WordPress 7.0 (wp-includes/theme-templates.php, the block template skip link):
+// a link put into the body right before the site's wrapper, before the deferred module runs.
+const skipLink = () => made( '<a class="skip-link screen-reader-text" href="#wp--skip-link--target">Skip to content</a>' );
+
+test( 'main.js: elements a script put into the page before the wrapper or beside the region are passed over: the region is found and swapped', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	for ( const [ what, change ] of [
+		[ 'a skip link before the wrapper (core\'s, before WordPress 7.0)', ( live ) => live.body.querySelector( 'div.site' ).before( skipLink() ) ],
+		[ 'a banner at the body\'s start', ( live ) => live.body.childNodes[ 0 ].before( made( '<div class="cookie-banner"><p>Cookies</p></div>' ) ) ],
+		[ 'a banner of the wrapper\'s name before it', ( live ) => live.body.querySelector( 'div.site' ).before( made( '<div class="notice"><main class="site-main">not it</main></div>' ) ) ],
+		[ 'a banner beside the region', ( live ) => live.body.querySelector( 'main' ).before( made( '<div class="notice">Note</div>' ) ) ],
+		[ 'an element before the header', ( live ) => live.body.querySelector( 'header' ).before( made( '<div></div>' ) ) ],
+		[ 'a paragraph before the wrapper and one after the region', ( live ) => {
+			live.body.querySelector( 'div.site' ).before( made( '<p>x</p>' ) );
+			live.body.querySelector( 'main' ).after( made( '<main class="other">y</main>' ) );
+		} ],
+		[ 'a skip link, and a class a script adds to the wrapper', ( live ) => {
+			live.body.querySelector( 'div.site' ).before( skipLink() );
+			live.body.querySelector( 'div.site' ).setAttribute( 'class', 'site menu-open' );
+		} ],
+	] ) {
+		const live = parse( files[ '/search/' ] );
+		change( live );
+		const nav = live.body.querySelector( 'nav' );
+		const region = live.body.querySelector( 'div.site' ).childNodes.find( ( c ) => c instanceof dom.FakeElement && c.localName === 'main' );
+		const inserted = everyElement( live.body ).filter( ( e ) => ! parse( files[ '/search/' ] ).body.querySelector( e.localName ) || e.getAttribute( 'class' ) === 'skip-link screen-reader-text' );
+		await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+			assert.deepEqual( shown( doc ), [ 1000, 1001 ], what );
+			assert.equal( region.parentNode, null, `${ what }: the page's region is the one swapped` );
+			assert.equal( doc.body.querySelector( 'nav' ), nav, `${ what }: the menu is the page's own` );
+			assert.ok( inserted.every( ( e ) => e.isConnected ), `${ what }: what the script put in stays` );
+		} );
+	}
+} );
+
+test( 'main.js: an element a script put in that is like the one followed (its name and attributes) is never taken for it: the page is left', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	for ( const [ what, change ] of [
+		[ 'an empty copy of the wrapper before it', ( live ) => live.body.querySelector( 'div.site' ).before( made( '<div class="site"></div>' ) ) ],
+		[ 'a whole copy of the wrapper before it', ( live ) => live.body.querySelector( 'div.site' ).before( made( '<div class="site"><header></header><main class="site-main"><p>copy</p></main></div>' ) ) ],
+		[ 'a copy of the region before it', ( live ) => live.body.querySelector( 'main' ).before( made( '<main class="site-main"><p>copy</p></main>' ) ) ],
+		[ 'a div before the wrapper, whose class a script changed', ( live ) => {
+			live.body.querySelector( 'div.site' ).setAttribute( 'class', 'site menu-open' );
+			live.body.querySelector( 'div.site' ).before( made( '<div><header></header><main class="site-main"><p>copy</p></main></div>' ) );
+		} ],
+	] ) {
+		const live = parse( files[ '/search/' ] );
+		change( live );
+		const before = unchanged( live );
+		await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+			assert.deepEqual( unchanged( doc ), before, what );
+		} );
+	}
+} );
+
+test( 'main.js: the region itself must be as the file has it, its name and each of its attributes: one a script changed or took away is left', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	for ( const change of [
+		( live ) => live.body.querySelector( 'main' ).setAttribute( 'class', 'site-main open' ),
+		( live ) => live.body.querySelector( 'main' ).removeAttribute( 'class' ),
+		( live ) => live.body.querySelector( 'main' ).replaceWith( made( '<section class="site-main"></section>' ) ),
+	] ) {
+		const live = parse( files[ '/search/' ] );
+		change( live );
+		const before = unchanged( live );
+		await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+			assert.deepEqual( unchanged( doc ), before );
+		} );
+	}
+	// control: the same page, unchanged, is swapped
+	await visit( { files, query: '?s=apple', live: parse( files[ '/search/' ] ) }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+	} );
+	// and one a script gave an attribute more: what core's skip link script does to the first main before WordPress 7.0
+	// (an id, when it has none), with its link put in before the wrapper
+	const live = parse( files[ '/search/' ] );
+	live.body.querySelector( 'main' ).setAttribute( 'id', 'wp--skip-link--target' );
+	live.body.querySelector( 'div.site' ).before( skipLink() );
 	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
 		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
 	} );
@@ -1048,8 +1154,8 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
 	'match.js': '3cc786c0d3fc8ec1468978cad51febcd59e3b125f9d40925b9c1163255c4b8d8',
-	'main.js': 'e1c3e394ef2bb88f029facbb522cd6202498c849b12951408001adb64eabe539',
-	'region.js': 'ef061b71bc44ec99b6c5fecdcc89fdbc5a4298a2aeeda9cfa136a070358ae929',
+	'main.js': 'daa20ec60893a4401fa71937a812bbec337806b17151c928c49d08d31650ef9e',
+	'region.js': '5edc1feb9f2b5aaa204269362c6980ccaf2665cafb875b17f1bdffd079179596',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };
 test( 'the committed scripts are the ones these hashes were taken of', () => {

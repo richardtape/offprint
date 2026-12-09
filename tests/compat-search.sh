@@ -16,7 +16,8 @@
 # exported index are WordPress's own (WP_Query), in its order; and search's script (plugin/offprint/search/main.js, run in
 # node on tests/fixtures/fake-dom.js by tests/compat-search.mjs) shows, on the exported search/index.html, the shell the
 # index names for that many results, the first results WordPress found, no stand-in left, and the button that pages to
-# the rest. It also says (as notes, not checks) which element is the region (a region as wide as the site's wrapper
+# the rest; on a WordPress before 7.0, with core's skip link put into the page first, as WordPress's own script puts it
+# there before search's runs. It also says (as notes, not checks) which element is the region (a region as wide as the site's wrapper
 # replaces the theme's menus too) and whether a shell's style text differs from the page's only in layout class names.
 # Its last line is the row of docs/reference.md's table:
 #   THEME VERSION on WordPress WPVERSION: search on|off (REASON), region REGION: N ok, M FAIL
@@ -203,8 +204,10 @@ cs_search 'wombat quokka' finds
 cs_search 'numbat -sleeping' finds
 cs_search 'nosuchwordanywhere' none
 
-# The script, in node, on the exported files.
-JS_OUT=$(node "$TOOL/tests/compat-search.mjs" "$SE" <"$WORK/searches.txt" 2>&1); JS_STATUS=$?
+# The script, in node, on the exported files. Before WordPress 7.0, core's footer script puts a skip link into a block
+# theme's live page before search's script runs (7.0 and later print it in the page): the node run does the same.
+case $WPVERSION in [0-6].*) SKIP_LINK=--core-skip-link ;; *) SKIP_LINK="" ;; esac
+JS_OUT=$(node "$TOOL/tests/compat-search.mjs" "$SE" $SKIP_LINK <"$WORK/searches.txt" 2>&1); JS_STATUS=$?
 check "search's script ran to the end in node" equals "$JS_STATUS" 0
 [ "$JS_STATUS" = 0 ] || printf '%s\n' "$JS_OUT" | tail -10 | sed 's/^/    node: /'
 while IFS= read -r line; do

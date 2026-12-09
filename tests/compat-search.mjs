@@ -6,6 +6,11 @@
 // one line each: "ok - NAME", "FAIL - NAME" or "note - TEXT" (what the run found out and the script does not hold to:
 // the region's element, whether a theme shows the count). No dependency; it reads nothing outside EXPORT_DIR/search/
 // and the tool's own files, and never the network.
+//   node tests/compat-search.mjs EXPORT_DIR --core-skip-link < SEARCHES
+// runs, before main.js on each visit, what WordPress before 7.0 runs in a block theme's footer (an inline script of
+// wp-includes/theme-templates.php's, which runs before a module): the skip link put into the body before the element of
+// class wp-site-blocks, and the first main given the id wp--skip-link--target when it has none. WordPress 7.0 and later
+// print both in the page itself, so the exported file has them.
 import { readFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -15,11 +20,12 @@ const HERE = path.dirname( fileURLToPath( import.meta.url ) );
 const require = createRequire( import.meta.url );
 const dom = require( './fixtures/fake-dom.js' );
 const SEARCH = path.join( HERE, '../plugin/offprint/search' );
-const [ , , exportDir ] = process.argv;
-if ( ! exportDir ) {
-	console.error( 'usage: node tests/compat-search.mjs EXPORT_DIR < SEARCHES' );
+const [ , , exportDir, flag ] = process.argv;
+if ( ! exportDir || ( flag !== undefined && flag !== '--core-skip-link' ) || process.argv.length > 4 ) {
+	console.error( 'usage: node tests/compat-search.mjs EXPORT_DIR [--core-skip-link] < SEARCHES' );
 	process.exit( 2 );
 }
+const CORE_SKIP_LINK = flag === '--core-skip-link';
 const ORIGIN = 'https://www.example.com';
 const ROOT = path.join( exportDir, 'search' );
 const out = ( ok, name ) => console.log( `${ ok ? 'ok  ' : 'FAIL' } - ${ name }` );
@@ -43,6 +49,25 @@ function served( pathname ) {
 const { findRegion } = await import( pathToFileURL( path.join( SEARCH, 'region.js' ) ).href );
 let runs = 0;
 
+// What WordPress's skip link script (before 7.0) does to the live page, step for step: its first main the target (an id
+// given when it has none), the link put in before the first element of class wp-site-blocks. Nothing when either is
+// missing, as there. Whether it did anything.
+function coreSkipLink( doc ) {
+	const target = doc.querySelector( 'main' );
+	const sibling = doc.querySelector( '.wp-site-blocks' );
+	if ( ! target || ! sibling ) {
+		return false;
+	}
+	if ( ! target.getAttribute( 'id' ) ) {
+		target.setAttribute( 'id', 'wp--skip-link--target' );
+	}
+	const link = new dom.FakeElement( 'a', { class: 'skip-link screen-reader-text', href: '#' + target.getAttribute( 'id' ) } );
+	link.append( new dom.FakeText( 'Skip to content' ) );
+	sibling.before( link );
+	return true;
+}
+let skipLinked = null;
+
 // A visit to /search/?s=WORDS: the page after main.js ran, and what it fetched; BODY may press the button.
 async function visit( words, body ) {
 	const fetched = [];
@@ -50,6 +75,9 @@ async function visit( words, body ) {
 	const query = '?s=' + encodeURIComponent( words );
 	const doc = parse( pageHtml );
 	doc.location = null;
+	if ( CORE_SKIP_LINK ) {
+		skipLinked = coreSkipLink( doc );
+	}
 	const undo = dom.install( doc );
 	globalThis.location = { pathname: '/search/', search: query, origin: ORIGIN, href: ORIGIN + '/search/' + query };
 	globalThis.fetch = async ( url ) => {
@@ -156,4 +184,8 @@ for ( const line of lines ) {
 			out( JSON.stringify( idsOf( doc ) ) === JSON.stringify( want ) && ! buttons( doc ).length, `${ tag } pressing the button ${ presses } times shows all ${ count }, in order, and the button goes` );
 		}
 	} );
+}
+if ( CORE_SKIP_LINK ) {
+	note( skipLinked ? 'core\'s skip link (WordPress before 7.0) was put into the live page before main.js ran, as there'
+		: 'core\'s skip link (WordPress before 7.0) had nothing to do: the page has no main or no .wp-site-blocks' );
 }

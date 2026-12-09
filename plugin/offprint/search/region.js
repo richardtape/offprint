@@ -12,6 +12,10 @@
 // differs, and that pair is two elements of the same name and attributes, descend into it and repeat; otherwise the
 // element now at is the region. Its path is its element-child indexes (elements only) from body, the same in both
 // pages by construction. A template's content is out of childNodes, here as in PHP, so it is never compared.
+//
+// And locate(): where the search script finds that region in the live page, which scripts have changed since the
+// file was parsed (passing over what they put in, never guessing). That part is the script's alone: the Mac judges the
+// files.
 
 const HTML = 'http://www.w3.org/1999/xhtml';
 
@@ -109,26 +113,81 @@ export function findRegion(page, shell) {
   }
 }
 
-/**
- * The elements from BODY down PATH (element children only), body first; null when the path leads nowhere. What the
- * search script follows in the live page, and checks name by name against the page's own file.
- */
-export function follow(body, path) {
-  const out = [body];
-  let el = body;
-  for (const i of path) {
-    let k = -1;
-    let next = null;
-    for (let j = 0; j < el.childNodes.length; j++) {
-      const c = el.childNodes[j];
-      if (c.nodeType === 1 && ++k === i) {
-        next = c;
-        break;
-      }
-    }
-    if (next === null) return null;
-    out.push(next);
-    el = next;
+/** Whether two elements are of one name (and namespace), whatever their attributes. */
+function sameName(a, b) {
+  return a.localName === b.localName && a.namespaceURI === b.namespaceURI;
+}
+
+/** PARENT's element children. */
+function elementChildren(parent) {
+  const out = [];
+  for (let i = 0; i < parent.childNodes.length; i++) {
+    if (parent.childNodes[i].nodeType === 1) out.push(parent.childNodes[i]);
   }
   return out;
+}
+
+/**
+ * The live page's element for the region at PATH in the page's own file (FILE, its body; LIVE, the live page's body),
+ * or null when it can't be told which it is. What the search script swaps.
+ *
+ * The live page is the file as a browser built it, then changed by scripts before this one ran: WordPress's own before
+ * 7.0 puts a skip link into the body right before a block theme's wrapper (wp-includes/theme-templates.php), and a
+ * cookie banner or a notice goes in anywhere. So the path is not followed by counting: at each level the file's element
+ * children are matched in order with the live ones, as a subsequence, live elements the file doesn't have (a script put
+ * them in) passed over. Each file child is matched with the next live child of its name, namespace and attributes, or,
+ * where there is none, the next of its name and namespace (a script may add a class to an element on the way). Never a
+ * guess: when the live children hold more elements like the one followed (by the same measure it was matched by) than
+ * the file's do, a script put in one like it, and which is the page's can't be told. And the region itself must have
+ * the file's name and namespace, and every attribute the file gives it, with the file's value: a script may have added
+ * one (WordPress's skip link script, before 7.0, gives the page's first main an id when it has none), but not changed
+ * or taken one away. Anything else, null: the page is left as it is.
+ *
+ * Only how the region is found in the live page: what the region is, the Mac checked (lib/search.php), and this script
+ * found again between the file and the shell (findRegion()).
+ */
+export function locate(live, file, path) {
+  if (!isBody(live) || !isBody(file)) return null;
+  let a = live;
+  let b = file;
+  for (const at of path) {
+    const fileKids = elementChildren(b);
+    const liveKids = elementChildren(a);
+    if (at >= fileKids.length) return null;
+    let next = 0;
+    let found = null;
+    let like = null;
+    for (let k = 0; k <= at; k++) {
+      const f = fileKids[k];
+      found = null;
+      for (const measure of [sameShell, sameName]) {
+        for (let m = next; m < liveKids.length; m++) {
+          if (measure(liveKids[m], f)) {
+            found = m;
+            like = measure;
+            break;
+          }
+        }
+        if (found !== null) break;
+      }
+      if (found === null) return null;
+      next = found + 1;
+    }
+    const f = fileKids[at];
+    if (liveKids.filter((el) => like(el, f)).length > fileKids.filter((el) => like(el, f)).length) return null;
+    a = liveKids[found];
+    b = f;
+  }
+  // The region itself, as the file has it (the body's own attributes are no part of the rule: the script sets its class).
+  if (path.length > 0 && !(sameName(a, b) && keeps(a, b))) return null;
+  return a;
+}
+
+/** Whether element A has every attribute B has, with B's value (and maybe more). */
+function keeps(a, b) {
+  const x = attrs(a);
+  for (const [k, v] of attrs(b)) {
+    if (!x.has(k) || x.get(k) !== v) return false;
+  }
+  return true;
 }

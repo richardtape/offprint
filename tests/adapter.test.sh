@@ -134,7 +134,7 @@ pub() {  # bin/publish for the site $c, from the case folder, with the stand-ins
 }
 # The warning every publish here gives (its stand-in WordPress has no post to show as a search result, so search is off):
 # left out of the warnings js gives, so each case's own are seen as they are (one case below looks for it).
-SEARCH_OFF="Warning: search is off: the theme's search page can't be read (no published post to show as a search result). Search boxes show the home page, as before. See docs/known-limitations.md."
+SEARCH_OFF="Warning: search is off: there is no published post to show as a search result. Search boxes show the home page, as before. See docs/known-limitations.md."
 js() {  # key -> value of that key in var/status.json (the warnings without SEARCH_OFF)
   SEARCH_OFF="$SEARCH_OFF" php -r '$j = json_decode( (string) file_get_contents( $argv[1] ), true ); if ( ! is_array( $j ) ) { exit( 3 ); }
     $v = $j[ $argv[2] ] ?? null;

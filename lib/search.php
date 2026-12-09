@@ -362,9 +362,11 @@ function offprint_search_posts_problems( mixed $posts, array $exported ): array 
  * What a part the script inserts into a page may not hold, one short line each (names of elements and attributes only,
  * never the page's words): a script element of any namespace, an attribute starting `on` (an event handler runs when
  * inserted; an imported script element doesn't, but is refused anyway), a frame, a base (it moves every address), a
- * meta with http-equiv (a refresh), a form that doesn't send `s` by GET to /search/, a formaction, formmethod, formtarget
+ * meta (a refresh, a referrer policy), a form that doesn't send `s` by GET to /search/, a formaction, formmethod, formtarget
  * or formenctype (a button's own way of sending its form), a form attribute (a control of another form), and a
- * javascript: or vbscript: address in href, src, action, formaction or xlink:href (read as a browser reads a scheme).
+ * javascript: or vbscript: address in href, src, action, formaction or xlink:href (read as a browser reads a scheme),
+ * a meta of any kind, and a referrerpolicy attribute (either could send the page's address, which holds the words, to
+ * another site).
  */
 function offprint_search_inserted_problems( Dom\Element $root ): array {
 	$p = array();
@@ -386,8 +388,10 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 			$p[] = ( 'frame' === $name ? 'a' : 'an' ) . " $name element";
 		} elseif ( 'base' === $name ) {
 			$p[] = 'a base element';
-		} elseif ( 'meta' === $name && $el->hasAttribute( 'http-equiv' ) ) {
-			$p[] = 'a meta element with http-equiv';
+		} elseif ( 'meta' === $name ) {
+			// A meta is processed wherever it is inserted: http-equiv (a refresh), or a name of referrer, which would have
+			// the page send its address (it holds the visitor's words) to other sites. None is needed in a result.
+			$p[] = 'a meta element';
 		} elseif ( 'form' === $name && ! offprint_search_form_ok( $el ) ) {
 			$p[] = 'a form that does not send s by GET to /search/';
 		}
@@ -415,6 +419,10 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 				// What a button says of how its form is sent: elsewhere, by another method, into another window. A search
 				// form's own action and method are all that may send it (offprint_search_form_ok() asks them).
 				$p[] = "a $an attribute";
+			} elseif ( 'referrerpolicy' === $an ) {
+				// An element's own referrer policy: a link or an image could send the page's address, with the words in
+				// it, to another site.
+				$p[] = 'a referrerpolicy attribute';
 			} elseif ( 'form' === $an && null === $attr->namespaceURI ) {
 				// A control that names a form by its id is that form's, wherever it stands: inserted, it would join a
 				// form of the page's own (a comment form's, say) and be sent with it.

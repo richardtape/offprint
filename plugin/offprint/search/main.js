@@ -272,13 +272,16 @@ function addStyles(pages) {
 
 async function start() {
   if (location.pathname !== '/search/' && location.pathname !== '/search/index.html') return;
-  // The last s, as PHP reads a query (WordPress's $_GET['s']); with no line breaks, as WordPress's search has it.
+  // The last s, as PHP reads a query (WordPress's $_GET['s']). Matched as typed: match.js measures it first (over 1600
+  // bytes, line breaks and all, it is the empty search, as WordPress's parse_query has it) and takes the line breaks out
+  // after. Shown with no line breaks, as WordPress's search holds it.
   const all = new URLSearchParams(location.search).getAll('s');
-  const words = all.length > 0 ? all[all.length - 1].replace(/[\r\n]/g, '') : '';
+  const typed = all.length > 0 ? all[all.length - 1] : '';
+  const words = typed.replace(/[\r\n]/g, '');
   if (words === '') return;
 
   const index = checked(JSON.parse(await read('/search/index.json', INDEX_CAP)));
-  const found = search(index, words);
+  const found = search(index, typed);
   const count = found.length;
   // The table names the shell for each count to 199; a count past it takes the form of 100 + its last two digits, as
   // every plural rule does.

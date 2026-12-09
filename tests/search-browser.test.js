@@ -559,6 +559,20 @@ test( 'main.js: the last s in the address is the words, as PHP reads a query; + 
 	} );
 } );
 
+test( 'main.js: the search is matched as typed, line breaks and all (match.js measures its 1600 bytes first, as WordPress does); the words shown have none', async () => {
+	const index = makeIndex( 2 );
+	// 5 + 1596 bytes: over 1600 as typed, so WordPress's search is the empty one, which finds every post
+	await visit( { files: themeSite( index ), query: `?s=${ encodeURIComponent( 'apple' + '\r\n'.repeat( 798 ) ) }` }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001, 1002, 1003, 1004 ] );
+		assert.equal( doc.body.querySelector( 'input' ).getAttribute( 'value' ), 'apple' );
+	} );
+	// control: 1599 bytes as typed is a search for apple
+	await visit( { files: themeSite( index ), query: `?s=${ encodeURIComponent( 'apple' + '\r\n'.repeat( 797 ) ) }` }, async ( { doc } ) => {
+		assert.deepEqual( shown( doc ), [ 1000, 1001 ] );
+		assert.equal( doc.body.querySelector( 'input' ).getAttribute( 'value' ), 'apple' );
+	} );
+} );
+
 test( 'main.js: the words are put in once: words that hold the token or the stand-in number are left as typed', async () => {
 	const index = makeIndex( 2, { content: ( i ) => i < 2 ? 'apple 987654321 feedfacefeedfacefeedface' : '' } );
 	const words = 'apple 987654321 feedfacefeedfacefeedface';
@@ -1154,7 +1168,7 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
 	'match.js': '3cc786c0d3fc8ec1468978cad51febcd59e3b125f9d40925b9c1163255c4b8d8',
-	'main.js': 'daa20ec60893a4401fa71937a812bbec337806b17151c928c49d08d31650ef9e',
+	'main.js': 'de36ea70df4c4fe9d601874a294f676825f86e6c44bd4b01891b42ea0cc03b55',
 	'region.js': '5edc1feb9f2b5aaa204269362c6980ccaf2665cafb875b17f1bdffd079179596',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };

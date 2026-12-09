@@ -422,7 +422,7 @@ check "$t: live" live "$(js state)"; check "$t: warnings kept to the end" '["War
 # --- search: before the export, WordPress is asked for its search page (wp offprint search-probe), which the Mac reads
 # with the tool's own lib/search.php; the export is then made with search on or off, and the check told which ---
 search_off() {  # the warning a publish gives when search is off, for the reason $1
-  printf "Warning: search is off: the theme's search page can't be read (%s). Search boxes show the home page, as before. See docs/known-limitations.md." "$1"
+  printf "Warning: search is off: %s. Search boxes show the home page, as before. See docs/known-limitations.md." "$1"
 }
 exists() { if [ -e "$1" ] || [ -L "$1" ]; then echo yes; else echo no; fi; }
 calls_of() { grep -n "$1" "$S/docker.calls" | head -n 1 | cut -d: -f1; }
@@ -447,19 +447,19 @@ contains "$t: (search's files, there with search off)" "The export failed the ch
 newcase; rm -rf "$S/probe"; cp -R "$SRC/tests/fixtures/search/no-mark" "$S/probe"; pub --no-push; t="search: a theme whose search page can't be read"
 check "$t: published" "0|$((commits0 + 1))" "$code|$(git -C "$c" rev-list --count HEAD)"
 check "$t: the export was asked for no search" 1 "$(grep -c 'wp offprint export --out=/var/www/export --search=off$' "$S/docker.calls")"
-check "$t: the warning says why" "[$(search_off "the search page for a search with results shows no result marked as one" | php -r 'echo json_encode(stream_get_contents(STDIN), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);')]" "$(js warnings)"
-check "$t: and is printed at the end" "  $(search_off "the search page for a search with results shows no result marked as one")" "$(printf '%s\n' "$out" | tail -n 1)"
+check "$t: the warning says why" "[$(search_off "the theme's search page can't be read: the search page for a search with results shows no result marked as one" | php -r 'echo json_encode(stream_get_contents(STDIN), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);')]" "$(js warnings)"
+check "$t: and is printed at the end" "  $(search_off "the theme's search page can't be read: the search page for a search with results shows no result marked as one")" "$(printf '%s\n' "$out" | tail -n 1)"
 check "$t: no search file is published" "" "$(git -C "$c" ls-tree -r --name-only HEAD -- site/search)"
 check "$t: the probe's folder is left nowhere" "no|no|" "$(exists "$c/var/export/.probe")|$(exists "$c/var/search-probe")|$(cat "$S/export_found")"
 # a theme whose own result markup holds what the script may not insert is off, with the warning: not a failure.
 newcase; php -r '$f = $argv[1]; file_put_contents($f, str_replace("<h2><a href=\"/post-12/\">", "<script>x()</script><h2><a href=\"/post-12/\">", file_get_contents($f)));' "$S/probe/shell/form-1.html"
 pub --no-push; t="search: a theme whose results hold a script"
 check "$t: published, search off" "0|1" "$code|$(grep -c 'export --out=/var/www/export --search=off$' "$S/docker.calls")"
-contains "$t: the warning names it" "(the search page for a search with results: the part of the page that changes holds what search can't put on a page (a script element))." "$(js warnings)"
+contains "$t: the warning names it" "search is off: the theme's search page can't be read: the search page for a search with results: the part of the page that changes holds what search can't put on a page (a script element). Search boxes" "$(js warnings)"
 # The probe's exit 3: search can't be made, for a reason of the site's; the reason is one of the plugin's lines, matched,
 # never shown as WordPress wrote it.
-for spec in "Search needs WordPress 6.5 or newer.|search needs WordPress 6.5 or newer" \
-  "No published post to show as a search result.|no published post to show as a search result" \
+for spec in "Search needs WordPress 6.5 or newer.|this WordPress is older than 6.5, which search needs" \
+  "No published post to show as a search result.|there is no published post to show as a search result" \
   "No published post can be shown as a search result: each holds what search can't show.|no published post can be shown as a search result: each holds what search can't show" \
   "The site language's plural rule can't be read.|the site language's plural rule can't be read" \
   "The site language's plural rule has a form search can't show.|the site language's plural rule has a form search can't show"; do

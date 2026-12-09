@@ -469,8 +469,8 @@ dc exec -T -u www-data wordpress wp offprint search-probe --out=/var/www/export/
 cat "$out" "$out.err" >> "$LOG"
 if [ "$rc" -eq 3 ]; then
   SEARCH=off
-  if grep -qFx "Search needs WordPress 6.5 or newer." "$out"; then SEARCH_WHY="search needs WordPress 6.5 or newer"
-  elif grep -qFx "No published post to show as a search result." "$out"; then SEARCH_WHY="no published post to show as a search result"
+  if grep -qFx "Search needs WordPress 6.5 or newer." "$out"; then SEARCH_WHY="this WordPress is older than 6.5, which search needs"
+  elif grep -qFx "No published post to show as a search result." "$out"; then SEARCH_WHY="there is no published post to show as a search result"
   elif grep -qFx "No published post can be shown as a search result: each holds what search can't show." "$out"; then SEARCH_WHY="no published post can be shown as a search result: each holds what search can't show"
   elif grep -qFx "The site language's plural rule can't be read." "$out"; then SEARCH_WHY="the site language's plural rule can't be read"
   elif grep -qFx "The site language's plural rule has a form search can't show." "$out"; then SEARCH_WHY="the site language's plural rule has a form search can't show"
@@ -504,7 +504,7 @@ else
     [ "$prc" -eq 0 ] || answer=""
     case "$answer" in
       on) ;;
-      "off	"?*) SEARCH=off; SEARCH_WHY="$(printf '%s' "${answer#off?}" | head -n 1 | printable | cut -c1-300)" ;;
+      "off	"?*) SEARCH=off; SEARCH_WHY="the theme's search page can't be read: $(printf '%s' "${answer#off?}" | head -n 1 | printable | cut -c1-300)" ;;
       *) remove "$PROBE"; fail "The theme's search page couldn't be read on this Mac (see var/publish.log); nothing was published." ;;
     esac
   fi
@@ -517,8 +517,9 @@ rc=0
 dc exec -T -u www-data wordpress wp offprint export --out=/var/www/export --search="$SEARCH" > "$out" 2> "$out.err" < /dev/null || rc=$?
 cat "$out" "$out.err" >> "$LOG"
 WARNINGS="$(grep '^Warning: ' "$out" || true)"
-# Search off is the publish's own warning: the theme's search boxes show the home page, as before search was built.
-[ "$SEARCH" = on ] || warn "Warning: search is off: the theme's search page can't be read ($SEARCH_WHY). Search boxes show the home page, as before. See docs/known-limitations.md."
+# Search off is the publish's own warning: the theme's search boxes show the home page, as before search was built. Its
+# reason is a whole clause of the tool's own (the theme's, the site's or WordPress's: never WordPress's words).
+[ "$SEARCH" = on ] || warn "Warning: search is off: $SEARCH_WHY. Search boxes show the home page, as before. See docs/known-limitations.md."
 if [ "$rc" -ne 0 ]; then
   errors="$(grep -c '^Error: ' "$out" || true)"
   first="$(grep -m1 '^Error: ' "$out" | sed 's/^Error: //' | cut -c1-200 || true)"

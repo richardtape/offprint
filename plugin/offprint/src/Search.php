@@ -360,8 +360,8 @@ final class Search
     /**
      * What $html holds that a part search's script inserts may not ('' for nothing): lib/search.php's rules
      * (offprint_search_inserted_problems()), read with WordPress's own HTML tag processor, in the same
-     * words: a template, a script, an iframe, frame, object or embed, a base, a meta with http-equiv, a form that doesn't
-     * send s by GET to /search/, an attribute starting on (an event handler), a formaction, a javascript: or vbscript:
+     * words: a template, a script, an iframe, frame, object or embed, a base, a meta of any kind, a form that doesn't
+     * send s by GET to /search/, an attribute starting on (an event handler), a referrerpolicy attribute, a formaction, a javascript: or vbscript:
      * address in href, src, action, formaction or xlink:href, and SVG animation that sets an address. Markup the
      * processor can't read to its end is refused too. The Mac's check reads the published files again, as a browser
      * does, and is the one that decides; this keeps what it would refuse out of what is made.
@@ -398,8 +398,8 @@ final class Search
             if (in_array($name, array('template', 'script', 'iframe', 'frame', 'object', 'embed', 'base'), true)) {
                 return (in_array($name, array('iframe', 'object', 'embed'), true) ? 'an' : 'a') . " $name element";
             }
-            if ($name === 'meta' && $tags->get_attribute('http-equiv') !== null) {
-                return 'a meta element with http-equiv';
+            if ($name === 'meta') {
+                return 'a meta element'; // a refresh, or a referrer policy for the page whose address holds the words
             }
             if ($name === 'form') {
                 if ($form !== null) {
@@ -435,6 +435,9 @@ final class Search
                 }
                 if (in_array($local, array('formaction', 'formmethod', 'formtarget', 'formenctype'), true)) {
                     return "a $local attribute"; // a button's own way of sending its form
+                }
+                if ($local === 'referrerpolicy') {
+                    return 'a referrerpolicy attribute'; // a link's or an image's own: the page's address holds the words
                 }
                 if ($attr === 'form') {
                     return 'an element with a form attribute';

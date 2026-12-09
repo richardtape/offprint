@@ -427,7 +427,7 @@ foreach ( array_keys( $files ) as $rel ) {
 	$r = offprint_html_readings( $html );
 	$feed = is_feed( $html, $ext );
 	$dir  = dir_of( $rel );
-		foreach ( offprint_html_each( $r ) as $reading ) {
+	foreach ( offprint_html_each( $r ) as $reading ) {
 		$doc  = $reading['doc'];
 		$base = null;
 		foreach ( offprint_html_nodes( $doc ) as $node ) {

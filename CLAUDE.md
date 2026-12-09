@@ -350,8 +350,8 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1566 tests
-node --test tests/*.test.js                 # 304 tests
+composer install && vendor/bin/phpunit      # 1570 tests
+node --test tests/*.test.js                 # 305 tests
 bash tests/check-site.test.sh               # 896
 bash tests/new.test.sh                      # 381
 bash tests/publish.test.sh                  # 1501 (slow: several minutes)

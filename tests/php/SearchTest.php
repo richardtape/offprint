@@ -495,6 +495,11 @@ final class SearchTest extends TestCase
         yield 'embed' => ['<embed src="/a">', 'embed'];
         yield 'base' => ['<base href="https://example.com/">', 'base'];
         yield 'meta refresh' => ['<meta http-equiv="refresh" content="0;url=/x/">', 'meta'];
+        // a browser processes a meta naming a referrer policy wherever it is inserted: the page's address holds the words
+        yield 'meta referrer' => ['<meta name="referrer" content="unsafe-url">', 'meta'];
+        yield 'meta of any kind' => ['<meta itemprop="name" content="x">', 'meta'];
+        yield 'referrerpolicy on a link' => ['<a href="https://example.com/" referrerpolicy="unsafe-url">a</a>', 'referrerpolicy'];
+        yield 'REFERRERPOLICY on an image' => ['<img src="https://example.com/i.png" REFERRERPOLICY="unsafe-url">', 'referrerpolicy'];
         yield 'form post' => ['<form method="post" action="/search/"><input name="s"></form>', 'form'];
         yield 'form dialog' => ['<form method="dialog" action="/search/"><input name="s"></form>', 'form'];
         yield 'form elsewhere' => ['<form action="/other/"><input name="s"></form>', 'form'];

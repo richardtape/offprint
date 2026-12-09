@@ -1102,6 +1102,10 @@ cat >"$E2E_EXPORT/inserted.txt" <<'HTML'
 <embed src="/a">
 <base href="https://example.com/">
 <meta http-equiv="refresh" content="0;url=/x/">
+<meta name="referrer" content="unsafe-url">
+<meta itemprop="name" content="x">
+<a href="https://example.com/" referrerpolicy="unsafe-url">a</a>
+<img src="https://example.com/i.png" REFERRERPOLICY="unsafe-url">
 <form method="post" action="/search/"><input name="s"></form>
 <form method="dialog" action="/search/"><input name="s"></form>
 <form action="/other/"><input name="s"></form>

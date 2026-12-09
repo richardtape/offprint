@@ -1,7 +1,7 @@
 # Sourced, from the repo's root, by tests/e2e.sh, tests/compat-seo.sh, tests/compat-pagination.sh and tests/compat-search.sh: the throwaway WordPress they all run against
 # (compose project "offprint-e2e": its own database, a temporary wp-content holding only this repo's plugin/ as a site's
 # mu-plugins, no ports, no Caddy), and the helpers both use. It never touches a real site, and the trap it sets removes
-# everything it made, pass or fail. The two share the project, so never run them at the same time: it refuses to start
+# everything it made, pass or fail. The five (those four and tests/rehearsal.sh, which uses the project too) share it, so never run two at the same time: it refuses to start
 # while the project has a container or a volume (the other's run, or what a killed run left), and then removes nothing.
 
 # The site's names (its public address, local host and ports) are tests/fixtures/site.json's, read through the

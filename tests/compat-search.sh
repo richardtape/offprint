@@ -7,7 +7,8 @@
 #   bash tests/compat-search.sh THEME_SLUG [WP_VERSION]   (a wordpress.org theme slug: twentytwentyfive, say;
 #                                                          a version: 6.4 or 6.4.3, installed before anything else)
 # It makes 24 posts of plain text and a page holding a search form; activates the theme; asks the probe whether the
-# theme's search page can be read (the Mac's reading, lib/search.php). A theme that can't be read is a finding, not a
+# theme's search page can be read (the Mac's reading, lib/search.php). A probe that fails to run (an exit other than 0, or
+# 3 on a WordPress before 6.5) is a FAIL. A theme that can't be read is a finding, not a
 # failure: the publish warns and makes no search, so the run then checks that an export with search off passes
 # bin/check-site (CHECK_SITE_SEARCH=off) and has no search/, and says what the probe said. A readable theme is exported
 # with --search=on and checked: no errors, bin/check-site passes with CHECK_SITE_SEARCH=on, the search forms on exported

@@ -50,6 +50,9 @@ what it stops and a test that fails without it. Read the comment before changing
 
 `bin/publish` is the spine. In order:
 
+0. **Search probe.** Before the export, the publish asks WordPress for the theme's search page (`wp offprint search-probe`)
+   and reads what it wrote on the Mac, to decide whether search is on (see "Search on the static site" below). Off is a
+   warning, not a failure.
 1. **Export.** It runs `wp offprint export` inside the container. The exporter (in `plugin/offprint/src/`) asks
    WordPress for every public page as a logged-out visitor, with a secret header. The plugin answers such a request
    in *export mode*: every address in the response is the public one, and nothing links to what a static site will
@@ -221,6 +224,36 @@ this build; a form is kept as held, spam, or "problem" (kept, though it did not 
 visitor was told it was sent; the owner's decision of 28 November 2026); one no active plugin answers for
 (`unhandled`) waits in the spool, and never stops a run. Not built besides any integration: checking a submission on
 the Mac against the form as it was published, and a look at the live site that seeks out a form's page.
+
+## Search on the static site
+
+Search is built (8 December 2026): run in the suites and under the themes in `docs/reference.md`'s table, not yet in a
+browser or on a real site. `docs/reference.md#search` says what it does; `docs/known-limitations.md#search` what it can't.
+
+- **Where it lives.** WordPress's side is `plugin/offprint/src/Search.php` (the slug `search` kept free; `/search/` and
+  its versions; the probe's output), `Search_Text.php` (what needs no WordPress function: the index, the plural table,
+  which address is which file) and `Search_Forms.php` (which forms are search forms, and what they send besides the
+  words); `Command.php` has `search-probe` and the export's second pass, which asks for the files after the crawl. The
+  Mac's side is `lib/search.php` (the reading of the probe's folder and the files' shapes) and `bin/check-site-search.php`.
+  The browser's is `plugin/offprint/search/` (four hand-written modules; hashes held by `tests/search-browser.test.js`).
+- **How a publish now runs it.** Before the export, `bin/publish` runs `wp offprint search-probe`; WordPress writes the
+  search page's versions into the one folder it can write, the publish moves that folder out of its reach and reads it
+  with `lib/search.php`, and decides search on or off. It tells the export (`--search=`) and `bin/check-site`
+  (`CHECK_SITE_SEARCH`). The decision is made on the Mac, before the export, because the tool never edits a saved file:
+  forms must be pointed at `/search/` as each page is made.
+- **The region idea.** The script doesn't know a theme. It compares the page for no words with a version of it for the
+  right number of results, finds the smallest element that holds every difference (one rule, written twice: `region.js`
+  and `lib/search.php`, tested on the same fixtures), and swaps that element for the version's. A theme whose search
+  page has no such place, or two, or one that holds a script, is unreadable: search is off, said plainly. A wide region
+  (the whole wrapper) works but replaces the theme's menus with copies.
+- **What can go wrong.** A theme that can't be read (a warning, no search). A page or route of WordPress's own at
+  `/search/` (an error: rename it). A post whose result can't be shown safely (left out, named). A very large site (the
+  index is one file; the export stops if WordPress won't keep it). A change to `main.js`, `match.js`, `region.js` or
+  `forward.js` without its hash in `tests/search-browser.test.js`. A change to the region rule in only one of its two
+  places. WordPress before 6.5 (search off). The static search stands on WordPress's own matching rules, which `e2e.sh`
+  compares search by search: a WordPress update that changes `WP_Query`'s search is found there, not by users.
+- **What is not built.** Anything in a browser: no browser has run the script. A search address with a path
+  (`/search/WORDS/`). Typo tolerance or ranking (by decision). Media, comments or taxonomies in the results.
 
 ## Known gaps, as of 4 December 2026
 

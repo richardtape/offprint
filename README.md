@@ -69,6 +69,9 @@ detail.
 - A launchd agent that publishes when WordPress asks (`install-agent`).
 - Three ways to host: Cloudflare Workers (`cloudflare-workers`, uploaded from your Mac); no host at all (`none`, where
   a publish ends at the push); or an adapter of the site's own, for a host that deploys when the repository is pushed.
+- Search on the static site, in the visitor's browser, from the theme's own search page, where the theme's search page can
+  be read ([what it does and can't](docs/known-limitations.md#search)). It has run in the suites and under a handful of
+  themes, not yet in a browser or on a real site.
 - Checking and restoring the backup (`offprint backup verify`, `offprint backup restore`).
 
 ## What doesn't
@@ -80,8 +83,8 @@ detail.
   and has run on one real site, once, and with the real programs in Docker:
   [what is built](docs/reference.md#comments-pigeonhole-what-is-built). A forms plugin's forms can take the same
   path: the tool's side is built, but no forms plugin's integration is, so none works yet
-  ([the contract](docs/reference.md#forms-the-contract-for-a-forms-plugins-integration)). Search, and any page address
-  with a query string, is not exported. Only the main feed is.
+  ([the contract](docs/reference.md#forms-the-contract-for-a-forms-plugins-integration)). A page address with a query
+  string is not exported. Only the main feed is.
 - Every publish crawls the whole site again. A page that is in no sitemap and linked from nowhere is missed.
 - `wp-content/` (uploads, themes, plugins) is committed as it is; only the database backup is encrypted.
 

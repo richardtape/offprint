@@ -299,6 +299,22 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   sent (its message on the page, or a path on the page's own origin) is settled before anything is sent, and a form
   is never shown as sent without the pigeonhole's 204.
   Each of these has a test and a comment saying why, as the publish's defences have.
+- Search's four scripts (`plugin/offprint/search/`: `main.js`, `match.js`, `region.js`, `forward.js`) are hand-written
+  modules, committed as they are, with no dependency and no build: `tests/search-browser.test.js` holds each one's
+  sha256, so a change to one is a change to that test in the same commit, and `bin/check-site` refuses an export whose
+  copies differ (and one that loads a script where it may not be: `main.js` only on search's pages, `forward.js` only on
+  the home page). The visitor's words go only into text nodes and into the attribute values `value`, `placeholder`,
+  `title`, `alt` and `aria-label` that held the stand-in word exactly in a checked version of the page: never into
+  markup, a selector, a URL attribute or a script's or style's text. The script's own requests are same-origin, to files
+  under `/search/` and its own folder, with `mode: 'same-origin'` and `referrerPolicy: 'no-referrer'`, and carry no
+  words. What it inserts is imported node by node, never as a string of markup, and `bin/check-site` (through
+  `lib/search.php`, in both readings of a page) refuses a theme or a post whose part holds a script, an event handler, a
+  frame, a form but a search form to `/search/`, or the other things `offprint_search_inserted_problems` lists; the
+  probe's folder is untrusted data, moved out of WordPress's reach before it is read. The region rule is written twice
+  (`region.js` and `lib/search.php`) and tested on the same fixtures: change both or neither. The words reach the host
+  in the search page's address, as with any server-side search (said in `docs/known-limitations.md` and
+  `docs/security.md`): never describe it as the words never leaving the browser. Each of these has a test and a comment
+  saying why, as the publish's defences have.
 - The database dump is never committed, or left in `backup/`, readable: a publish refuses a site with no `backup` block
   or no `age`, and the readable dump in `var/` is removed on every exit.
 - A `TMPDIR` that is the site folder or inside it, or can't be entered, is refused before any temporary file is made
@@ -324,7 +340,10 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   `tests/pigeonhole-real.sh` and `tests/collect-real.sh` with the real age, and `tests/rehearsal.sh`, where a form
   has travelled the page's script, Caddy, the store, the fetch and `offprint collect` to the stand-in integration, in
   Docker: the script in node on a fake page, not a browser); no browser has run the scripts' forms part. Describe it
-  as no more than that. Not built: any place to send the backup but the site's repository; the
+  as no more than that. Search on the static site (8 December 2026): built, run in the suites (PHPUnit, node on a fake page,
+  `tests/e2e.sh`, which compares 17 searches with WordPress's own) and under the themes and WordPress versions in
+  `docs/reference.md`'s table (`tests/compat-search.sh`), **not yet in a browser or on a real site**: describe it as no
+  more than that. Not built: any place to send the backup but the site's repository; the
   `ssh` adapter; a top-level `setup`, `doctor` or `upgrade`; any forms plugin's integration. Do not describe those as
   if they were.
 
@@ -367,7 +386,7 @@ bash tests/site.test.sh SITE_DIR            # needs a real, running site; not in
 The shell suites print one `ok` or `FAIL` line per case; the counts above are the `ok` lines on macOS. On Linux (CI)
 they differ: `check-site`, `publish`, `adapter`, `agent` and `host` print fewer, since the cases that need the Mac
 (`plutil`, or a disk that takes two letter cases for one name) are skipped there, with a `skip` line; `config` prints
-more, since some of its cases run again under a second bash. All but the last nine are hermetic and run in CI.
+more, since some of its cases run again under a second bash. All but the last ten are hermetic and run in CI.
 `tests/adapter.test.sh` (the adapter contract, both adapters, `offprint adapter setup` and `doctor`) and
 `tests/secret.test.sh` (`os/darwin/secret`) are the adapters' suites; `tests/new.test.sh` is `offprint new`'s (its
 setup-wp half, the Sample Page and the plugin commit, is in `tests/publish.test.sh`, with setup-wp's other cases). CI

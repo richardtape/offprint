@@ -2410,6 +2410,80 @@ check "status action: a user who may not moderate gets no comments part" \
 check "export mode with a cookie: nothing about comments, and no button" lacks "$(fetch / -H "$ADMIN_COOKIE")" "offprint_collect"
 rm -f "$CREQ" "$FETCHED" "$COLLECTED"
 
+# --- search: the static search finds what WordPress finds, in WordPress's order -----------------------------------------
+# Posts of plain text (so the text WordPress searches and the text a page shows agree), each on a date of its own, with
+# titles, excerpts and content chosen so that every group of parse_search_order occurs (phrase in the title; every term
+# in it; any term in it; phrase in the excerpt; in the content; the rest). For each line of tests/fixtures/search-words.txt,
+# WordPress's own ids (WP_Query, as no user, as a request's slashed words) and match.js's over the exported index
+# (tests/search-compare.mjs) must be the same, in order: where two results share a date WordPress leaves the order to
+# MySQL, so such a search is compared as a set. Every id WordPress finds must be in the index (only a post whose page
+# was exported is there, and these are all linked). The one difference by design is shown, not failed: a word only in
+# a post's markup (a block's class) is stored text WordPress searches and no page shows.
+sc_post() { wp post create --post_title="$1" --post_excerpt="$2" --post_content="$3" --post_date="$4" --post_status=publish --post_author=1 --porcelain; }
+sc_post 'Quokka wombat festival' '' 'Plain words.' '2019-01-01 10:00:00' >/dev/null
+sc_post 'Wombat and the quokka' '' 'Plain words.' '2019-02-01 10:00:00' >/dev/null
+sc_post 'Quokka diary' '' 'A wombat joined in.' '2019-03-01 10:00:00' >/dev/null
+sc_post 'Marsupial notes A' 'The quokka wombat parade' 'Plain words.' '2019-04-01 10:00:00' >/dev/null
+sc_post 'Marsupial notes B' '' 'A quokka wombat picnic.' '2019-05-01 10:00:00' >/dev/null
+sc_post 'Marsupial notes C' '' 'Wombat then later the quokka.' '2019-06-01 10:00:00' >/dev/null
+sc_post 'Marsupial notes D' '' 'Only wombat here.' '2019-07-01 10:00:00' >/dev/null
+sc_post 'Marsupial notes E' 'quokka' 'wombat' '2019-08-01 10:00:00' >/dev/null
+sc_post 'Wombat quokka club' '' 'Plain words.' '2019-09-01 10:00:00' >/dev/null
+sc_post 'Numbat' '' 'Plain words.' '2020-01-01 10:00:00' >/dev/null
+sc_post 'Numbats rule' '' 'Plain words.' '2020-02-01 10:00:00' >/dev/null
+sc_post 'Sleeping' '' 'The numbat sleeps all day.' '2020-03-01 10:00:00' >/dev/null
+sc_post 'Waking' 'A numbat wakes' 'Plain words.' '2020-04-01 10:00:00' >/dev/null
+sc_post 'Kookaburra' '' 'Plain words.' '2020-05-01 10:00:00' >/dev/null
+sc_post 'Kookaburra laughs' '' 'Plain words.' '2020-06-01 10:00:00' >/dev/null
+sc_post 'Hidden bilby' '' 'The bilby digs.' '2020-07-01 10:00:00' >/dev/null
+sc_post 'Ten words' '' 'quokka wombat numbat dingo bilby kookaburra emu wallaby koala echidna' '2020-08-01 10:00:00' >/dev/null
+sc_post 'Crème brûlée wombat' '' 'Plain words.' '2020-09-01 10:00:00' >/dev/null
+sc_post 'Snake case' '' 'The snake_case name and 100% of it.' '2020-10-01 10:00:00' >/dev/null
+sc_post 'Snake cased' '' 'The snakexcase name.' '2020-11-01 10:00:00' >/dev/null
+SC_MARKUP=$(sc_post 'Markup only' '' '<!-- wp:paragraph --><p class="zorblax">Plain words.</p><!-- /wp:paragraph -->' '2020-12-01 10:00:00')
+se_export compare on
+check "search compare: the export succeeds"              equals "$EXPORT_STATUS" 0
+SC_INDEX_IDS=" $(se_ids "$SE") "
+SC_WORDS="$TOOL/tests/fixtures/search-words.txt"
+SC_LINE=0
+SC_TOTAL_FOUND=0
+while IFS= read -r -u 3 SC_S; do
+  SC_LINE=$((SC_LINE + 1))
+  SC_B64=$(printf '%s' "$SC_S" | base64 | tr -d '\n')
+  SC_WP=$(wp eval 'echo implode(" ", (new WP_Query(array("s" => wp_slash(base64_decode("'"$SC_B64"'")), "post_type" => "any", "post_status" => "publish", "posts_per_page" => -1, "fields" => "ids", "no_found_rows" => true)))->posts);' 2>&1)
+  SC_OURS=$(node "$TOOL/tests/search-compare.mjs" "$SE/search/index.json" "$SC_S")
+  # Every id WordPress finds is in the index (these posts are all exported, none has a password, none is an attachment).
+  SC_MISSING=""; SC_KEPT=""
+  for id in $SC_WP; do
+    case "$SC_INDEX_IDS" in *" $id "*) SC_KEPT="$SC_KEPT $id" ;; *) SC_MISSING="$SC_MISSING $id" ;; esac
+  done
+  SC_KEPT=${SC_KEPT# }
+  check "search compare: [$SC_S] every id WordPress finds is in the index (missing:${SC_MISSING:- none})" equals "$SC_MISSING" ""
+  SC_DATES=""; for id in $SC_KEPT; do SC_DATES="$SC_DATES
+$(se_post "$SE" "$id" date)"; done
+  SC_TIED=$(printf '%s\n' "$SC_DATES" | grep -v '^$' | sort | uniq -d | head -1)
+  if [ -n "$SC_TIED" ]; then
+    check "search compare: [$SC_S] the same set as WordPress (two results share a date: WordPress's order is MySQL's)" \
+      equals "$(printf '%s\n' $SC_OURS | sort -n | paste -sd' ' -)" "$(printf '%s\n' $SC_KEPT | sort -n | paste -sd' ' -)"
+  else
+    check "search compare: [$SC_S] the same ids, in WordPress's order (WordPress: ${SC_KEPT:-none}; static: ${SC_OURS:-none})" equals "$SC_OURS" "$SC_KEPT"
+  fi
+  SC_TOTAL_FOUND=$((SC_TOTAL_FOUND + $(printf '%s\n' $SC_KEPT | grep -c .)))
+done 3< "$SC_WORDS"
+check "search compare: the searches found something (the comparison isn't empty by accident)" test "$SC_TOTAL_FOUND" -gt 30
+# The stated difference by design.
+SC_WP_MARKUP=$(wp eval 'echo implode(" ", (new WP_Query(array("s" => "zorblax", "post_type" => "any", "post_status" => "publish", "posts_per_page" => -1, "fields" => "ids")))->posts);' 2>&1)
+SC_OURS_MARKUP=$(node "$TOOL/tests/search-compare.mjs" "$SE/search/index.json" zorblax)
+echo "note - search compare: by design, a word only in a post's markup (zorblax): WordPress finds [$SC_WP_MARKUP], the static search finds [$SC_OURS_MARKUP]"
+check "search compare: by design, WordPress finds a word only in a block's markup" equals "$SC_WP_MARKUP" "$SC_MARKUP"
+check "search compare: ... and the static search, which holds shown text, does not" equals "$SC_OURS_MARKUP" ""
+# The flow: the export as a whole passes bin/check-site with search on, as a publish checks it.
+SC_PG="${PG_DAILY:-} ${PG_RECOVERY:-}"
+CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS="$SC_PG" CHECK_SITE_SEARCH=on \
+  check_site_as_published "$SE" "$WORK/compare-search-checked"
+SC_CHECK=$?; SC_LINES=$(printf '%s\n' "$CHECK_OUT" | grep -v '^warning: \|PATH entries left out' | head -8 | paste -sd'|' -)
+check "search compare: a full --search=on export passes bin/check-site with CHECK_SITE_SEARCH=on ($SC_LINES)" equals "$SC_CHECK|$SC_LINES" "0|"
+
 # --- summary ------------------------------------------------------------------------------------
 echo "$PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

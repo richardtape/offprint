@@ -162,7 +162,9 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               fake page (not in CI); tests/fixtures/fake-dom.js is that page, as much of one as the
                               two scripts use, for node, and search's: its DOMParser builds the tree PHP's own HTML
                               parser builds (tests/fixtures/html-tree.php);
-                              tests/search-match.test.js tests match.js; tests/search-browser.test.js the other
+                              tests/search-match.test.js tests match.js; tests/search-compare.mjs prints the ids match.js
+                              finds over an exported index (tests/fixtures/search-words.txt, one search a line), which
+                              tests/e2e.sh holds to WordPress's own WP_Query, in its order; tests/search-browser.test.js the other
                               three (region.js against lib/search.php on its fixtures and on pages changed at random),
                               and holds the four scripts' hashes; tests/fixtures/search-export/ is an export's search
                               files (search/ only: the suites copy the four scripts in), for tests/check-site.test.sh
@@ -328,7 +330,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 
 ```sh
 composer install && vendor/bin/phpunit      # 1561 tests
-node --test tests/*.test.js                 # 297 tests
+node --test tests/*.test.js                 # 299 tests
 bash tests/check-site.test.sh               # 896
 bash tests/new.test.sh                      # 381
 bash tests/publish.test.sh                  # 1497 (slow: several minutes)
@@ -343,7 +345,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 916; needs Docker; not in CI
+bash tests/e2e.sh                           # 955; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh or rehearsal.sh

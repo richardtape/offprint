@@ -1047,7 +1047,7 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // The committed scripts are the ones these hashes were taken of: a change to any is a change to this test too, and
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
-	'match.js': '8389db46713a7d75dc40f81e39bf2b2ff44c2be6cf19ace99d68f6686e102ba8',
+	'match.js': 'b9fe4e888b94cd4d55933e10a206d4af648ea1f6bb40330e16fd49aa48a5431e',
 	'main.js': '94380eac01f3898f3899139c2955044b88baa0ef8b620164c9a612f055d28f81',
 	'region.js': 'ef061b71bc44ec99b6c5fecdcc89fdbc5a4298a2aeeda9cfa136a070358ae929',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',

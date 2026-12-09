@@ -29,9 +29,11 @@
 const MAX_BYTES = 1600;
 const encoder = new TextEncoder();
 
+// The length is measured first, line breaks and all (parse_query runs before parse_search takes the breaks out).
 function searchString(search) {
-  const s = String(search).replace(/[\r\n]/g, '');
-  return encoder.encode(s).length > MAX_BYTES ? '' : s;
+  const raw = String(search);
+  if (encoder.encode(raw).length > MAX_BYTES) return '';
+  return raw.replace(/[\r\n]/g, '');
 }
 
 // The pattern parse_search splits with: /".*?("|$)|((?<=[\t ",+])|^)[^\t ",+]+/ . A quoted run (to the closing quote
@@ -203,7 +205,9 @@ export function search(index, words) {
   let order = null;
   if (s !== '' && s !== '0' && includeF.length > 0) {
     // "If the search terms contain negative queries, don't bother ordering by sentence matches."
-    const phrase = /(?:\s|^)-/.test(s) ? null : fold(s);
+    // PCRE's \s without /u is ASCII only (space, tab, LF, VT, FF, CR): JavaScript's \s also takes the no-break space
+    // and more, which would drop the phrase rank here where WordPress keeps it.
+    const phrase = /(?:[ \t\n\v\f\r]|^)-/.test(s) ? null : fold(s);
     order = { count, include: includeF, phrase };
   }
 
@@ -218,7 +222,7 @@ export function search(index, words) {
     found.push({ post, key: rank(f, order) });
   }
 
-  // post_date DESC after the search order. The index's dates are WordPress's own "YYYY-MM-DD HH:MM:SS", which sort
+  // post_date DESC after the search order. The index's dates are WordPress's own "YYYY-MM-DDTHH:MM:SS" (R13), which sort
   // as text. A tie after that is left to MySQL by WordPress; the plan's choice is the highest id first, so the order
   // is the same on every run and in every browser.
   found.sort((a, b) => {

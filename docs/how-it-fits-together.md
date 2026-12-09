@@ -113,9 +113,12 @@ Step by step:
 1. You publish in wp-admin, or press Publish Site. The plugin writes a request into `var/inbox`, and the launchd agent
    (once `offprint install-agent` has installed it) moves it out and reads it as data. The agent runs
    `offprint publish`.
-2. Before the export, WordPress is asked for its search page (`wp offprint search-probe`): it writes the theme's search
-   page and the page's versions (for no results and for results, with two of the newest posts whose results can be
-   shown standing in) into `var/export/.probe`. The publish moves that folder out of WordPress's reach and reads it on
+2. Before WordPress is asked anything of the plugin, the copy of it that WordPress runs (in `wp-content/mu-plugins/`)
+   must be exactly this Offprint's own; one that isn't (an older Offprint's, after an upgrade of the tool) is refused,
+   with the command that replaces it, and nothing is exported (a dry run too). Then, before the export, WordPress is
+   asked for its search page (`wp offprint search-probe`): it writes the theme's search page and the page's versions
+   (for no results and for results, with two of the newest posts whose results can be shown standing in) into
+   `var/export/.probe`. The publish moves that folder out of WordPress's reach and reads it on
    the Mac with the tool's own `lib/search.php`. Search is on when the page can be read; otherwise it is off, with a
    warning saying why, and the publish goes on. The export and the checks are told which.
 3. WordPress (in Docker, on this Mac) is told to export itself (with search on, it makes search's files under
@@ -132,7 +135,8 @@ Step by step:
    in `site.json`'s `backup` block, as `backup/db.sql.age`: no readable dump is committed. (See
    [The database backup](reference.md#the-database-backup).)
 6. One commit is made of `site/`, `wp-content/` and `backup/`, with `git commit-tree`, so no commit hooks run. It is
-   refused unless the plugin in it is exactly this Offprint's own.
+   refused unless the plugin in it is exactly this Offprint's own (checked again: WordPress could have changed the copy
+   while it exported).
 7. The commit is pushed to `origin`. Then the site's host adapter makes it live: `cloudflare-workers` uploads exactly
    the committed `site/` to the Worker, from this Mac, with wrangler. The publish asks the live site for its
    `offprint.json` until it names this publish (for Cloudflare, for 60 seconds at most), and then says Live. With no

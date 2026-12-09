@@ -169,6 +169,19 @@ plugin_refusal() {
     printf '%s' "The plugin copy in the repository isn't this Offprint's (an older Offprint's, say; first: $first). Nothing was committed. $(offprint_plugin_replace "$(plugin_paths_in "$rev")")"
   fi
 }
+# plugin_disk_refusal: plugin_refusal for the copy on disk (plugin_on_disk: never read through a link, and only plain
+# files read at all), for a run that has no tree to read it from (a dry run), or none yet (any run, before WordPress is
+# asked anything). What HEAD has there only chooses the words, and only when the site folder is the top of its own
+# repository.
+plugin_disk_refusal() {
+  local top rev="" head=""
+  top="$(git rev-parse --show-toplevel 2>/dev/null < /dev/null)" || top=""
+  if [ -n "$top" ] && [ "$top" -ef "$SITE" ]; then
+    rev="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null < /dev/null)" || rev=""
+    [ -z "$rev" ] || head="$(plugin_in "$rev")" || head=""
+  fi
+  plugin_refusal "$(plugin_on_disk)" "$head" "$rev"
+}
 
 # Nothing may wait for a prompt (this runs under launchd).
 export GIT_TERMINAL_PROMPT=0
@@ -443,6 +456,15 @@ if ! offprint_plugin_list TOOL_PLUGIN; then
     *) fail "This Offprint's own plugin folder couldn't be read ($(printf '%s\n' "$TOOL/plugin" | printable)), so the site's copy can't be checked against it; nothing was published." ;;
   esac
 fi
+# And the copy WordPress runs must be exactly it before WordPress is asked anything of it, for a dry run and a publish
+# alike. The search probe, just below, asks the site's WordPress for a command only this Offprint's plugin has (wp
+# offprint search-probe): an older copy (the site's, after an upgrade of the tool that changed the plugin) would end it
+# with WP-CLI's own word that there is no such command, and a copy WordPress or someone changed would run as it is. So
+# it is refused here as the plugin checks after the export refuse it (plugin_refusal, by what HEAD has there): an older
+# copy named as one, with the command that replaces it. Those checks stay as they are: WordPress can change the copy
+# while it exports, and the copy a publish commits is the tree's, not the disk's.
+refusal="$(plugin_disk_refusal)"
+[ -z "$refusal" ] || fail "$refusal"
 
 # --- export ---
 mkdir -p "$EXPORT"
@@ -637,16 +659,9 @@ if [ "$crc" -ne 0 ]; then
 fi
 if [ "$dry_run" = 1 ]; then
   # The plugin, as a publish checks the one it commits (see "the plugin", at the commit), and refused the same way; but
-  # a dry run builds no tree, so it is the copy on disk (plugin_on_disk: never read through a link, and only plain files
-  # read at all) that must be exactly this Offprint's. What HEAD has there only chooses the words, and only when the site
-  # folder is the top of its own repository.
-  dry_rev=""; dry_head=""
-  top="$(git rev-parse --show-toplevel 2>/dev/null < /dev/null)" || top=""
-  if [ -n "$top" ] && [ "$top" -ef "$SITE" ]; then
-    dry_rev="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null < /dev/null)" || dry_rev=""
-    [ -z "$dry_rev" ] || dry_head="$(plugin_in "$dry_rev")" || dry_head=""
-  fi
-  refusal="$(plugin_refusal "$(plugin_on_disk)" "$dry_head" "$dry_rev")"
+  # a dry run builds no tree, so it is the copy on disk (plugin_disk_refusal) that must be exactly this Offprint's.
+  # Checked again here, after the export, as it was before the probe: WordPress can change the copy while it exports.
+  refusal="$(plugin_disk_refusal)"
   [ -z "$refusal" ] || fail "$refusal"
   remove site.new
   finish checking "Dry run: a copy of the export passed the checks; the export is in var/export, and nothing else changed."

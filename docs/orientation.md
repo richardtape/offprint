@@ -50,7 +50,9 @@ what it stops and a test that fails without it. Read the comment before changing
 
 `bin/publish` is the spine. In order:
 
-0. **Search probe.** Before the export, the publish asks WordPress for the theme's search page (`wp offprint search-probe`)
+0. **Search probe.** First, the plugin copy WordPress runs must be exactly this Offprint's (an older one is named as
+   such, with the command that replaces it, before WordPress is asked anything of it). Then, before the export, the
+   publish asks WordPress for the theme's search page (`wp offprint search-probe`)
    and reads what it wrote on the Mac, to decide whether search is on (see "Search on the static site" below). Off is a
    warning, not a failure.
 1. **Export.** It runs `wp offprint export` inside the container. The exporter (in `plugin/offprint/src/`) asks

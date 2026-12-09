@@ -118,7 +118,15 @@ case "$*" in
   "exec "*"wp option update "*|"exec "*"wp rewrite structure "*) exit 0 ;;
   # The search probe: writes $STUB_DIR/probe into var/export/.probe (inside var/export's mount, as the publish asks), or
   # ends as probe_exit and probe_stdout say; on_probe runs as it writes (WordPress doing more than it was asked).
+  # A site whose plugin copy is an older Offprint's, one with no search-probe in its Command.php, answers as WP-CLI does
+  # (and one with no copy at all, as it does then).
   "exec "*"wp offprint search-probe "*)
+    if [ ! -f "$PWD/wp-content/mu-plugins/offprint/src/Command.php" ]; then
+      echo "Error: 'offprint' is not a registered wp command. See 'wp help' for available commands." >&2; exit 1
+    fi
+    if ! grep -q '@subcommand search-probe' "$PWD/wp-content/mu-plugins/offprint/src/Command.php"; then
+      echo "Error: 'search-probe' is not a registered subcommand of 'offprint'. See 'wp help offprint' for available subcommands." >&2; exit 1
+    fi
     [ -f "$STUB_DIR/on_probe" ] && /bin/sh "$STUB_DIR/on_probe"
     if [ -f "$STUB_DIR/probe_exit" ]; then cat "$STUB_DIR/probe_stdout" 2>/dev/null; exit "$(cat "$STUB_DIR/probe_exit")"; fi
     case "$*" in *" --out=/var/www/export/.probe") ;; *) echo "Error: the stand-in probe was given another folder." ; exit 1 ;; esac
@@ -576,8 +584,12 @@ newcase; touch "$S/lock_race"; mkdir "$c/var/publish.lock"; echo "$dead" > "$c/v
 pub --no-push; t="a fresh lock taken while the stale one was being moved"
 check "$t: exits 75" 75 "$code"; contains "$t: says so" "already running" "$out"
 check "$t: the fresh lock is put back" 4242 "$(cat "$c/var/publish.lock/pid" 2>/dev/null)"; nocommit "$t"; oldsite "$t"
-bare_newcase; rm -rf "$c/wp-content"; pub --no-push; t="a tracked folder missing on disk"
+newcase; printf 'rm -rf "%s/wp-content"\n' "$c" > "$S/on_export"; pub --no-push; t="a tracked folder missing on disk (WordPress removes it while it exports)"
 check "$t: failed" "wp-content is missing; nothing was committed" "$(js message)"; valid "$t"; nocommit "$t"
+bare_newcase; rm -rf "$c/wp-content"; pub --no-push; t="wp-content missing on disk from the start"
+check "$t: refused before WordPress is asked anything of the plugin, which isn't there" "1|0" "$code|$(grep -c 'wp offprint' "$S/docker.calls")"
+check "$t: says so" "This site has no Offprint plugin to commit (first missing: wp-content/mu-plugins/offprint.php). Nothing was committed. Run offprint setup-wp, then publish again." "$(js message)"
+valid "$t"; nocommit "$t"
 newcase; dd if=/dev/null of="$S/fixture/huge.bin" bs=1 count=0 seek=100000000 2>/dev/null; pub --no-push; t="a file over 95 MB in the export"
 contains "$t: names it" "var/export/huge.bin" "$(js message)"; valid "$t"; oldsite "$t"; nocommit "$t"
 newcase; dd if=/dev/null of="$c/wp-content/huge.bin" bs=1 count=0 seek=100000000 2>/dev/null; pub --no-push; t="a file over 95 MB in wp-content"
@@ -1715,15 +1727,60 @@ bare_newcase; head0="$(git -C "$c" rev-parse HEAD)"; pub; t="a site with no plug
 check "$t: says so, and to run offprint setup-wp" "This site has no Offprint plugin to commit (first missing: wp-content/mu-plugins/offprint.php). Nothing was committed. Run offprint setup-wp, then publish again." "$(js message)"
 setup_wp; pub; t="$t, then offprint setup-wp"
 check "$t: live" "0|live" "$code|$(js state)"; check "$t: the commit holds the tool's plugin, byte for byte" "$(tool_tree)" "$(head_tree)"
-# No plugin committed, and WordPress writes a copy that isn't this Offprint's while it exports.
+# No plugin at all, on disk or committed: refused before WordPress is asked anything of it (it would have no wp
+# offprint), even where WordPress would write a copy while it exported.
 bare_newcase; head0="$(git -C "$c" rev-parse HEAD)"
 printf 'mkdir -p "%s/wp-content/mu-plugins" && cp -R "%s/plugin/offprint.php" "%s/plugin/offprint" "%s/wp-content/mu-plugins/" && echo "// changed" >> "%s/wp-content/mu-plugins/offprint.php"\n' \
   "$c" "$SRC" "$SRC" "$c" "$c" > "$S/on_export"
-pub --no-push; t="no plugin committed, and WordPress writes a copy that isn't this Offprint's while it exports"; late_refused "$t"
+pub --no-push; t="no plugin committed or on disk, WordPress ready to write a copy while it exports"
+check "$t: refused before WordPress is asked anything of the plugin" "1|failed|0" "$code|$(js state)|$(grep -c 'wp offprint' "$S/docker.calls")"
+check "$t: says so, and to run offprint setup-wp" "This site has no Offprint plugin to commit (first missing: wp-content/mu-plugins/offprint.php). Nothing was committed. Run offprint setup-wp, then publish again." "$(js message)"
+nocommit "$t"; oldsite "$t"
+# No plugin committed, this Offprint's copy in place but not tracked, and git set not to show untracked files (so the
+# refusal of uncommitted changes, before the export, doesn't see it): WordPress changes the copy while it exports, and
+# the commit's own check refuses it.
+bare_newcase; head0="$(git -C "$c" rev-parse HEAD)"; git -C "$c" config status.showUntrackedFiles no
+mkdir -p "$c/wp-content/mu-plugins"; cp -R "$SRC/plugin/offprint.php" "$SRC/plugin/offprint" "$c/wp-content/mu-plugins/"
+printf 'echo "// changed" >> "%s/wp-content/mu-plugins/offprint.php"\n' "$c" > "$S/on_export"
+pub --no-push; t="no plugin committed, and WordPress changes the untracked copy while it exports"; late_refused "$t"
+check "control: $t: the export ran" 1 "$(grep -c 'wp offprint export' "$S/docker.calls")"
 check "$t: says so: offprint setup-wp, then the git checkout that puts this Offprint's copy in place" \
   "This site has no Offprint plugin committed, and the copy in wp-content/mu-plugins isn't this Offprint's (first: wp-content/mu-plugins/offprint.php). Nothing was committed. Run offprint setup-wp, which commits this Offprint's, then put its copy in place: git checkout -- $plugin_paths." "$(js message)"
 rm "$S/on_export"; setup_wp; (cd "$c" && git checkout -- $plugin_paths); pub --no-push; t="$t, then both"
 check "$t: committed" "0|Committed, not pushed (--no-push)." "$code|$(js message)"; check "$t: the commit holds the tool's plugin, byte for byte" "$(tool_tree)" "$(head_tree)"
+# An older Offprint's plugin copy, committed and on disk (the tool upgraded, the site not yet): it has no wp offprint
+# search-probe, which a publish asks WordPress for before the export. It is named as the older copy it is, with the
+# command that replaces it, as the commit's check would name it, before anything runs in WordPress: never as WP-CLI's
+# word that the probe isn't a command.
+older_msg="The plugin copy in the repository isn't this Offprint's (an older Offprint's, say; first: wp-content/mu-plugins/offprint/src/Command.php). Nothing was committed. To replace it with this Offprint's: $replace_cmd && offprint setup-wp"
+older_copy() {  # the site's plugin copy made an older Offprint's (no search-probe), committed and pushed
+  local f="$c/wp-content/mu-plugins/offprint/src/Command.php"
+  grep -v '@subcommand search-probe' "$f" > "$f.older" && cat "$f.older" > "$f" && rm "$f.older"
+  git -C "$c" commit -q -am "an older plugin"; git -C "$c" push -q origin main
+  commits0="$(git -C "$c" rev-list --count HEAD)"; head0="$(git -C "$c" rev-parse HEAD)"
+}
+pcase; older_copy; t="an older Offprint's plugin copy, committed"
+said="$(cd "$c" && STUB_DIR="$S" "$S/bin/docker" compose exec -T -u www-data wordpress wp offprint search-probe --out=/var/www/export/.probe 2>&1)"
+check "control: $t: WordPress, asked for the probe, says what WP-CLI says" "1|Error: 'search-probe' is not a registered subcommand of 'offprint'. See 'wp help offprint' for available subcommands." "$?|$said"
+for args in "" --no-push --dry-run; do
+  pcase; older_copy; pub $args; t="publish${args:+ $args}, an older Offprint's plugin copy committed (it has no search-probe)"
+  check "$t: refused, exit 1" "1|failed" "$code|$(js state)"; valid "$t"
+  check "$t: named as an older copy, with the command that replaces it" "$older_msg" "$(js message)"
+  check "$t: never the probe's failure" "" "$(printf '%s\n' "$out" | grep -F 'search probe')"
+  check "$t: WordPress never asked for the probe, nor to export" "0|0" "$(grep -c 'wp offprint search-probe' "$S/docker.calls")|$(grep -c 'wp offprint export' "$S/docker.calls")"
+  nocommit "$t"; oldsite "$t"; oldbackup "$t"; check "$t: HEAD where it was" "$head0" "$(git -C "$c" rev-parse HEAD)"
+  check "$t: nothing pushed" "$commits0" "$(git -C "$O" rev-list --count main)"
+  check "$t: the copy is left as it is" 0 "$(grep -c '@subcommand search-probe' "$c/wp-content/mu-plugins/offprint/src/Command.php")"
+done
+(cd "$c" && eval "$replace_cmd") > /dev/null 2>&1; setup_wp; (cd "$c" && git checkout -- $plugin_paths)
+rm -f "$S/docker.calls"; pub --dry-run; t="the same, after the command it gave"
+check "$t: a dry run passes, the probe asked once" "0|Dry run: a copy of the export passed the checks; the export is in var/export, and nothing else changed.|1" "$code|$(js message)|$(grep -c 'wp offprint search-probe' "$S/docker.calls")"
+# Control: this Offprint's own copy: the probe is asked, once, before the export, by a dry run and a publish alike.
+for args in --no-push --dry-run; do
+  pcase; pub $args; t="control: publish $args, this Offprint's plugin copy"
+  check "$t: passes, the probe asked once, before the export" "0|1|yes" \
+    "$code|$(grep -c 'wp offprint search-probe' "$S/docker.calls")|$([ "$(calls_of search-probe)" -lt "$(calls_of 'offprint export')" ] && echo yes)"
+done
 # This Offprint's own plugin folder not as it should be: refused before anything is exported.
 pcase; toolcopy; ln -s ../offprint.php "$T/plugin/offprint/link.php"
 for args in --no-push --dry-run; do
@@ -1740,7 +1797,14 @@ dry_refused() {  # dry_refused T: the dry run refused, having changed nothing
 }
 pcase; echo "// changed by hand" >> "$c/wp-content/mu-plugins/offprint.php"; pub --dry-run; t="--dry-run, the plugin copy on disk changed"
 dry_refused "$t"; check "$t: says so, as a publish would" "$(changed_msg wp-content/mu-plugins/offprint.php)" "$(js message)"
+check "$t: before WordPress is asked anything of the plugin" 0 "$(grep -c 'wp offprint' "$S/docker.calls")"
 check "$t: the change is left as it is" "// changed by hand" "$(tail -n 1 "$c/wp-content/mu-plugins/offprint.php")"
+# The copy as it was when the dry run started passed; WordPress changes it while it exports: the dry run's own check,
+# after the export, refuses it all the same.
+pcase; printf 'echo "// changed" >> "%s/wp-content/mu-plugins/offprint.php"\n' "$c" > "$S/on_export"; pub --dry-run
+t="--dry-run, WordPress changes the plugin copy while it exports"
+check "control: $t: the probe and the export ran" "1|1" "$(grep -c 'wp offprint search-probe' "$S/docker.calls")|$(grep -c 'wp offprint export' "$S/docker.calls")"
+dry_refused "$t"; check "$t: says so, as a publish would" "$(changed_msg wp-content/mu-plugins/offprint.php)" "$(js message)"
 pcase; chmod +x "$c/wp-content/mu-plugins/$plugin_file"; pub --dry-run; t="--dry-run, a file of the plugin copy on disk executable"
 dry_refused "$t"; check "$t: says so" "$(changed_msg "wp-content/mu-plugins/$plugin_file")" "$(js message)"
 pcase; cp "$c/wp-content/mu-plugins/offprint.php" "$tmp/case$n/same.php"; rm "$c/wp-content/mu-plugins/offprint.php"

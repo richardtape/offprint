@@ -95,13 +95,13 @@ plugin_paths_in() {
   done
   printf '%s' "$had"
 }
-# plugin_on_disk: for a dry run, which builds no tree, the copy on disk, listed as TOOL_PLUGIN is: each file under the
-# two paths, its mode as git records it (100755 when its owner may run it, else 100644) and the git id of its bytes as
-# they are (hash-object --no-filters: no .gitattributes, WordPress's say, changes what is hashed); Finder's .DS_Store
-# files left out. Nothing is read through a link, and nothing that isn't a plain file is read at all (a FIFO would wait
-# forever): a link, by any name, anything that is neither a file nor a folder, a folder this Offprint's plugin lacks, a
-# file git can't hash or whose name holds a control character, is a line "odd -<tab>PATH", which nothing of the tool's
-# matches. With wp-content or wp-content/mu-plugins a link, that alone is listed.
+# plugin_on_disk: the copy on disk (for every run before WordPress is asked anything, and for a dry run, which builds no
+# tree, after the export too), listed as TOOL_PLUGIN is: each file under the two paths, its mode as git records it
+# (100755 when its owner may run it, else 100644) and the git id of its bytes as they are (hash-object --no-filters: no
+# .gitattributes, WordPress's say, changes what is hashed); Finder's .DS_Store files left out. Nothing is read through a
+# link, and nothing that isn't a plain file is read at all (a FIFO would wait forever): a link, by any name, anything
+# that is neither a file nor a folder, a folder this Offprint's plugin lacks, a file git can't hash or whose name holds
+# a control character, is a line "odd -<tab>PATH", which nothing of the tool's matches. With wp-content or wp-content/mu-plugins a link, that alone is listed.
 plugin_on_disk() {
   local p e rel mode hash
   for p in wp-content wp-content/mu-plugins; do
@@ -127,9 +127,10 @@ plugin_on_disk() {
     fi
   done | LC_ALL=C sort
 }
-# plugin_refusal HAVE HEAD REV: nothing when HAVE, the plugin this publish would commit (the tree's; for a dry run, the
-# copy on disk), is exactly this Offprint's own (TOOL_PLUGIN). Else why not, naming the first path where they differ,
-# and what to do, by what the commit REV has there (HEAD, listed by plugin_in; with REV empty, none):
+# plugin_refusal HAVE HEAD REV: nothing when HAVE, the plugin this publish would commit (the tree's; the copy on disk
+# for any run before WordPress is asked anything, and for a dry run after the export), is exactly this Offprint's own
+# (TOOL_PLUGIN). Else why not, naming the first path where they differ, and what to do, by what the commit REV has
+# there (HEAD, listed by plugin_in; with REV empty, none):
 #   - nothing to commit at all: offprint setup-wp puts this Offprint's copy in place;
 #   - HEAD has none: offprint setup-wp commits this Offprint's, then git checkout puts its copy in place;
 #   - HEAD has this Offprint's: the copy was changed (by WordPress, or by hand), and git checkout puts it back;
@@ -446,9 +447,10 @@ if [ "$dry_run" = 0 ]; then
   nested="$(nested_git)"
   [ -z "$nested" ] || fail "There is a git repository inside wp-content at $nested; remove it first."
 fi
-# This Offprint's own plugin, which the plugin a publish commits must be exactly (see "the plugin", at the commit; a dry
-# run compares the copy on disk with it), listed now, before anything is exported, from the tool's own plugin/:
-# WordPress can't reach it. One that can't be listed is refused here, as nothing could be checked against it.
+# This Offprint's own plugin, which the plugin a publish commits must be exactly (see "the plugin", at the commit; every
+# run compares the copy on disk with it before the probe, and a dry run again after the export), listed now, before
+# anything is exported, from the tool's own plugin/: WordPress can't reach it. One that can't be listed is refused here,
+# as nothing could be checked against it.
 if ! offprint_plugin_list TOOL_PLUGIN; then
   case "$OFFPRINT_PLUGIN_PROBLEM" in
     "odd "*) fail "This Offprint's own plugin folder is missing a part, or holds something that is neither a file nor a folder ($(printf '%s\n' "${OFFPRINT_PLUGIN_PROBLEM#odd }" | head -n 1 | printable)), so the site's copy can't be checked against it; nothing was published." ;;

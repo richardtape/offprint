@@ -1116,10 +1116,10 @@ to show as a search result", "no published post can be shown as a search result:
 "the site language's plural rule can't be read", "the site language's plural rule has a form search can't show", or, for
 a line this Offprint doesn't know, "WordPress said search can't be made, for a reason this Offprint doesn't know". A
 probe that ends well but leaves no folder (or a link) gives "the search probe left no folder to read". A probe that
-fails to run at all stops the publish ("The search probe failed"); an older Offprint's plugin copy, which has no
+fails to run at all stops the publish ("The search probe failed"); so does a reading on the Mac that can't finish (PHP
+missing, a file's deadline or memory, or more than 120 seconds). An older Offprint's plugin copy, which has no
 `search-probe`, never gets that far: the publish refuses it first, naming it as an older copy, with the command that
-replaces it ([Upgrading Offprint](#upgrading-offprint)); so does a reading on the Mac that can't finish (PHP
-missing, a file's deadline or memory, or more than 120 seconds). With `wp offprint export --search=on` run by hand on a
+replaces it ([Upgrading Offprint](#upgrading-offprint)). With `wp offprint export --search=on` run by hand on a
 WordPress before 6.5, the command says "Error: Search needs WordPress 6.5 or newer." and stops.
 
 ### What the export makes

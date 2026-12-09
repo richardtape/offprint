@@ -190,6 +190,44 @@ final class SearchTest extends TestCase
         $this->assertSame($slots, array_map(static fn (array $s): array => [$s['path'], $s['name']], $got));
     }
 
+    /**
+     * Numbered ids: id, for, aria-labelledby, aria-describedby and aria-controls (of no namespace), non-empty on both,
+     * that differ only in a trailing run of digits after the same prefix (a list's, token by token, as many tokens) are
+     * no difference: WordPress numbers them with one counter for the request (wp_unique_id()), which a results page
+     * reaches further on. Nothing is listed or filled for them: the live page keeps its own pair.
+     */
+    public static function numberedCases(): iterable
+    {
+        $box = static fn (string $for, string $id): string => "<div><main>%s</main><footer><label for=\"$for\">S</label><input id=\"$id\"></footer></div>";
+        $pair = static fn (string $page, string $shell): array => [sprintf($page, 'a'), sprintf($shell, 'b')];
+        yield 'a numbered id and for beside the region' => [...$pair($box('in-1', 'in-1'), $box('in-3', 'in-3')), [0, 0]];
+        yield 'more digits' => [...$pair($box('in-9', 'in-9'), $box('in-10', 'in-10')), [0, 0]];
+        yield 'all digits' => [...$pair($box('1', '1'), $box('23', '23')), [0, 0]];
+        yield 'a list, token by token' => ['<div><main>a</main><p aria-labelledby="t-1 x u-2" aria-controls="m-4">x</p></div>',
+            '<div><main>b</main><p aria-labelledby="t-3 x u-5" aria-controls="m-12">x</p></div>', [0, 0]];
+        yield 'aria-describedby' => ['<div><main>a</main><input aria-describedby="h-1"></div>', '<div><main>b</main><input aria-describedby="h-2"></div>', [0, 0]];
+        // and a difference, as ever
+        yield 'another prefix' => [...$pair($box('in-1', 'in-1'), $box('field-3', 'field-3')), [0]];
+        yield 'a tail that is not digits' => [...$pair($box('in-1', 'in-1'), $box('in-1b', 'in-1b')), [0]];
+        yield 'no digits on the page' => [...$pair($box('in-', 'in-'), $box('in-3', 'in-3')), [0]];
+        yield 'empty on the page' => [...$pair($box('', ''), $box('3', '3')), [0]];
+        yield 'a list of another length' => ['<div><main>a</main><p aria-labelledby="t-1 u-2">x</p></div>', '<div><main>b</main><p aria-labelledby="t-3">x</p></div>', [0]];
+        yield 'a list token with another prefix' => ['<div><main>a</main><p aria-labelledby="t-1 u-2">x</p></div>', '<div><main>b</main><p aria-labelledby="t-3 v-2">x</p></div>', [0]];
+        yield 'another attribute' => ['<div><main>a</main><p data-id="t-1">x</p></div>', '<div><main>b</main><p data-id="t-2">x</p></div>', [0]];
+        yield 'name, which is not an id' => ['<div><main>a</main><input name="t-1"></div>', '<div><main>b</main><input name="t-2"></div>', [0]];
+        yield 'an id the page lacks' => ['<div><main>a</main><p>x</p></div>', '<div><main>b</main><p id="t-2">x</p></div>', [0]];
+        yield 'an id of the xlink namespace' => ['<div><main>a</main><svg><a xlink:title="t-1"></a></svg></div>', '<div><main>b</main><svg><a xlink:title="t-2"></a></svg></div>', [0]];
+    }
+
+    #[DataProvider('numberedCases')]
+    public function testANumberedIdIsNoDifferenceAndNothingIsListed(string $page, string $shell, array $path): void
+    {
+        $slots = null;
+        $region = offprint_search_region(offprint_html_parse("<body>$page</body>"), offprint_html_parse("<body>$shell</body>"), 'abcdef0123456789abcdef01', $slots);
+        $this->assertSame($path, $region['path']);
+        $this->assertSame([], $slots);
+    }
+
     public function testWithNoWordsThereIsNoSlot(): void
     {
         // the rule needs the stand-in words: with none, an attribute that differs is a difference, as ever

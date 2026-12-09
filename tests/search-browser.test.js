@@ -192,7 +192,10 @@ function randomPairs( n ) {
 	// (and token slots: the stand-in words, or none, in an attribute of the five and in one that is not)
 	const T = EXPECTED.token;
 	const ATTRS = [ '', ' class="a"', ' class="b"', ' id="x"', ' class="a" id="x"', ' id="x" class="a"', ' data-q="1"',
-		' title=""', ` title="${ T }"`, ` value="${ T }" alt="${ T }"`, ' value=""', ` class="a" title="${ T }"`, ` data-q="${ T }"`, ` aria-label="${ T }"` ];
+		' title=""', ` title="${ T }"`, ` value="${ T }" alt="${ T }"`, ' value=""', ` class="a" title="${ T }"`, ` data-q="${ T }"`, ` aria-label="${ T }"`,
+		// (and numbered ids: WordPress's counter, a prefix of another, a tail that is not digits, lists)
+		' id="x1"', ' id="x23"', ' id="y1"', ' id="x1b"', ' for="x1"', ' for="x7"', ' aria-describedby="a1 b2"', ' aria-describedby="a3 b2"',
+		' aria-describedby="a3"', ' aria-controls="m9" id="x1"', ' aria-controls="m10" id="x2"' ];
 	// a page as a list of nodes: [ name, attrs, kids ] or a string (text) or { c: text } (a comment)
 	const node = ( depth ) => {
 		const r = rnd();
@@ -274,6 +277,36 @@ test( 'region.js: the same region as lib/search.php for every fixture pair and 4
 	assert.ok( regions > 300 && regions < pairs.length, `${ regions } of ${ pairs.length }` );
 	assert.ok( php.some( ( [ p ] ) => p && p.length >= 3 ) && php.some( ( [ p ] ) => p && p.length === 0 ) );
 	assert.ok( slotted >= 25, `${ slotted } pairs with slots` );
+} );
+
+// lib/search.php's numbered-id cases (tests/php/SearchTest.php), each the same here and there: a footer label's for and
+// its box's id numbered by WordPress's one counter for the request are no difference; anything else is one.
+const NUMBERED = [
+	[ '<div><main>a</main><footer><label for="in-1">S</label><input id="in-1"></footer></div>', '<div><main>b</main><footer><label for="in-3">S</label><input id="in-3"></footer></div>', [ 0, 0 ] ],
+	[ '<div><main>a</main><footer><label for="in-9">S</label><input id="in-9"></footer></div>', '<div><main>b</main><footer><label for="in-10">S</label><input id="in-10"></footer></div>', [ 0, 0 ] ],
+	[ '<div><main>a</main><p aria-labelledby="t-1 x u-2" aria-controls="m-4">x</p></div>', '<div><main>b</main><p aria-labelledby="t-3 x u-5" aria-controls="m-12">x</p></div>', [ 0, 0 ] ],
+	[ '<div><main>a</main><input aria-describedby="h-1"></div>', '<div><main>b</main><input aria-describedby="h-2"></div>', [ 0, 0 ] ],
+	[ '<div><main>a</main><footer><label for="in-1">S</label></footer></div>', '<div><main>b</main><footer><label for="field-3">S</label></footer></div>', [ 0 ] ],
+	[ '<div><main>a</main><footer><input id="in-1"></footer></div>', '<div><main>b</main><footer><input id="in-1b"></footer></div>', [ 0 ] ],
+	[ '<div><main>a</main><footer><input id="in-"></footer></div>', '<div><main>b</main><footer><input id="in-3"></footer></div>', [ 0 ] ],
+	[ '<div><main>a</main><footer><input id=""></footer></div>', '<div><main>b</main><footer><input id="3"></footer></div>', [ 0 ] ],
+	[ '<div><main>a</main><p aria-labelledby="t-1 u-2">x</p></div>', '<div><main>b</main><p aria-labelledby="t-3">x</p></div>', [ 0 ] ],
+	[ '<div><main>a</main><p aria-labelledby="t-1 u-2">x</p></div>', '<div><main>b</main><p aria-labelledby="t-3 v-2">x</p></div>', [ 0 ] ],
+	[ '<div><main>a</main><p data-id="t-1">x</p></div>', '<div><main>b</main><p data-id="t-2">x</p></div>', [ 0 ] ],
+	[ '<div><main>a</main><input name="t-1"></div>', '<div><main>b</main><input name="t-2"></div>', [ 0 ] ],
+	[ '<div><main>a</main><p>x</p></div>', '<div><main>b</main><p id="t-2">x</p></div>', [ 0 ] ],
+];
+
+test( 'region.js: a numbered id (WordPress\'s counter) is no difference and no slot; another prefix, a tail that is not digits, or another attribute is one', async () => {
+	const { findRegion } = await region();
+	const pairs = NUMBERED.map( ( [ a, b ] ) => [ `<body>${ a }</body>`, `<body>${ b }</body>` ] );
+	const php = regionsByPhp( pairs );
+	NUMBERED.forEach( ( [ , , want ], i ) => {
+		const slots = [];
+		const r = findRegion( parse( pairs[ i ][ 0 ] ), parse( pairs[ i ][ 1 ] ), EXPECTED.token, slots );
+		assert.deepEqual( [ r.path, slots ], [ want, [] ], pairs[ i ].join( '\n' ) );
+		assert.deepEqual( php[ i ], [ want, [] ], `lib/search.php: ${ pairs[ i ].join( '\n' ) }` );
+	} );
 } );
 
 test( 'region.js: elements are equal by namespace and local name, attributes by namespace and qualified name, in any order', async () => {
@@ -495,7 +528,9 @@ for ( const dir of READABLE ) {
 	}
 	for ( const [ words, shell, keep ] of [ [ 'apple', 'form-1', [ 12, 7 ] ], [ 'one', 'count-1', [ 12 ] ], [ 'zzz', 'none', [] ] ] ) {
 		test( `main.js: ${ dir }: "${ words }" shows shell/${ shell }.html with its results in, the page as the shell is`, async () => {
-			let want = fixture( dir, `shell/${ shell }.html` ).replaceAll( probe.token, words );
+			// (numbered ids outside the region are the live page's own: the page keeps its pair, WordPress's counter's)
+			let want = fixture( dir, `shell/${ shell }.html` ).replaceAll( probe.token, words )
+				.replace( /(wp-block-search__input-(?:hint-)?)3"/g, '$11"' );
 			if ( shell.startsWith( 'form-' ) ) {
 				want = want.replaceAll( String( probe.numbers[ shell ] ), String( keep.length ) );
 			}
@@ -1415,7 +1450,7 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 const HASHES = {
 	'match.js': '3cc786c0d3fc8ec1468978cad51febcd59e3b125f9d40925b9c1163255c4b8d8',
 	'main.js': '4e6c1c3ce415e61ba70ba914eccc00a909c0667166f1a0da120d2e917326d50f',
-	'region.js': '28c70c5f11eb974c4219cfbb7e28ebde35b79b65d7e3f44d34cc4798c23b9d2d',
+	'region.js': '197242af10f50829be9b831739790a247f60baa9b6fccdccddf75249bac64571',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };
 test( 'the committed scripts are the ones these hashes were taken of', () => {

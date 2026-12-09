@@ -16,6 +16,10 @@
 // placeholder, title, alt and aria-label, of no namespace, each empty or absent on the page and exactly the stand-in
 // words on the shell (a search box that holds the words, outside the results too). Such a slot outside the region is
 // listed, and the search script puts the visitor's words there in the live page.
+// Numbered ids: they also count as having the same attributes when the others that differ are among id, for,
+// aria-labelledby, aria-describedby and aria-controls, of no namespace, non-empty on both, and differ only in a trailing
+// run of ASCII digits after the same prefix (a list's token by token, as many tokens): WordPress's wp_unique_id()
+// counter. Nothing is listed for them: the live page keeps its own.
 //
 // And locate(): where the search script finds that region in the live page, which scripts have changed since the
 // file was parsed (passing over what they put in, never guessing). That part is the script's alone: the Mac judges the
@@ -55,6 +59,32 @@ export function sameShell(a, b) {
 // WORD_ATTRIBUTES): text a visitor reads or a field holds, never an address, a style or an event handler.
 const SLOTS = ['value', 'placeholder', 'title', 'alt', 'aria-label'];
 
+// The attributes that name an element by its id, which WordPress numbers with one counter for the request.
+const NUMBERED = ['id', 'for', 'aria-labelledby', 'aria-describedby', 'aria-controls'];
+
+/**
+ * Whether two values of such an attribute differ only as WordPress's numbering makes them differ: both non-empty, and
+ * (a list's: token by token, as many tokens on both) each pair equal, or the same prefix and then a run of ASCII digits
+ * on both. wp_unique_id() counts up through a page, and a results page renders more before the footer than the empty
+ * page: a footer Search block's label `for` and its box's `id` then differ, a pair that is each page's own. Nothing is
+ * put into the live page for them. lib/search.php's offprint_search_numbered().
+ */
+function numbered(page, shell, list) {
+  if (page === '' || shell === '') return false;
+  const split = (v) => (list ? v.split(/[\t\n\f\r ]+/).filter((t) => t !== '') : [v]);
+  const a = split(page);
+  const b = split(shell);
+  if (a.length === 0 || a.length !== b.length) return false;
+  const tail = /^([\s\S]*?)([0-9]+)$/;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    const m = tail.exec(a[i]);
+    const n = tail.exec(b[i]);
+    if (!m || !n || m[1] !== n[1]) return false;
+  }
+  return true;
+}
+
 /**
  * Whether a page's element and a shell's are alike by the rule, and its token slots: null when they are not of one
  * name (and namespace) with the same attributes, else the names of the attributes that differ only as a slot (sorted;
@@ -74,6 +104,7 @@ function slotsOf(page, shell, token) {
       slots.push(name);
       continue;
     }
+    if (k[0] === '|' && NUMBERED.includes(name) && x.has(k) && numbered(x.get(k), v, name !== 'id' && name !== 'for')) continue;
     return null;
   }
   for (const k of x.keys()) {

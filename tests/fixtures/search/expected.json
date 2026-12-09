@@ -179,6 +179,31 @@
    "shell/count-1.html": [
     0
    ]
+  },
+  "numbered-ids": {
+   "shell/none.html": [
+    0,
+    1
+   ],
+   "shell/form-1.html": [
+    0,
+    1
+   ],
+   "shell/count-1.html": [
+    0,
+    1
+   ]
+  },
+  "numbered-widens": {
+   "shell/none.html": [
+    0
+   ],
+   "shell/form-1.html": [
+    0
+   ],
+   "shell/count-1.html": [
+    0
+   ]
   }
  },
  "slots": {
@@ -253,6 +278,46 @@
    "shell/none.html": [],
    "shell/form-1.html": [],
    "shell/count-1.html": []
+  },
+  "numbered-ids": {
+   "shell/none.html": [
+    [
+     [
+      0,
+      2,
+      0,
+      1
+     ],
+     "value"
+    ]
+   ],
+   "shell/form-1.html": [
+    [
+     [
+      0,
+      2,
+      0,
+      1
+     ],
+     "value"
+    ]
+   ],
+   "shell/count-1.html": [
+    [
+     [
+      0,
+      2,
+      0,
+      1
+     ],
+     "value"
+    ]
+   ]
+  },
+  "numbered-widens": {
+   "shell/none.html": [],
+   "shell/form-1.html": [],
+   "shell/count-1.html": []
   }
  },
  "readable": {
@@ -284,6 +349,8 @@
   "token-in-html": false,
   "frameset": false,
   "slot-outside": true,
-  "slot-widens": true
+  "slot-widens": true,
+  "numbered-ids": true,
+  "numbered-widens": true
  }
 }

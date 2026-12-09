@@ -25,6 +25,10 @@
  *   placeholder, title, alt and aria-label, of no namespace, each empty or absent on the page and exactly the stand-in
  *   words on the shell (a search box that holds the words, outside the results too). Such a slot outside the region is
  *   listed (its path and name): the script puts the visitor's words there in the live page, as it does in the region.
+ *   Numbered ids: they also count as having the same attributes when the others that differ are among id, for,
+ *   aria-labelledby, aria-describedby and aria-controls, of no namespace, non-empty on both, and differ only in a
+ *   trailing run of ASCII digits after the same prefix (a list's token by token, as many tokens): WordPress's
+ *   wp_unique_id() counter. Nothing is listed for them: the live page keeps its own.
  */
 
 declare(strict_types=1);
@@ -60,13 +64,45 @@ function offprint_search_same_shell( Dom\Element $a, Dom\Element $b ): bool {
 /** The attributes the visitor's words may go into, where the shell holds exactly the stand-in words (main.js's WORD_ATTRIBUTES). */
 const OFFPRINT_SEARCH_SLOTS = array( 'value', 'placeholder', 'title', 'alt', 'aria-label' );
 
+/** The attributes that name an element by its id, which WordPress numbers with one counter for the request. */
+const OFFPRINT_SEARCH_NUMBERED = array( 'id', 'for', 'aria-labelledby', 'aria-describedby', 'aria-controls' );
+
+/**
+ * Whether two values of such an attribute differ only as WordPress's numbering makes them differ: both non-empty, and
+ * (a list's: token by token, as many tokens on both) each pair equal, or the same prefix and then a run of ASCII digits
+ * on both. wp_unique_id() counts up through a page, and a results page renders more before the footer than the empty
+ * page does: a footer Search block's label `for` and its box's `id` (and the description it points at) then differ, a
+ * pair that is the page's own on each. Nothing is put into the live page for them: it keeps its own consistent pair.
+ */
+function offprint_search_numbered( string $page, string $shell, bool $list ): bool {
+	if ( '' === $page || '' === $shell ) {
+		return false;
+	}
+	$split = static fn( string $v ): array => $list ? (array) preg_split( '/[\t\n\f\r ]+/', $v, -1, PREG_SPLIT_NO_EMPTY ) : array( $v );
+	$a = $split( $page );
+	$b = $split( $shell );
+	if ( array() === $a || count( $a ) !== count( $b ) ) {
+		return false;
+	}
+	foreach ( $a as $i => $t ) {
+		if ( $t === $b[ $i ] ) {
+			continue;
+		}
+		if ( 1 !== preg_match( '/\A(.*?)([0-9]+)\z/s', $t, $m ) || 1 !== preg_match( '/\A(.*?)([0-9]+)\z/s', $b[ $i ], $n ) || $m[1] !== $n[1] ) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /**
  * Whether a page's element and a shell's are alike by the region rule, and its token slots: null when they are not of
  * one name (and namespace) with the same attributes, else the names of the attributes that differ only as a slot (sorted;
  * none when they are the same exactly). A slot is one of OFFPRINT_SEARCH_SLOTS, of no namespace, empty or absent on the
  * page, exactly the stand-in words ($token, never empty) on the shell: where the theme prints the words (a search box's
- * value, outside the results too), which the script puts there in the live page. Any other difference is one, as ever:
- * never an address, a style or an event handler.
+ * value, outside the results too), which the script puts there in the live page. A numbered id that differs only as
+ * WordPress's counter makes it differ (offprint_search_numbered()) is no difference either, and no slot. Any other
+ * difference is one, as ever: never an address, a style or an event handler.
  */
 function offprint_search_slots_of( Dom\Element $page, Dom\Element $shell, string $token ): ?array {
 	if ( $page->localName !== $shell->localName || $page->namespaceURI !== $shell->namespaceURI ) {
@@ -82,6 +118,10 @@ function offprint_search_slots_of( Dom\Element $page, Dom\Element $shell, string
 		$name = substr( (string) $k, 1 );
 		if ( '' !== $token && $v === $token && '|' === ( (string) $k )[0] && in_array( $name, OFFPRINT_SEARCH_SLOTS, true ) && '' === ( $x[ $k ] ?? '' ) ) {
 			$slots[] = $name;
+			continue;
+		}
+		if ( '|' === ( (string) $k )[0] && in_array( $name, OFFPRINT_SEARCH_NUMBERED, true ) && array_key_exists( $k, $x )
+			&& offprint_search_numbered( $x[ $k ], $v, 'id' !== $name && 'for' !== $name ) ) {
 			continue;
 		}
 		return null;

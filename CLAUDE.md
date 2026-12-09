@@ -354,7 +354,7 @@ composer install && vendor/bin/phpunit      # 1566 tests
 node --test tests/*.test.js                 # 304 tests
 bash tests/check-site.test.sh               # 896
 bash tests/new.test.sh                      # 381
-bash tests/publish.test.sh                  # 1499 (slow: several minutes)
+bash tests/publish.test.sh                  # 1501 (slow: several minutes)
 bash tests/adapter.test.sh                  # 2282 (slow: several minutes)
 bash tests/secret.test.sh                   # 335
 bash tests/agent.test.sh                    # 361
@@ -366,7 +366,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 971; needs Docker; not in CI
+bash tests/e2e.sh                           # 983; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
                                             # or the other suites that use its project
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,

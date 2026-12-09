@@ -32,6 +32,8 @@ final class Search
     public const OPTION = 'offprint_search_run';
     /** What the probe says, exiting with 3, when no post can stand in for a result. */
     public const NO_POST = 'No published post to show as a search result.';
+    /** What the probe says, exiting with 3, when there are published posts but no one's search result can be shown. */
+    public const NO_SHOWN = 'No published post can be shown as a search result: each holds what search can\'t show.';
     /** The marks on a result: this, and this plus "-ID". lib/search.php reads them (OFFPRINT_SEARCH_MARK). */
     public const MARK = 'offprint-search-result';
 
@@ -699,13 +701,13 @@ final class Search
     }
 
     /**
-     * Up to $count posts that can stand in for results, newest first: published, of a searchable type, with no password
-     * (WordPress's search for a visitor adds post_password = ''). Any such post will do for the probe, which is
-     * never published.
+     * Up to $count posts that can stand in for results, newest first, past the newest $offset: published, of a
+     * searchable type, with no password (WordPress's search for a visitor adds post_password = ''). The probe, which is
+     * never published, takes the newest two of them whose search result can be shown (Command::probe_stand_ins()).
      *
      * @return int[]
      */
-    public static function stand_ins(int $count): array
+    public static function stand_ins(int $count, int $offset = 0): array
     {
         $types = self::searchable_types();
         if ($types === array()) {
@@ -718,6 +720,7 @@ final class Search
             'orderby' => 'date',
             'order' => 'DESC',
             'posts_per_page' => $count,
+            'offset' => $offset,
             'fields' => 'ids',
             'no_found_rows' => true,
             'ignore_sticky_posts' => true,

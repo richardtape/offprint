@@ -460,6 +460,7 @@ contains "$t: the warning names it" "(the search page for a search with results:
 # never shown as WordPress wrote it.
 for spec in "Search needs WordPress 6.5 or newer.|search needs WordPress 6.5 or newer" \
   "No published post to show as a search result.|no published post to show as a search result" \
+  "No published post can be shown as a search result: each holds what search can't show.|no published post can be shown as a search result: each holds what search can't show" \
   "The site language's plural rule can't be read.|the site language's plural rule can't be read" \
   "The site language's plural rule has a form search can't show.|the site language's plural rule has a form search can't show"; do
   newcase; echo 3 > "$S/probe_exit"; printf 'Notice: something a plugin printed\n%s\n' "${spec%%|*}" > "$S/probe_stdout"; pub --no-push

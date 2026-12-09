@@ -227,7 +227,7 @@ final class Command
     /**
      * Writes the search page's versions, as an export renders them, for the Mac to judge before an export.
      *
-     * Asks WordPress, as the export does, for its search page (/search/: the theme's search page for a search of no words, finding nothing) and for each version of it a search on the static site needs (/search/shell/NAME.html: the search page for stand-in words, finding nothing, or showing one or two real posts, marked, with a stand-in count, once for each plural form of the site's language), and writes them into an empty folder as index.html and shell/NAME.html, with probe.json (the stand-in words and numbers, the thousands separator, and which version each count from 0 to 199 takes). Nothing it writes is published. When search can't be made for a reason of the site's, it prints one line saying why, writes nothing and exits with 3: "Search needs WordPress 6.5 or newer.", "No published post to show as a search result.", "The site language's plural rule can't be read." or "The site language's plural rule has a form search can't show." When WordPress can't render them, or has a page or route of its own at /search/, it prints an error and exits with 1.
+     * Asks WordPress, as the export does, for its search page (/search/: the theme's search page for a search of no words, finding nothing) and for each version of it a search on the static site needs (/search/shell/NAME.html: the search page for stand-in words, finding nothing, or showing one or two real posts (the newest whose search result search can show), marked, with a stand-in count, once for each plural form of the site's language), and writes them into an empty folder as index.html and shell/NAME.html, with probe.json (the stand-in words and numbers, the thousands separator, and which version each count from 0 to 199 takes). Nothing it writes is published. When search can't be made for a reason of the site's, it prints one line saying why, writes nothing and exits with 3: "Search needs WordPress 6.5 or newer.", "No published post to show as a search result.", "No published post can be shown as a search result: each holds what search can't show.", "The site language's plural rule can't be read." or "The site language's plural rule has a form search can't show." When WordPress can't render them, or has a page or route of its own at /search/, it prints an error and exits with 1.
      *
      * ## OPTIONS
      *
@@ -255,8 +255,7 @@ final class Command
             WP_CLI::halt(3);
         }
         // before anything is made, so nothing is written.
-        $results = Search::stand_ins(2);
-        if ($results === array()) {
+        if (Search::stand_ins(1) === array()) {
             WP_CLI::line(Search::NO_POST);
             WP_CLI::halt(3);
         }
@@ -276,15 +275,8 @@ final class Command
             'numbers' => $shells['numbers'],
             'table' => $shells['table'],
             'thousands' => Search::thousands(),
-            'results' => $results,
+            'results' => array(),
         );
-        $problem = '';
-        try {
-            $output = new Output((string) $assoc_args['out']);
-        } catch (\RuntimeException $e) {
-            WP_CLI::line('Error: ' . $e->getMessage());
-            WP_CLI::halt(1);
-        }
         $fetch = self::fetcher(Export_Mode::secret());
         // The run exists only while its pages are asked for, and is deleted however the asking ends. Written whole,
         // never autoloaded: a run left by a probe that was killed is replaced.
@@ -298,17 +290,43 @@ final class Command
         });
         delete_option(Search::OPTION);
         add_option(Search::OPTION, $run, '', false);
+        $problem = '';
+        $none = false;
         try {
-            foreach (Search_Text::probe_files($run) as $file => $path) {
-                $problem = self::probe_one($fetch, $output, $public, $file, $path);
-                if ($problem !== '') {
-                    break;
+            $results = self::probe_stand_ins($fetch, $public, $run);
+            if (is_string($results)) {
+                $problem = $results;
+            } elseif ($results === array()) {
+                $none = true;
+            } else {
+                $run['results'] = $results;
+                try {
+                    $output = new Output((string) $assoc_args['out']);
+                } catch (\RuntimeException $e) {
+                    $output = null;
+                    $problem = $e->getMessage();
+                }
+                if ($output !== null && !self::keep_run($run)) {
+                    $problem = 'WordPress did not keep the search probe\'s run (the option ' . Search::OPTION . ').';
+                }
+                if ($output !== null && $problem === '') {
+                    foreach (Search_Text::probe_files($run) as $file => $path) {
+                        $problem = self::probe_one($fetch, $output, $public, $file, $path);
+                        if ($problem !== '') {
+                            break;
+                        }
+                    }
                 }
             }
         } catch (\Throwable $e) {
             $problem = 'the search page could not be written: ' . $e->getMessage();
         } finally {
             delete_option(Search::OPTION);
+        }
+        // nothing written: no published post's result can be shown, so the theme can't be judged with one.
+        if ($none) {
+            WP_CLI::line(Search::NO_SHOWN);
+            WP_CLI::halt(3);
         }
         if ($problem === '') {
             $json = fopen('php://memory', 'w+b');
@@ -358,6 +376,41 @@ final class Command
             fclose($response['body']);
         }
         return '';
+    }
+
+    /**
+     * The probe's stand-in results: the newest two published searchable posts whose search result can be shown
+     * (Search::result_problem() is ''), asked of export mode as the export asks for its posts' texts (/search/texts/1.json,
+     * twenty posts at a time, newest first, until two are found). So the probe judges the theme's search page, never a
+     * post: one recent post holding an embed or a script search can't show would otherwise stand in a results version,
+     * and the whole site's search would be off for it, blamed on the theme (the export leaves such a post out, with a
+     * warning). The run is rewritten for each twenty (its candidates). An empty list when no post's result can be
+     * shown; words saying what is wrong when export mode can't be asked.
+     *
+     * @return list<int>|string
+     */
+    private static function probe_stand_ins(Fetcher $fetch, string $public, array $run): array|string
+    {
+        $found = array();
+        for ($offset = 0; count($found) < 2; $offset += Search_Text::BATCH) {
+            $chunk = Search::stand_ins(Search_Text::BATCH, $offset);
+            if ($chunk === array()) {
+                break;
+            }
+            if (!self::keep_run(array('candidates' => $chunk) + $run)) {
+                return 'WordPress did not keep the search probe\'s run (the option ' . Search::OPTION . ').';
+            }
+            $got = self::texts_of($fetch, $public . '/search/texts/1.json', $chunk);
+            if (is_string($got)) {
+                return $got;
+            }
+            foreach ($got as $post) {
+                if ($post['refused'] === '' && count($found) < 2) {
+                    $found[] = $post['id'];
+                }
+            }
+        }
+        return $found;
     }
 
     /** The local host WordPress answers to. This process is not in export mode, so home is the local address. */

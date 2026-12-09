@@ -82,6 +82,10 @@ PRIVATE_ID=$(wp post create --post_title='Private post' --post_status=private --
 #   archive, and left out of the sitemaps, so nothing links to its posts.
 #   An address at video.example.com is embedded as an oEmbed provider would (an iframe), with no network.
 #   While the option e2e_run_refused is set, WP-CLI reads the search run as there already, so it can't be added.
+#   While the option e2e_full_results is set, a search's results show each post's whole content where its excerpt
+#   goes (as a classic theme that shows a result's full content does).
+#   While the option e2e_all_refused is set, every post's title ends in a script element, so no post's search result
+#   can be shown.
 # It also notes each publish request WordPress writes in /tmp/e2e-requests (in the container), so a
 # test can count them. @LOCAL@ is the local host.
 sed "s/@LOCAL@/$LOCAL/g" >"$E2E_WP_CONTENT/mu-plugins/zz-e2e-routes.php" <<'PHP'
@@ -144,6 +148,16 @@ add_filter( 'pre_oembed_result', function ( $result, $url ) {
 if ( get_option( 'e2e_run_refused' ) && defined( 'WP_CLI' ) ) {
 	add_filter( 'pre_option_offprint_search_run', function () {
 		return 'kept elsewhere';
+	} );
+}
+if ( get_option( 'e2e_full_results' ) ) {
+	add_filter( 'the_excerpt', function ( $excerpt ) {
+		return is_search() && in_the_loop() ? apply_filters( 'the_content', get_the_content() ) : $excerpt;
+	} );
+}
+if ( get_option( 'e2e_all_refused' ) ) {
+	add_filter( 'the_title', function ( $title ) {
+		return $title . '<script>var e2e;</script>';
 	} );
 }
 if ( get_option( 'e2e_nothing_searchable' ) ) {
@@ -906,6 +920,43 @@ check "search, twentytwentyone, a main query of ids: the count is still the stan
 check "search, twentytwentyone, a main query of ids: ... and two results, marked" \
   equals "$(sr_marks "$SR_DIR/shell/form-1.html" | wc -w | tr -d ' ')" 2
 wp option delete e2e_main_ids >/dev/null
+# The probe's stand-in results are the newest posts whose search result can be shown: the two newest here each hold
+# what search can't show (a frame, a script, written into a classic post's content), under a theme that shows a result's
+# whole content. Either one standing in would put that into the results' version, and search would be off for the
+# whole site, blamed on the theme; the export leaves such a post out instead, with a warning.
+wp option update e2e_full_results 1 >/dev/null
+SR_FRAMED=$(wp post create --user=e2e-admin --post_title='Framed' --post_status=publish --porcelain \
+  --post_content='<p>Words.</p><iframe src="https://example.com/frame/"></iframe>')
+SR_SCRIPTED=$(wp post create --user=e2e-admin --post_title='Scripted' --post_status=publish --porcelain \
+  --post_content='<p>Words.</p><script>var scripted;</script>')
+check "search, stand-ins: control: the two newest posts keep their frame and script" \
+  sh -c 'printf "%s" "$1" | grep -q "<iframe" && printf "%s" "$2" | grep -q "<script"' _ \
+  "$(wp post get "$SR_FRAMED" --field=post_content)" "$(wp post get "$SR_SCRIPTED" --field=post_content)"
+check "search, stand-ins: control: ... and are the two newest" \
+  equals "$(wp post list --post_type=post --post_status=publish --orderby=date --order=DESC --posts_per_page=2 --field=ID | sort | paste -sd' ' -)" \
+  "$(printf '%s\n%s\n' "$SR_FRAMED" "$SR_SCRIPTED" | sort | paste -sd' ' -)"
+sr_probe probe-stand-ins
+check "search, stand-ins: the probe exits 0"            equals "$SR_STATUS" 0
+SR_MARKS=$(sr_marks "$SR_DIR/shell/form-1.html")
+check "search, stand-ins: shell/form-1.html shows two results, marked" equals "$(echo "$SR_MARKS" | wc -w | tr -d ' ')" 2
+check "search, stand-ins: ... neither of them the post with a frame or the one with a script" \
+  sh -c 'for id in $1; do case " $2 " in *" $id "*) exit 1 ;; esac; done' _ "$SR_FRAMED $SR_SCRIPTED" "$SR_MARKS"
+check "search, stand-ins: ... and no frame or script of a post's in it" \
+  sh -c '! grep -q "example.com/frame/" "$1" && ! grep -q "var scripted" "$1"' _ "$SR_DIR/shell/form-1.html"
+SR_READ=$(sr_readable "$SR_DIR")
+check "search, stand-ins: the Mac reads the theme as readable ($SR_READ)" equals "$SR_READ" on
+check "search, stand-ins: the run is deleted after it" sr_no_run
+wp post delete "$SR_FRAMED" "$SR_SCRIPTED" --force >/dev/null
+wp option delete e2e_full_results >/dev/null
+# When no published post's result can be shown, the probe can't judge the theme with one: it says so, writes nothing
+# and exits 3 (search off, with that reason).
+wp option update e2e_all_refused 1 >/dev/null
+sr_probe probe-all-refused
+check "search: no post's result can be shown: the probe exits 3" equals "$SR_STATUS" 3
+check "search: ... saying why"                           equals "$SR_OUT" "No published post can be shown as a search result: each holds what search can't show."
+check "search: ... and writes nothing"                   test ! -e "$SR_DIR"
+check "search: ... nor leaves a run"                     sr_no_run
+wp option delete e2e_all_refused >/dev/null
 wp theme activate twentytwentyfive >/dev/null
 
 # With no post to show as a result, the probe writes nothing and says why.

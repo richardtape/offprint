@@ -471,6 +471,7 @@ if [ "$rc" -eq 3 ]; then
   SEARCH=off
   if grep -qFx "Search needs WordPress 6.5 or newer." "$out"; then SEARCH_WHY="search needs WordPress 6.5 or newer"
   elif grep -qFx "No published post to show as a search result." "$out"; then SEARCH_WHY="no published post to show as a search result"
+  elif grep -qFx "No published post can be shown as a search result: each holds what search can't show." "$out"; then SEARCH_WHY="no published post can be shown as a search result: each holds what search can't show"
   elif grep -qFx "The site language's plural rule can't be read." "$out"; then SEARCH_WHY="the site language's plural rule can't be read"
   elif grep -qFx "The site language's plural rule has a form search can't show." "$out"; then SEARCH_WHY="the site language's plural rule has a form search can't show"
   else SEARCH_WHY="WordPress said search can't be made, for a reason this Offprint doesn't know"; fi

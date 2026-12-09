@@ -116,24 +116,25 @@ posts above applies to it too. How it works and what it makes is in [docs/refere
   for it, the rule that centres its container and the block's own stylesheet, and the script adds them to the search
   page: the end-to-end suite checks the exported file has them; whether it sits centred since has not been checked in a
   browser yet; a classic theme may still show it otherwise than its own buttons).
-- **On some themes the part of the page that changes is wider than the results.** A search box outside the results
-  that shows the words (a header's or a footer's widget) no longer widens it: search fills it in the page itself. What
-  still widens it is anything else the theme prints differently around the results for a search: the words or the count
-  in another attribute or in text outside the results, another class on a wrapper, a box that already holds something
-  on the empty page, or a number WordPress counts up through the page (Twenty Twenty-One's footer Search block's label;
-  a block's layout class before WordPress 6.8, as on Twenty Twenty-Four on 6.5 and 6.7). Then the whole wrapper may be
-  swapped, header and footer included, so the theme's menus are replaced by the search page's own copy of them, and a
-  menu that relies on a script may not open after a search (Twenty Twenty-One's menu toggle doesn't). And before
-  WordPress 7.0, where core's skip link points into such a wrapper, it points at nothing after a search. What to do: see
-  the region column of reference.md's table; a theme with a narrower region doesn't have this.
+- **On some themes the part of the page that changes is wider than the results.** A search box outside the results that
+  shows the words (a header's or a footer's widget) no longer widens it: search fills it in the page itself. What still
+  widens it is anything else the theme prints differently around the results for a search: the words or the count in
+  another attribute or in text outside the results, another class on a wrapper, a box that already holds something on
+  the empty page, or a class WordPress numbers through the page (a block's layout class before WordPress 6.8, as on
+  Twenty Twenty-Four on 6.5 and 6.7). An `id`, `for` or `aria-` reference WordPress numbers through the page (a Search
+  block's label and box, on Twenty Twenty-One) no longer widens it. Then the whole wrapper may be swapped, header and
+  footer included, so the theme's menus are replaced by the search page's own copy of them, and a menu that relies on a
+  script may not open after a search. What to do: see the region column of reference.md's table; a theme with a narrower
+  region doesn't have this.
 - **A script that changes the page before search's runs.** Search finds the part to swap in the page as the browser has
   it then: an element a script put in (WordPress's own skip link, before 7.0; a cookie banner) is passed over, and so is
   a class a script added on the way. But when a script put in an element just like one on the way, or put one in and
   changed one of the page's own of that name too, or changed the part itself (its class, say), search can't tell which
   is which, and shows the empty search page rather than guess. An `id` a script gave the part itself (WordPress's skip
-  link target, before 7.0) is kept after a search; one it gave an element inside the part is not. A search box outside
-  the part whose words a script already changed is left as the script made it. What to do: nothing, or have that script
-  leave the search page alone.
+  link target, before 7.0) is kept after a search, and so is one it gave an element inside the part, on the version's
+  element at the same place when that is of the same name and has no id of its own. A search box outside the part whose
+  words a script already changed is left as the script made it. What to do: nothing, or have that script leave the
+  search page alone.
 - **Old addresses.** `/?s=WORDS` (a bookmark, a search engine's structured data) is forwarded from the home page to
   `/search/?s=WORDS`. WordPress's pretty address `/search/WORDS/` is not served: it is a 404 on the static site.
 - **A search form with more fields is pointed at `/search/` like the rest, and the extra fields are ignored** (a post

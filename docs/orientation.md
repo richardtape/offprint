@@ -249,11 +249,12 @@ browser or on a real site. `docs/reference.md#search` says what it does; `docs/k
   empty on the empty page, exactly the stand-in word on the version) is a token slot, no difference: the script fills it
   in the live page, where its value is still the file's. A wide region (the whole wrapper) still works but replaces the
   theme's menus with copies. In the live page the script finds the region level by level, pairing the file's elements
-  with the page's of the same name by their order (by name and attributes where another script put one of that name
-  in), never guessing: the Mac's rule is about the files, this is the script's alone. It keeps an `id` a script gave the
-  region (WordPress's skip link target before 7.0). "Show more results" is a small page whose head carries the button's
-  own styles, added to the page as a version's are.
-  The probe stands two posts in for results, the newest whose result can be shown, so it judges the theme, not a post.
+  with the page's of the same name by their order (by name and attributes where another script put one of that name in),
+  never guessing: the Mac's rule is about the files, this is the script's alone. It keeps an `id` a script gave the
+  region or an element in it (WordPress's skip link target before 7.0), on the version's element at the same place. A
+  numbered id (WordPress's one counter for a request: a Search block's `for` and `id`) is no difference either. "Show
+  more results" is a small page whose head carries the button's own styles, added to the page as a version's are. The
+  probe stands two posts in for results, the newest whose result can be shown, so it judges the theme, not a post.
 - **What can go wrong.** A theme that can't be read (a warning, no search). A page or route of WordPress's own at
   `/search/` (an error: rename it). A post whose result holds what can't be shown safely: the block holding it is
   dropped (an embed shows as its address) and the post is still found; it is left out, with a warning naming it, only

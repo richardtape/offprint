@@ -1097,8 +1097,11 @@ insert holds no script, event handler, frame, `meta` (but microdata's: an `itemp
 `referrerpolicy` attribute, or form but a search form to `/search/`. A search box outside the results that holds the
 words in a version (a header's or a footer's) is no difference: an attribute among `value`, `placeholder`, `title`,
 `alt` and `aria-label` that the empty page leaves empty (or doesn't have) and the version fills with exactly the
-stand-in word is a token slot, which the script fills in the page itself, so it doesn't widen the region. Any other
-difference does. Search is then on, and the export is told (`--search=on`, and `CHECK_SITE_SEARCH=on` for the checks).
+stand-in word is a token slot, which the script fills in the page itself, so it doesn't widen the region. Nor does a
+numbered id: an `id`, `for`, `aria-labelledby`, `aria-describedby` or `aria-controls` that differs only in the number at
+its end (a list's token by token), as WordPress's one counter for a request numbers a Search block's label and box
+further on in a results page; the page keeps its own. Any other difference does. Search is then on, and the export is
+told (`--search=on`, and `CHECK_SITE_SEARCH=on` for the checks).
 
 When it isn't readable, search is **off**: the publish carries on, says "Warning: search is off: REASON. Search boxes
 show the home page, as before. See docs/known-limitations.md.", and the export makes none of search's files and rewrites
@@ -1160,8 +1163,9 @@ results, finds that part in the live page (level by level, pairing the file's el
 by their order, so a class a script added on the way changes nothing; where a script put in an element of that name,
 such as WordPress's skip link before 7.0 or a cookie banner, by their name and attributes, when those still pair one to
 one; when it can't tell which element is the file's, or a script changed the part's own attributes, it leaves the page
-as it is), and replaces it with the version's markup (keeping an `id` a script gave the part, such as the target of
-WordPress's skip link before 7.0, and nothing else of it), imported node by node (never `innerHTML`; a `noscript`'s
+as it is), and replaces it with the version's markup (keeping an `id` a script gave the part or an element in it, such
+as the target of WordPress's skip link before 7.0, on the version's element at the same place when that is of the same
+name and has no id of its own, and nothing else of the page's), imported node by node (never `innerHTML`; a `noscript`'s
 content is not imported), with each stand-in result replaced by the real results' markup, the words as text only (into
 text nodes and into the attribute values `value`, `placeholder`, `title`, `alt` and `aria-label` that held the stand-in
 word exactly; outside the part, into a token slot, only where the page's own attribute is still as its file has it;
@@ -1226,26 +1230,26 @@ and PHP 8.4 or newer (as the checks do), and exits 0 only when no check failed.
 | Twenty Twenty-Five (`twentytwentyfive`) | 1.6 | 7.2 | 9 December 2026 | search on, 50 ok, 0 FAIL | `main.wp-block-group` (the page's main) |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group.alignfull` |
 | Twenty Twenty-Three (`twentytwentythree`) | 1.8 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group` |
-| Twenty Twenty-One (`twentytwentyone`) | 2.9 | 7.2 | 9 December 2026 | search on, 50 ok, 0 FAIL | `div.site#page`: the whole wrapper, header and footer included (the footer's Search block: its box's words are a token slot now, but its label's `for` differs, a number WordPress counts up through the page) |
+| Twenty Twenty-One (`twentytwentyone`) | 2.9 | 7.2 | 9 December 2026 | search on, 50 ok, 0 FAIL | `main.site-main#main` (the page's main: the footer's Search block outside it, its box's words a token slot, its label's `for` and box's `id` numbered ids) |
 | Twenty Twenty (`twentytwenty`) | 3.3 | 7.2 | 8 December 2026 | search off: the part of the page that changes holds a script element; 6 ok, 0 FAIL | none |
 | Astra (`astra`) | 4.14.4 | 7.2 | 9 December 2026 | search on, 48 ok, 0 FAIL | `div.content-area.primary#primary`, holding a `nav` |
 | GeneratePress (`generatepress`) | 3.6.1 | 7.2 | 9 December 2026 | search on, 48 ok, 0 FAIL | `div.site-content#content`, holding a `header` |
 | Kadence (`kadence`) | 1.6.0.2 | 7.2 | 8 December 2026 | search off: the results are in two places on the page for a search with results; 6 ok, 0 FAIL | none |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.7 | 9 December 2026 | search on, 49 ok, 1 FAIL, with core's skip link put in first: after a search the skip link's target is gone (the `main` core's script gave the id is inside the wide region) | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included (a group's layout class, numbered before 6.8, and the heading differ) |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.7 | 9 December 2026 | search on, 50 ok, 0 FAIL, with core's skip link put in first (its target, a `main` inside the region, keeps its id) | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included (a group's layout class, numbered before 6.8, and the heading differ) |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.4 | 8 December 2026 | search off: Search needs WordPress 6.5 or newer.; 9 ok, 0 FAIL | none |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.5 | 9 December 2026 | search on, 49 ok, 1 FAIL, with core's skip link put in first: after a search the skip link's target is gone, as on 6.7 | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included (as on 6.7) |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.5 | 9 December 2026 | search on, 50 ok, 0 FAIL, with core's skip link put in first (its target keeps its id, as on 6.7) | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included (as on 6.7) |
 | Twenty Twenty-Five (`twentytwentyfive`) | 1.6 | 6.9 | 9 December 2026 | search on, 48 ok, 0 FAIL, with core's skip link put in first (and the id it gives the page's main) | `main.wp-block-group` (the page's main) |
 
 What was run: each theme above on the WordPress the throwaway's image installed that day (7.2), `twentytwentyfour` on
 6.7, 6.5 and 6.4, and `twentytwentyfive` on 6.9; nothing on 6.6, 6.8, 7.0 or 7.1.x. The runs of 9 December were after
 the script learned to find its region in a page another script changed (before 7.0, core's skip link goes in before the
 wrapper, and without that a search on these would have shown the empty page); the rest are of 8 December, before it.
-Twenty Twenty-Five and Twenty Twenty-One on 7.2 and Twenty Twenty-Four on 6.7 and 6.5 were run again on 9 December,
-after the token slots, the button's own styles and the skip link's id (50 checks from then on: the button's styles and
-the skip link's target were added); the other rows of 9 December are from before those, with 48 checks. A theme shows
-its version as installed from wordpress.org that day. Only a block theme's or a classic theme's default search page was
-tried, with core's blocks, and one site of plain posts: no plugin changes the page, and a theme's own search-page
-template edited in the site editor was not tried.
+Twenty Twenty-Five and Twenty Twenty-One on 7.2 and Twenty Twenty-Four on 6.7 and 6.5 were run again on 9 December, last
+after numbered ids and the ids carried inside a wide region, after the token slots, the button's own styles and the skip
+link's id (50 checks from then on: the button's styles and the skip link's target were added); the other rows of 9
+December are from before those, with 48 checks. A theme shows its version as installed from wordpress.org that day. Only
+a block theme's or a classic theme's default search page was tried, with core's blocks, and one site of plain posts: no
+plugin changes the page, and a theme's own search-page template edited in the site editor was not tried.
 
 What the runs found:
 
@@ -1256,19 +1260,16 @@ What the runs found:
   answers 500: the search page's own readings fail closed (and with search off no form is pointed at `/search/`, so a
   search form goes on sending to the home page, as before search), and a forms plugin's form tag is not printed (the
   forms contract's rule for a form it can't read: its description still prints, so `bin/check-site` refuses a page that
-  has one, and the form has to be left off it).
-- **A wide region.** On Twenty Twenty-One and, on WordPress 6.5 and 6.7, Twenty Twenty-Four, the region is the site's
-  whole wrapper, so a swap replaces the theme's menus, header and footer with the shell's copies (the shell's are the
-  page's own, with the words in them: they look the same, but a script a theme attached to them is lost: Twenty
-  Twenty-One's menu toggle no longer opens after a search). A search box outside the results that holds the words is a
-  token slot and no longer widens it, but on both something else differs outside the results: on Twenty Twenty-One the
-  footer's Search block's label (`for`, and its box's `id`), a number WordPress counts up through the page, which a
-  results page reaches further on; on Twenty Twenty-Four on 6.7, a group's layout class (before 6.8 WordPress numbers
-  those through the page too) and the heading, the same on 6.5. Twenty Twenty-Four on 7.2 has the narrow region
-  (`main`). On 6.5 and 6.7 the skip link's target, the `main` core's script gives an id, is inside that wide region, so
-  after a search the link points at nothing (each run's one FAIL). Astra's region holds a `nav` and GeneratePress's a
-  `header`: that these are not the site's own menu, which stays outside the region, was read by hand from the exported
-  pages, not checked by the run.
+  has one, and the form has to be left off it). - **A wide region.** On Twenty Twenty-Four on WordPress 6.5 and 6.7 the
+  region is the site's whole wrapper, so a swap replaces the theme's menus, header and footer with the shell's copies
+  (the shell's are the page's own, with the words in them: they look the same, but a script a theme attached to them is
+  lost). What makes it wide is outside the results: a group's layout class (before 6.8 WordPress numbers those through
+  the page) and the heading. Core's skip link target, the `main` its script gives an id, is inside that region, and
+  keeps its id after a search (the id goes to the version's `main`). Twenty Twenty-Four on 7.2 has the narrow region
+  (`main`). Twenty Twenty-One's region was the whole wrapper too, until 9 December: its footer's Search block holds the
+  words in its box and numbers its label's `for` and box's `id` with WordPress's one counter for the request, which a
+  results page reaches further on; the box is a token slot and the pair numbered ids now, and its region is its `main`,
+  so its menus stay the page's own.
 - **Style text.** A shell's style elements differ from the page's, but not in layout class names (the names
   `wp-container-...-is-layout-N` didn't differ in any theme run): the shell has between one and eight style elements
   more than the page, the block styles of what the results use (post title, post content, featured image, and so on),

@@ -1188,7 +1188,13 @@ embed without its frame in its result; only same-origin fetches. Not seen: a bro
 line for it is in the page's source); Twenty Twenty-One's menus after a search (the throwaway had no menu); Astra and
 GeneratePress in a browser; a WordPress before 7.0 in a browser. It has not been used on a real site.
 
-Checked again after the fix: (to be filled)
+Checked again on 9 December 2026, after the fixes, the same way on fresh exports: Twenty Twenty-Five on WordPress 7.2
+and on 6.9 (where core's script puts the skip link first in the page), and Twenty Twenty-One on 7.2 with a menu in its
+header. Seen: results on 6.9 with the skip link in place, and the skip link still reaching its target after a search;
+"Show more results" centred under the results in all three, paging to the end; Twenty Twenty-One's mobile menu button
+still opening the menu after a search, and its footer search box holding the words; the count in the singular and the
+plural; an old `/?s=` address forwarded; a search for markup shown as text only. Still not seen: a browser with
+JavaScript turned off; Astra or GeneratePress in a browser; WordPress 6.5 to 6.8 in a browser.
 
 ## Search under themes and WordPress versions
 

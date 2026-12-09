@@ -366,7 +366,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 970; needs Docker; not in CI
+bash tests/e2e.sh                           # 971; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
                                             # or the other suites that use its project
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,

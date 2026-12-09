@@ -471,14 +471,15 @@ final class Search
      * template_redirect, for /search/more.html: the button search's script adds under the results while more remain,
      * rendered by WordPress from a Button block the plugin writes (a button element, not a link: it adds the next results
      * where it is), with the plugin's words, translatable. The one block the plugin writes (design decision 4): a block
-     * theme styles it as its own buttons. A fragment, not a page: the script takes the button from it, and the search
+     * theme styles it as its own buttons. The Buttons block carries WordPress's own centring (its layout attribute), so the
+     * button sits centred under the results on any theme. A fragment, not a page: the script takes the button from it, and the search
      * page it goes into has the theme's styles. Then the request ends.
      */
     public static function print_more(): void
     {
         $label = esc_html__('Show more results', 'offprint');
         $html = do_blocks(
-            '<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button {"tagName":"button"} -->'
+            '<!-- wp:buttons {"layout":{"type":"flex","justifyContent":"center"}} --><div class="wp-block-buttons"><!-- wp:button {"tagName":"button"} -->'
             . '<div class="wp-block-button"><button type="button" class="wp-block-button__link wp-element-button">' . $label . '</button></div>'
             . '<!-- /wp:button --></div><!-- /wp:buttons -->'
         );

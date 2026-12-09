@@ -108,7 +108,8 @@ posts above applies to it too. How it works and what it makes is in [docs/refere
   for, a plural form the theme doesn't have may show. A theme that prints the count or the visitor's words inside a
   longer attribute value (an `aria-label` such as "N results") shows a stand-in there.
 - **Results come as many at a time as Settings, Reading says**, then a "Show more results" button (a core Button
-  block; a classic theme may not style it).
+  block, centred under the results by WordPress's own layout; a classic theme may not style it, or may show it
+  differently if it doesn't load the block styles).
 - **On some themes the part of the page that changes is wider than the results.** Twenty Twenty-One (and Twenty
   Twenty-Four on WordPress 6.7) swap the whole page wrapper, header and footer included, so their menus are replaced by
   the search page's own copy of them, and a menu that relies on a script may not open after a search. What to do: see the

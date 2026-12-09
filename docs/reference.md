@@ -1114,7 +1114,7 @@ With search on, under `/search/` (every file written once, as WordPress answered
 | `index.json` | The index: for each exported, searchable post, its address, title, excerpt, content (as its page shows them, as text), date and batch; the plural table, stop words and page size. Public. |
 | `shell/none.html`, `shell/form-K.html`, `shell/count-N.html` | The page as the theme prints it for no results and for results, one for each plural form of the site's language. |
 | `batch/N.html` | The results of twenty posts each, newest first, as the theme prints one result, marked. |
-| `more.html` | The "Show more results" button (a core Button block). |
+| `more.html` | The "Show more results" button (a core Button block in a Buttons block that WordPress's own layout centres under the results). |
 
 and, in the plugin's copy, `search/main.js`, `match.js`, `region.js` (the shared rule for the changing part of the
 page) and `forward.js` (on the home page only: an old `/?s=WORDS` address is sent to `/search/?s=WORDS`). The four are

@@ -1215,6 +1215,7 @@ check "search export: an excerpt of its own, as its page shows it" equals "$(se_
 check "search export: the button: a core Button block, rendered by WordPress, a button with the plugin's words" \
   grep -qF '<button type="button" class="wp-block-button__link wp-element-button">Show more results</button>' "$SE/search/more.html"
 check "search export: ... in the Buttons block"           grep -q 'class="wp-block-buttons' "$SE/search/more.html"
+check "search export: ... centred, by WordPress's own layout class" grep -q 'class="wp-block-buttons[^"]*is-content-justification-center' "$SE/search/more.html"
 check "search export: no file says $LOCAL"              never_says "$SE" "$LOCAL_RE"
 # A result never carries what the checks refuse.
 SE_INSERTED=$(se_inserted "$SE")

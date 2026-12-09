@@ -374,3 +374,19 @@ test("the exclusion check's whitespace is PCRE's \\s without /u: ASCII only, so 
   ]);
   assert.deepStrictEqual(ids(index2, 'baz foo -bar'), [2, 1]);
 });
+
+test('a tab or a vertical tab before the dash is whitespace to PCRE too', () => {
+  // 'baz foo<TAB>-qux': a tab splits terms, so qux is excluded, and the search has an exclusion: no phrase rank.
+  const index = idx([
+    post(1, 'baz foo', '', '', '2020-01-01T00:00:00'),
+    post(2, 'baz and foo', '', '', '2021-01-01T00:00:00'),
+  ]);
+  assert.deepStrictEqual(ids(index, 'baz foo\t-qux'), [2, 1]);
+  // A vertical tab is PCRE whitespace but no splitter: the phrase is whole, found in no title, because \v-bar is an
+  // exclusion mark (so the phrase rank, which would put post 1 first, is not asked for).
+  const index2 = idx([
+    post(1, 'baz foo\v-bar', '', '', '2020-01-01T00:00:00'),
+    post(2, 'baz and foo\v-bar', '', '', '2021-01-01T00:00:00'),
+  ]);
+  assert.deepStrictEqual(ids(index2, 'baz foo\v-bar'), [2, 1]);
+});

@@ -1,17 +1,17 @@
-quokka
-QUOKKA
-quokka wombat
-"quokka wombat"
-wombat quokka
-numbat -sleeps
-quokka wombat numbat dingo bilby kookaburra emu wallaby koala echidna
-the numbat
-the
-creme brulee
-CRÈME
-kookaburra
-bilby
-snake_case
+quokka	finds
+QUOKKA	finds
+quokka wombat	finds
+"quokka wombat"	finds
+wombat quokka	finds
+numbat -sleeps	finds
+quokka wombat numbat dingo bilby kookaburra emu wallaby koala echidna	finds
+the numbat	finds
+the	finds
+creme brulee	finds
+CRÈME	finds
+kookaburra	finds
+bilby	finds
+snake_case	finds
 snake%case
-100%
+100%	finds
 nosuchwordanywhere

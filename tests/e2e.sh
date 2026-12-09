@@ -2447,10 +2447,15 @@ SC_INDEX_IDS=" $(se_ids "$SE") "
 SC_WORDS="$TOOL/tests/fixtures/search-words.txt"
 SC_LINE=0
 SC_TOTAL_FOUND=0
-while IFS= read -r -u 3 SC_S; do
+while IFS= read -r -u 3 SC_LINE_TEXT; do
+  # A line is the words, and (after a tab) "finds" when the search must find something: a post that failed to be made, or
+  # a search that returns nothing on both sides, would otherwise pass as "the same".
+  SC_S=${SC_LINE_TEXT%%$'\t'*}
+  SC_NEED=""; case $SC_LINE_TEXT in *$'\t'*) SC_NEED=${SC_LINE_TEXT#*$'\t'} ;; esac
   SC_LINE=$((SC_LINE + 1))
   SC_B64=$(printf '%s' "$SC_S" | base64 | tr -d '\n')
-  SC_WP=$(wp eval 'echo implode(" ", (new WP_Query(array("s" => wp_slash(base64_decode("'"$SC_B64"'")), "post_type" => "any", "post_status" => "publish", "posts_per_page" => -1, "fields" => "ids", "no_found_rows" => true)))->posts);' 2>&1)
+  # The words reach PHP in the environment (getenv), never in its source.
+  SC_WP=$(dc exec -T -u www-data -e OFFPRINT_SC_WORDS="$SC_B64" wordpress wp eval 'echo implode(" ", (new WP_Query(array("s" => wp_slash(base64_decode(getenv("OFFPRINT_SC_WORDS"))), "post_type" => "any", "post_status" => "publish", "posts_per_page" => -1, "fields" => "ids", "no_found_rows" => true)))->posts);' 2>&1)
   SC_OURS=$(node "$TOOL/tests/search-compare.mjs" "$SE/search/index.json" "$SC_S")
   # Every id WordPress finds is in the index (these posts are all exported, none has a password, none is an attachment).
   SC_MISSING=""; SC_KEPT=""
@@ -2459,14 +2464,15 @@ while IFS= read -r -u 3 SC_S; do
   done
   SC_KEPT=${SC_KEPT# }
   check "search compare: [$SC_S] every id WordPress finds is in the index (missing:${SC_MISSING:- none})" equals "$SC_MISSING" ""
-  SC_DATES=""; for id in $SC_KEPT; do SC_DATES="$SC_DATES
-$(se_post "$SE" "$id" date)"; done
-  SC_TIED=$(printf '%s\n' "$SC_DATES" | grep -v '^$' | sort | uniq -d | head -1)
-  if [ -n "$SC_TIED" ]; then
-    check "search compare: [$SC_S] the same set as WordPress (two results share a date: WordPress's order is MySQL's)" \
-      equals "$(printf '%s\n' $SC_OURS | sort -n | paste -sd' ' -)" "$(printf '%s\n' $SC_KEPT | sort -n | paste -sd' ' -)"
-  else
-    check "search compare: [$SC_S] the same ids, in WordPress's order (WordPress: ${SC_KEPT:-none}; static: ${SC_OURS:-none})" equals "$SC_OURS" "$SC_KEPT"
+  # WordPress orders results by relevance group, then date, and leaves ties to MySQL: so each run of results that share
+  # a date is compared as a set, and the runs themselves in order (a signature: date, then that run's ids sorted).
+  sc_runs() { local id d prev="" run="" out=""; for id in $1; do d=$(se_post "$SE" "$id" date)
+      if [ "$d" = "$prev" ]; then run="$run $id"; else out="$out|$prev:$(printf '%s\n' $run | sort -n | paste -sd' ' -)"; prev=$d; run=$id; fi
+    done; printf '%s|%s:%s' "$out" "$prev" "$(printf '%s\n' $run | sort -n | paste -sd' ' -)"; }
+  check "search compare: [$SC_S] the same ids, in WordPress's order, results of one date as a set (WordPress: ${SC_KEPT:-none}; static: ${SC_OURS:-none})" \
+    equals "$(sc_runs "$SC_OURS")" "$(sc_runs "$SC_KEPT")"
+  if [ -n "$SC_NEED" ]; then
+    check "search compare: [$SC_S] finds something, in WordPress and in the static search" sh -c '[ -n "$1" ] && [ -n "$2" ]' _ "$SC_KEPT" "$SC_OURS"
   fi
   SC_TOTAL_FOUND=$((SC_TOTAL_FOUND + $(printf '%s\n' $SC_KEPT | grep -c .)))
 done 3< "$SC_WORDS"

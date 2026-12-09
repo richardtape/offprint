@@ -139,6 +139,48 @@ const label = ( el ) => {
 // The element at PATH (element-child indexes) from EL.
 const walkTo = ( el, at ) => at.reduce( ( e, i ) => e.childNodes.filter( ( c ) => c.nodeType === 1 )[ i ], el );
 
+// The first difference between two nodes, in words (an element's label, and what of it differs), or null when none.
+function firstDiff( a, b ) {
+	const stack = [ [ a, b ] ];
+	while ( stack.length > 0 ) {
+		const [ x, y ] = stack.pop();
+		if ( x.nodeType !== y.nodeType ) {
+			return `a node of another kind under ${ x.parentNode ? label( x.parentNode ) : '?' }`;
+		}
+		if ( x.nodeType !== 1 ) {
+			if ( x.data !== y.data ) {
+				return `text under ${ label( x.parentNode ) }`;
+			}
+			continue;
+		}
+		if ( x.localName !== y.localName || x.namespaceURI !== y.namespaceURI ) {
+			return `${ label( x ) } is ${ label( y ) } in the shell`;
+		}
+		const ax = new Map( x.attributes.map( ( t ) => [ t.name, t.value ] ) );
+		const ay = new Map( y.attributes.map( ( t ) => [ t.name, t.value ] ) );
+		// (a token slot is no difference: region.js's rule)
+		const slot = ( n ) => [ 'value', 'placeholder', 'title', 'alt', 'aria-label' ].includes( n ) && ay.get( n ) === index.token && ( ax.get( n ) ?? '' ) === '';
+		const names = [ ...new Set( [ ...ax.keys(), ...ay.keys() ] ) ].filter( ( n ) => ax.get( n ) !== ay.get( n ) && ! slot( n ) );
+		if ( names.length > 0 ) {
+			return `${ label( x ) }: attribute ${ names.map( ( n ) => `${ n }${ ay.get( n ) === index.token ? ' (the words in the shell; page: ' + JSON.stringify( ax.get( n ) ?? null ) + ')' : '' }` ).join( ', ' ) }`;
+		}
+		if ( x.childNodes.length !== y.childNodes.length ) {
+			return `${ label( x ) }: ${ x.childNodes.length } children, ${ y.childNodes.length } in the shell`;
+		}
+		for ( let i = x.childNodes.length - 1; i >= 0; i-- ) {
+			stack.push( [ x.childNodes[ i ], y.childNodes[ i ] ] );
+		}
+	}
+	return null;
+}
+// What differs under each child of a region (PAGE, SHELL its element in each), or that their numbers differ.
+function whyWide( page, shell ) {
+	if ( page.childNodes.length !== shell.childNodes.length ) {
+		return [ `${ page.childNodes.length } children, ${ shell.childNodes.length } in the shell` ];
+	}
+	return page.childNodes.map( ( c, i ) => firstDiff( c, shell.childNodes[ i ] ) ).filter( ( d ) => d !== null );
+}
+
 // --- the region, and the style text of a shell against the page's --------------------------------------------------------
 const shellFile = ( name ) => decoded( path.join( ROOT, 'shell', `${ name }.html` ) );
 const names = [ ...new Set( index.table ) ];
@@ -156,6 +198,9 @@ if ( resultsShell ) {
 		// The page's menus: is a navigation or header/footer element inside the region?
 		const holds = [ 'nav', 'header', 'footer' ].filter( ( t ) => el.querySelectorAll( t ).length > 0 );
 		note( `region holds: ${ holds.length ? holds.join( ', ' ) : 'no nav, header or footer' }` );
+		// why the region is as wide as it is: the first thing that differs under each child of it that differs (a
+		// region is the element whose children differ in more than one place, or in their number)
+		note( `region is this wide because of: ${ whyWide( region.page, region.shell ).join( '; ' ) }` );
 		// where the theme prints the words outside the region (a search box's value): the script puts them there
 		note( `token slots outside the region: ${ slots.length ? slots.map( ( s ) => `${ s.name } of ${ label( walkTo( page.body, s.path ) ) }` ).join( ', ' ) : 'none' }` );
 	}

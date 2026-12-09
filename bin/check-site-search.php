@@ -21,20 +21,20 @@
 //      names and the export lacks breaks a search; one it doesn't name was put there by something else.
 //   2. The index is in its shape (lib/search.php's offprint_search_index_problems: its keys, the table that sends a
 //      count to a shell, each post's place in its batch), at most 20 MiB (the script reads no more), and each post's
-//      url is a page the export has (a folder's index.html, or a page saved as a file of its own: R24).
+//      url is a page the export has (a folder's index.html, or a page saved as a file of its own: its address as the export saved it).
 //   3. The search page and its versions can be read as search needs (offprint_search_shells_problem: the part of each
 //      version that differs from the empty page, its results marked and in one place, the same in a browser that runs
 //      scripts and one that doesn't), and that part, which the script inserts, holds nothing an inserted part may not
-//      (a script element, an event handler, a frame, a form but a search form to /search/, ...: R25, R33).
+//      (a script element, an event handler, a frame, a form but a search form to /search/, ...: held to the inserted-part rules, in both readings).
 //   4. Each batch holds, for each post the index puts in it, exactly one result marked with that post's id, and no
 //      other mark, none inside another; and each such result holds nothing an inserted part may not. Asked of both
-//      readings (R33: the no-script reading is the tree the script's DOMParser builds, a noscript's content markup).
+//      readings (the no-script reading is the tree the script's DOMParser builds, a noscript's content markup).
 //      The script takes a result by its mark: a second one with the same id, or one the index doesn't name, is a piece
 //      no check here held to what it may hold.
 //   5. The button (more.html, the first element of its body, which the script inserts) holds nothing an inserted part
 //      may not: its whole body is held so, in both readings.
 //   6. No form on a page of the export sends the words to the home page (by GET, with a field named s, by its own
-//      address or a button's): with search on, every search form is pointed at /search/ (R29), and one the rewrite
+//      address or a button's): with search on, every search form is pointed at /search/, and one the rewrite
 //      missed would show the home page. (A feed's forms are a post's content as WordPress wrote it, never rewritten:
 //      a feed reader that sends one to the home page is forwarded to /search/ there, by forward.js.)
 // With "off": no search/ folder at all (in any letter case), and no form or button on a page that sends to /search/: a
@@ -43,7 +43,7 @@
 //   7. The scripts, where the export has them (wp-content/mu-plugins/offprint/search/), are the tool's own, byte for
 //      byte (served from the plugin copy WordPress can write), and that folder holds nothing else; with "on" it has all
 //      four. With another script, a search would run whatever it said.
-//   8. Only search's own pages load main.js (search/index.html, and the versions and batches the index names: R14),
+//   8. Only search's own pages load main.js (search/index.html, and the versions and batches the index names: the script tag is identical in each),
 //      only the home page (index.html) loads forward.js, and no page loads match.js or region.js (main.js imports
 //      them); with "off", no page loads any of them. A script element of any namespace whose src (or an svg one's
 //      href) is one of them, on this site, however the address is written (relative, percent-encoded, in other
@@ -325,7 +325,7 @@ if ( ! $on ) {
 		$pages = array();
 		foreach ( array_keys( $files ) as $rel ) {
 			if ( str_starts_with( $rel, 'search/' ) || ! str_ends_with( strtolower( $rel ), '.html' ) ) { continue; }
-			// (R24: a folder's index.html is the folder's address; any other page is its own file's)
+			// (a folder's index.html is the folder's address; any other page is its own file's)
 			$pages[] = 'index.html' === $rel ? '/' : ( str_ends_with( $rel, '/index.html' ) ? '/' . substr( $rel, 0, -strlen( 'index.html' ) ) : "/$rel" );
 		}
 		$problems = offprint_search_index_problems( $json, $pages, MAX_INDEX );
@@ -357,7 +357,7 @@ if ( ! $on ) {
 		}
 	}
 	if ( null !== $index && ! is_link( $s ) ) {
-		// 3: the search page and its versions, as the probe's are read (R25 and R33 there).
+		// 3: the search page and its versions, as the probe's are read (held to the inserted-part rules, in both readings).
 		$why = offprint_search_shells_problem( $s, $index['token'], $index['table'] );
 		if ( '' !== $why ) { $found[ "search/: the search page and its versions can't be read as search needs them: $why." ] = true; }
 		// 4: each batch.

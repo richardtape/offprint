@@ -1250,7 +1250,7 @@ warns() {  # description, expected text on stderr: the check passes, with that w
 export CHECK_SITE_SEARCH=on
 ss_site; passes "search on: an export with search, every file as search's script trusts it to be"
 ss_site; mkdir -p "$site/2026"; echo '<p>Note</p>' > "$site/2026/note.html"; ss_edit search/index.json '"url":"/"' '"url":"/2026/note.html"'
-passes "search on: a post whose page is saved as a file of its own (R24)"
+passes "search on: a post whose page is saved as a file of its own"
 newsite; fails "search on: an export with no search files" "search/index.json: is not in the export as a file, and search needs it."
 ss_site; ss_drop search/shell/form-1.html; fails "search on: a version of the search page the index names is missing" "search/shell/form-1.html: is not in the export as a file, and search needs it."
 ss_site; ss_drop search/batch/1.html; fails "search on: a batch is missing" "search/batch/1.html: is not in the export as a file, and search needs it."
@@ -1262,12 +1262,12 @@ ss_site; ss_edit search/index.json '"batch":1}]' '"batch":2}]'; fails "search on
 ss_site; ss_edit search/index.json '"v":1' '"v":2'; fails "search on: an index of another shape" "search/index.json: v is not 1."
 ss_site; php -r 'echo "{\"v\":1,\"pad\":\"", str_repeat("x", 20971520), "\"}";' > "$site/search/index.json"
 fails "search on: an index over 20 MiB, which the script won't read" "search/index.json: the index is 20971521 bytes, over the 20971520 allowed."
-# The search page and its versions, as the probe's are read (lib/search.php), and what their part holds (R25, R33).
+# The search page and its versions, as the probe's are read (lib/search.php), and what their part holds.
 ss_site; ss_edit search/shell/form-1.html ' offprint-search-result-12' ''; fails "search on: a version whose result has no id" "search/: the search page and its versions can't be read as search needs them: the search page for a search with results has a result whose mark has no whole id"
 ss_site; ss_edit search/shell/form-1.html '<h2><a href="/post-12/">' '<img src="/i.png" onerror="x()"><h2><a href="/post-12/">'
-fails "search on: a version whose part holds an event handler (R25)" "the part of the page that changes holds what search can't put on a page (an attribute named onerror)"
+fails "search on: a version whose part holds an event handler" "the part of the page that changes holds what search can't put on a page (an attribute named onerror)"
 ss_site; ss_edit search/shell/count-1.html '<h2><a href="/post-12/">' '<noscript><iframe src="/v/"></iframe></noscript><h2><a href="/post-12/">'
-fails "search on: ... an iframe a noscript holds, which the script's DOMParser makes an element (R33)" "the part of the page that changes holds what search can't put on a page (an iframe element)"
+fails "search on: ... an iframe a noscript holds, which the script's DOMParser makes an element" "the part of the page that changes holds what search can't put on a page (an iframe element)"
 ss_site; ss_edit search/shell/none.html '<body class="search search-no-results">' '<frameset><frame src="/a/"></frameset><body>'
 fails "search on: a version that is a frameset (N1: no region of one)" "has no body (a frameset?)"
 # The batches: each post the index puts in one, once, marked, and nothing else marked; each piece as an inserted part.
@@ -1284,7 +1284,7 @@ fails "search on: a batch with one result inside another" "search/batch/1.html: 
 ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<h2><a href="/hello/" onclick="x()">Hello</a></h2>'
 fails "search on: a batch's piece with an event handler" "search/batch/1.html: the result of post 12 holds what search can't put on a page: an attribute named onclick."
 ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<noscript><img src="/i.png" onerror="x()"></noscript><h2><a href="/hello/">Hello</a></h2>'
-fails "search on: ... one in a noscript, an element in the no-script reading (R33)" "the result of post 12 holds what search can't put on a page: an attribute named onerror."
+fails "search on: ... one in a noscript, an element in the no-script reading" "the result of post 12 holds what search can't put on a page: an attribute named onerror."
 ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<form method="post" action="/c/"><input name="s"></form>'
 fails "search on: a batch's piece with a form that posts" "the result of post 12 holds what search can't put on a page: a form that does not send s by GET to /search/."
 ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<form action="/search/"><input name="s"><button formmethod="post">Go</button></form>'
@@ -1302,7 +1302,7 @@ ss_site; echo '<script>x()</script>' >> "$site/search/more.html"; fails "search 
 ss_site; echo '// more' >> "$site/$SS_JS/main.js"; fails "search on: main.js changed" "$SS_JS/main.js: is not this Offprint's own script (plugin/offprint/search/main.js), byte for byte"
 ss_site; ss_drop "$SS_JS/region.js"; fails "search on: region.js missing" "$SS_JS/region.js: is not in the export, and search needs it."
 ss_site; echo x > "$site/$SS_JS/extra.js"; fails "search on: another file beside the four" "$SS_JS/extra.js: is none of search's four scripts, in the folder that holds them."
-# Who loads them: main.js only search's own pages, forward.js only the home page, the other two none (R14).
+# Who loads them: main.js only search's own pages, forward.js only the home page, the other two none.
 ss_load() { printf '<html><body><p>Hello</p>%s</body></html>\n' "$1" > "$site/${2:-hello/index.html}"; }
 ss_site; ss_load '<script type="module" src="https://www.example.com/wp-content/mu-plugins/offprint/search/main.js"></script>'
 fails "search on: main.js loaded by another page" "hello/index.html: loads search's script main.js, which only the search page, its versions and its batches may load."
@@ -1320,7 +1320,7 @@ ss_site; ss_load '<script type="module" src="/wp-content/mu-plugins/offprint/sea
 fails "search on: match.js loaded by a page" "hello/index.html: loads search's script match.js, which only main.js may load (it imports it)."
 ss_site; ss_load '<script type="module" src="https://other.example.com/wp-content/mu-plugins/offprint/search/main.js"></script>'
 passes "search on: another site's main.js is not this site's"
-# A search form the rewrite missed (R29).
+# A search form the rewrite missed.
 ss_site; ss_load '<form role="search" method="get" action="/"><input name="s"></form>'
 fails "search on: a search form still sending the words to the home page" "hello/index.html: has a search form that still sends the words to the home page (by GET, with a field named s)"
 ss_site; ss_load '<form action="https://www.example.com/index.html"><input name="s"></form>'
@@ -1341,7 +1341,7 @@ warns "search on: an index over 2,000,000 bytes compressed" "warning: search/ind
 contains_err() { if printf '%s' "$err" | grep -qF -- "$2"; then ok "$1"; else bad "$1 (no '$2' in '$err')"; fi; }
 contains_err "search on: the warning says the limit" "bytes compressed, over 2000000: a visitor's first search downloads all of it"
 ss_site; run; if [ -z "$err" ]; then ok "search on: no warning for a small index"; else bad "search on: no warning for a small index ($err)"; fi
-# Fix round 1. R29 as a browser resolves a form's address: only a query or a fragment, or white space under a base, is
+# Fix round 1. Every search form pointed at /search/, as a browser resolves a form's address: only a query or a fragment, or white space under a base, is
 # the base's (or the page's) own path; a button's type is never trimmed (" button" is no type a browser knows: submit).
 ss_site; ss_load '<form action="?"><input name="s"></form>' index.html
 fails "search on: a search form on the home page whose address is only a query" "index.html: has a search form that still sends the words to the home page"
@@ -1383,7 +1383,7 @@ fails "search off: a button that sends to /search/" "hello.html: has a form or a
 newsite; echo '<form role="search" action="/"><input name="s"></form>' > "$site/hello.html"; passes "search off: a search form to the home page, as WordPress prints it"
 newsite; mkdir -p "$site/$SS_JS"; cp "$root/plugin/offprint/search/"*.js "$site/$SS_JS/"; passes "search off: the four scripts, unchanged, loaded by no page"
 newsite; mkdir -p "$site/$SS_JS"; echo 'alert(1)' > "$site/$SS_JS/forward.js"; fails "search off: a changed copy of one" "$SS_JS/forward.js: is not this Offprint's own script"
-# Untold (offprint check, test scripts: R8): on when the export has search/index.html, off when it hasn't.
+# Untold (offprint check, test scripts): on when the export has search/index.html, off when it hasn't.
 unset CHECK_SITE_SEARCH
 ss_site; passes "search untold: an export with search/index.html is held to search on, and passes"
 ss_site; ss_drop search/batch/1.html; fails "search untold: ... and refused as search on" "search/batch/1.html: is not in the export as a file, and search needs it."

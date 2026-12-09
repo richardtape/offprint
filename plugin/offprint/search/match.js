@@ -191,7 +191,7 @@ function rank(f, order) {
 
 /**
  * The ids of the posts a search finds, in WordPress's order.
- * @param {{posts: object[], stopwords?: string[]}} index  the index (Task 5's JSON)
+ * @param {{posts: object[], stopwords?: string[]}} index  the index (the export's JSON)
  * @param {string} words  what the visitor typed
  * @returns {number[]}
  */
@@ -222,7 +222,7 @@ export function search(index, words) {
     found.push({ post, key: rank(f, order) });
   }
 
-  // post_date DESC after the search order. The index's dates are WordPress's own "YYYY-MM-DDTHH:MM:SS" (R13), which sort
+  // post_date DESC after the search order. The index's dates are WordPress's own "YYYY-MM-DDTHH:MM:SS", which sort
   // as text. A tie after that is left to MySQL by WordPress; the plan's choice is the highest id first, so the order
   // is the same on every run and in every browser.
   found.sort((a, b) => {

@@ -17,14 +17,14 @@
 //     OFFPRINT_SEARCH_MAX_FILE).
 //   - A noscript's content is live only for a browser that runs no script; a DOMParser document (scripting disabled)
 //     holds it as elements. So nothing inside a noscript of a file it reads is copied as a style, found as a result or
-//     imported: every noscript is taken out of what is imported (R33).
+//     imported: every noscript is taken out of what is imported.
 //   - Every page it reads is parsed by the browser's DOMParser and imported (importNode), never written as markup. A
 //     DOMParser's document has scripting disabled, so a script element in it is marked already started when it is
 //     parsed, and a copy keeps that mark: no script from a shell or a batch runs (the HTML standard's "prepare the
 //     script element" and the script element's cloning steps). What a shell's region and a batch's results may hold
 //     at all is the Mac's to check before publishing (lib/search.php's offprint_search_inserted_problems).
 //   - It acts only at /search/ (or /search/index.html): every version of the page loads it too, identically, so they
-//     never differ there (R14), and it does nothing on them.
+//     never differ there, and it does nothing on them.
 //   - On any failure, before the page is touched, it stops and the page stays exactly as it was. Everything is read,
 //     parsed and built first; only then is the page changed, in one go.
 // No dependency. The two modules beside it are the tool's own, as this is.
@@ -37,7 +37,7 @@ const HTML = 'http://www.w3.org/1999/xhtml';
 const MARK = 'offprint-search-result';
 const INDEX_CAP = 20 * 1024 * 1024;
 const FILE_CAP = 8 * 1024 * 1024;
-// A shell's name, as the Mac checked the table (R12); it goes into a file's path, so it is matched first.
+// A shell's name, as the Mac checked the table; it goes into a file's path, so it is matched first.
 const SHELL = /^(?:none|form-(?:0|[1-9][0-9]{0,2})|count-[1-9][0-9]?)$/;
 const TOKEN = /^[0-9a-f]{24}$/;
 // A form's stand-in count: no site has that many posts, so it is never a real count.
@@ -80,7 +80,7 @@ function* elementsUnder(root, skip = () => false) {
   }
 }
 
-// NODE imported into the page with every noscript in it taken out (R33): what it holds would be live elements here. A
+// NODE imported into the page with every noscript in it taken out: what it holds would be live elements here. A
 // noscript itself is nothing to import: the search stops.
 function imported(node) {
   if (isNoscript(node)) throw new Error('a noscript');
@@ -95,7 +95,7 @@ function imported(node) {
 async function read(path, cap) {
   const url = new URL(path, location.origin);
   // Same-origin mode: a redirect to another origin is a network error, never a request there (the Fetch standard).
-  // No referrer: the page's address holds the words, and no request of the script's carries them (R32, R33).
+  // No referrer: the page's address holds the words, and no request of the script's carries them.
   const response = await fetch(url.href, { mode: 'same-origin', credentials: 'same-origin', referrerPolicy: 'no-referrer' });
   // A host may redirect (a .html file to its address without one), but never out of /search/ of this origin.
   const at = new URL(response.url || url.href);
@@ -134,7 +134,7 @@ async function page(path) {
   return { doc: new DOMParser().parseFromString(await read(path, FILE_CAP), 'text/html'), base: new URL(path, location.origin).href };
 }
 
-// The index, in the shape the Mac checked it is in (R12), or an error: what the script reads of it is what it needs.
+// The index, in the shape the Mac checked it is in, or an error: what the script reads of it is what it needs.
 function checked(ix) {
   const text = (v) => typeof v === 'string';
   const ok = !!ix && typeof ix === 'object' && !Array.isArray(ix) && ix.v === 1
@@ -281,7 +281,7 @@ async function start() {
   const found = search(index, words);
   const count = found.length;
   // The table names the shell for each count to 199; a count past it takes the form of 100 + its last two digits, as
-  // every plural rule does (R1).
+  // every plural rule does.
   const name = index.table[count < 200 ? count : 100 + (count % 100)];
   const swap = { token: index.token, words, numbers: [], sep: index.thousands };
   if (name.startsWith('form-')) {
@@ -290,7 +290,7 @@ async function start() {
     swap.numbers = [[group(n, swap.sep), group(count, swap.sep)], [String(n), String(count)]];
   }
 
-  // R7: the region is found between the page's own file, parsed afresh, and the shell; the live page (which the theme's
+  // the region is found by comparing the page's own file, parsed afresh, and the shell; the live page (which the theme's
   // scripts may have changed) must have the same element names along its path.
   const [own, shell] = await Promise.all([page('/search/'), page('/search/shell/' + name + '.html')]);
   const region = findRegion(own.doc, shell.doc);
@@ -341,7 +341,7 @@ async function start() {
   // The last result shown: each press puts the next ones right after it.
   let last = first.nodes.length > 0 ? first.nodes[first.nodes.length - 1] : null;
   if (region === null) {
-    // R15: a none shell the same as the page in its body: the body stays; any other shell always differs.
+    // a none shell the same as the page in its body: the body stays; any other shell always differs.
     if (name !== 'none' || count !== 0) throw new Error('no region');
     if (!isHtml(document.body, 'body')) throw new Error('no body');
   } else {
@@ -380,7 +380,7 @@ async function start() {
       const list = marks[0].parentNode;
       marks[0].before(...first.nodes);
       for (const m of marks) m.remove();
-      // R31: after the list when the results are its items (a div is no list item), else right after the last result.
+      // after the list when the results are its items (a div is no list item), else right after the last result.
       // A list that is the region itself has no parent yet: the button goes in beside it when it is swapped in.
       if (more && (isHtml(list, 'ul') || isHtml(list, 'ol'))) {
         if (list === fresh) besideRegion = true;
@@ -402,7 +402,7 @@ async function start() {
       else target.replaceWith(fresh);
     }
   }
-  // R10: the body's class (a checked file's value, which holds no word) and the title, the words in as text.
+  // the body's class (a checked file's value, which holds no word) and the title, the words in as text.
   const bodyClass = shell.doc.body.getAttribute('class');
   if (bodyClass === null) document.body.removeAttribute('class');
   else document.body.setAttribute('class', bodyClass);

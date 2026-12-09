@@ -241,7 +241,7 @@ function offprint_search_object( string $json ): ?array {
 }
 
 /**
- * The problems of the index's shape (R12), within $max_bytes. $exported is the export's page addresses (site-relative
+ * The problems of the index's shape, within $max_bytes. $exported is the export's page addresses (site-relative
  * paths). Each problem is one short line that names a key or a post's place, never a value (the index holds the site's
  * text). It stops a script from reading an index whose table sends a count to a shell that doesn't exist, whose posts
  * link to a page the site doesn't have, or whose batch isn't where the batches put it; and a huge or deep file from being
@@ -339,7 +339,7 @@ function offprint_search_posts_problems( mixed $posts, array $exported ): array 
 			}
 		}
 		$url = $post['url'];
-		// R24: the page as the export saved it, a folder's (ending /) or a file's (/2024/note.html); never another site's
+		// the page as the export saved it, a folder's (ending /) or a file's (/2024/note.html); never another site's
 		// (//host/), and never with a query, a fragment, a space or a control character, which no saved page's path has.
 		if ( ! is_string( $url ) || '/' !== substr( $url, 0, 1 ) || str_starts_with( $url, '//' ) || 1 === preg_match( '/[?#\x00-\x20\x7F]/', $url ) ) {
 			$p[] = "$at has a url that is not a site path starting with /";
@@ -555,10 +555,10 @@ function offprint_search_shell_reading( Dom\HTMLDocument $page, Dom\HTMLDocument
 }
 
 /**
- * R25: what the script would insert of a shell (its region, the theme's own markup of a search page, the stand-in
+ * what the script would insert of a shell (its region, the theme's own markup of a search page, the stand-in
  * results in it too) held to what an inserted part may not hold (offprint_search_inserted_problems): '' or one sentence
  * naming the first thing found. A theme whose own search page holds one makes search off, not a failed publish: the
- * theme is what can't be read, as a page with no region is. Asked of each reading the caller has (R33: the no-script
+ * theme is what can't be read, as a page with no region is. Asked of each reading the caller has (the no-script
  * reading is the tree DOMParser builds, the one the script imports).
  */
 function offprint_search_region_problem( array $region, string $for ): string {
@@ -568,14 +568,14 @@ function offprint_search_region_problem( array $region, string $for ): string {
 }
 
 /**
- * Whether the theme's search page can be read as search needs (R15, R18): array( 'on' => bool, 'why' => string ), `why`
+ * Whether the theme's search page can be read as search needs: array( 'on' => bool, 'why' => string ), `why`
  * a plain sentence for the site's owner (no page content in it) when off. $dir holds probe.json, index.html and
  * shell/NAME.html, which WordPress wrote and so everything in them is a stranger's: a link is never followed (the shell
  * folder's either), a file is capped, a page with a NUL or ESC byte is refused as every page is, each is given the
  * reader's deadline (offprint_html_deadline() is always called: it ends the process on a slow one, so a unit test resets
  * it), and each is read as a browser that runs no script and as one that does (lib/html.php): a page with no scripting
  * reading is refused, and the two readings must give one region. What a shell's region holds (the theme's own markup of
- * its results, which the script would insert) is held to offprint_search_inserted_problems in both readings (R25).
+ * its results, which the script would insert) is held to offprint_search_inserted_problems in both readings.
  */
 function offprint_search_readable( string $dir ): array {
 	$off = static fn( string $why ): array => array( 'on' => false, 'why' => $why );

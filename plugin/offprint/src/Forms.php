@@ -118,7 +118,7 @@ final class Forms
     /** Whether $tag is one opening form tag, whole, and nothing else: no text, comment or other tag before or after. */
     private static function one_form_tag(string $tag): bool
     {
-        // R35: WordPress before 6.5 has neither method, and can't say a tag stopped short: no form is whole, so none is printed.
+        // WordPress before 6.5 has neither method, and can't say a tag stopped short: no form is whole, so none is printed.
         if (!Search::tag_processor_reads()) {
             return false;
         }

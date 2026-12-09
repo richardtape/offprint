@@ -601,7 +601,7 @@ test( 'main.js: thousands are grouped where the shell grouped them, with the sit
 	}
 } );
 
-// R31: after the list when the results are a ul's or an ol's items (a div is no list item), else right after the last
+// after the list when the results are a ul's or an ol's items (a div is no list item), else right after the last
 // result; each press puts the next results right after the last one shown, in the list.
 for ( const list of [ 'ul', 'ol', 'div' ] ) {
 	test( `main.js: results in a ${ list }: the button goes ${ list === 'div' ? 'right after the last result' : 'after the list' }, and each press adds the next page until all are shown`, async () => {
@@ -640,7 +640,7 @@ for ( const list of [ 'ul', 'ol', 'div' ] ) {
 	} );
 }
 
-// R31 where the region is the list itself: the empty page prints the same empty list, the shells fill it. The list
+// Where the Show more button goes, where the region is the list itself: the empty page prints the same empty list, the shells fill it. The list
 // has no parent until it is swapped in, so the button goes in beside it then.
 for ( const list of [ 'ul', 'ol' ] ) {
 	test( `main.js: a region that is the results' ${ list } itself: one button, right after the list, and pressing it pages to the end`, async () => {
@@ -731,7 +731,7 @@ test( 'main.js: a page whose head has no stylesheet or style gets the added ones
 	} );
 } );
 
-// R33: a noscript's content is live only for a browser that runs no script. DOMParser (scripting disabled) holds it as
+// a noscript's content is live only for a browser that runs no script. DOMParser (scripting disabled) holds it as
 // elements; in the live page (scripting on) the same noscript holds text. Nothing in one is copied or imported live.
 test( 'main.js: nothing inside a noscript of a shell, a batch or the button is added to the page as an element or a style', async () => {
 	const index = makeIndex( 25, { pageSize: 10 } );
@@ -986,7 +986,7 @@ test( 'main.js: a live page a theme\'s script changed so the region\'s path lead
 	} );
 } );
 
-test( 'main.js: a none shell the same as the page (R15): the body is left, its class and the title set', async () => {
+test( 'main.js: a none shell the same as the page: the body is left, its class and the title set', async () => {
 	const index = makeIndex( 2 );
 	const files = themeSite( index );
 	files[ '/search/shell/none.html' ] = files[ '/search/' ].replace( '<title>Search &#8211; Example</title>', `<title>Nothing for ${ index.token }</title>` )
@@ -1002,7 +1002,7 @@ test( 'main.js: a none shell the same as the page (R15): the body is left, its c
 	} );
 } );
 
-test( 'main.js: a body that is the region (R11): its children are the shell\'s, the body element the page\'s', async () => {
+test( 'main.js: a body that is the region: its children are the shell\'s, the body element the page\'s', async () => {
 	const index = makeIndex( 2 );
 	const files = themeSite( index );
 	for ( const k of Object.keys( files ) ) {
@@ -1047,8 +1047,8 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // The committed scripts are the ones these hashes were taken of: a change to any is a change to this test too, and
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
-	'match.js': 'b9fe4e888b94cd4d55933e10a206d4af648ea1f6bb40330e16fd49aa48a5431e',
-	'main.js': '94380eac01f3898f3899139c2955044b88baa0ef8b620164c9a612f055d28f81',
+	'match.js': '3cc786c0d3fc8ec1468978cad51febcd59e3b125f9d40925b9c1163255c4b8d8',
+	'main.js': 'e1c3e394ef2bb88f029facbb522cd6202498c849b12951408001adb64eabe539',
 	'region.js': 'ef061b71bc44ec99b6c5fecdcc89fdbc5a4298a2aeeda9cfa136a070358ae929',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };

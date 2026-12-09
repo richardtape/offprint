@@ -58,7 +58,7 @@ final class Command
             WP_CLI::error('--search is on or off.');
         }
         // A run left behind (by an export or a probe that was killed) would make export mode do search's work during
-        // the crawl (R4): off means none of it, and on starts from a run of its own.
+        // the crawl: off means none of it, and on starts from a run of its own.
         delete_option(Search::OPTION);
         $exporter = new Exporter($public, self::fetcher($secret), $local_host, $secret, 20000, Pigeonhole::accepted_post($public));
         if ($search === 'off') {
@@ -78,11 +78,11 @@ final class Command
         WP_CLI::halt($report->ok() ? 0 : 1);
     }
 
-    /** The most bytes of one answer of twenty posts' texts that is read (R23). */
+    /** The most bytes of one answer of twenty posts' texts that is read. */
     private const TEXTS_BYTES = 33554432;
 
     /**
-     * The export with search on (R4): the run is written before the crawl, so export mode does search's work while it
+     * The export with search on: the run is written before the crawl, so export mode does search's work while it
      * crawls (a fresh token; the stand-in numbers, table and separator as the probe makes them). Once every page is
      * exported (search_after_crawl()), the search files are asked for, from the posts whose own page was exported only.
      * The run is deleted however the export ends, by exit() or a fatal error too. When search can't be made for a reason
@@ -92,7 +92,7 @@ final class Command
     private static function export_with_search(Exporter $exporter, string $out, string $public, Fetcher $fetch): Report
     {
         if (!Search::tag_processor_reads()) {
-            WP_CLI::line('Error: ' . Search::NEEDS_65); // R35: run by hand (the publish's probe would have said off)
+            WP_CLI::line('Error: ' . Search::NEEDS_65); // run by hand (the publish's probe would have said off)
             WP_CLI::halt(1);
         }
         $form_of = Search::plural_form_of();
@@ -132,10 +132,10 @@ final class Command
     }
 
     /**
-     * After the crawl (R23): the posts whose own page was exported (Search::exported()), their texts asked of export mode
+     * After the crawl: the posts whose own page was exported (Search::exported()), their texts asked of export mode
      * twenty at a time (/search/texts/K.json, read as data by Search_Text::texts_answer(), never saved), each post whose
-     * search result would hold what search can't show left out with a warning naming it (R22), the rest numbered into
-     * batches (R3), the first two standing in for the shells' results (R2), and the index's content kept in the run for
+     * search result would hold what search can't show left out with a warning naming it, the rest numbered into
+     * batches, the first two standing in for the shells' results, and the index's content kept in the run for
      * /search/index.json. Answers the search files to fetch, or why there are none (an error).
      *
      * @param list<string> $pages
@@ -249,18 +249,18 @@ final class Command
             WP_CLI::error('OFFPRINT_PUBLIC_ORIGIN is not defined, so there is no public address to render the search page for.');
         }
         $public = rtrim((string) OFFPRINT_PUBLIC_ORIGIN, '/');
-        // R35: before anything is made, so nothing is written.
+        // before anything is made, so nothing is written.
         if (!Search::tag_processor_reads()) {
             WP_CLI::line(Search::NEEDS_65);
             WP_CLI::halt(3);
         }
-        // R19: before anything is made, so nothing is written.
+        // before anything is made, so nothing is written.
         $results = Search::stand_ins(2);
         if ($results === array()) {
             WP_CLI::line(Search::NO_POST);
             WP_CLI::halt(3);
         }
-        // R19 amended: a rule WordPress can't be asked for is never guessed; search is off, for that reason.
+        // a rule WordPress can't be asked for is never guessed; search is off, for that reason.
         $form_of = Search::plural_form_of();
         if ($form_of === null) {
             WP_CLI::line(Search::NO_RULE);
@@ -286,7 +286,7 @@ final class Command
             WP_CLI::halt(1);
         }
         $fetch = self::fetcher(Export_Mode::secret());
-        // The run exists only while its pages are asked for (R4), and is deleted however the asking ends. Written whole,
+        // The run exists only while its pages are asked for, and is deleted however the asking ends. Written whole,
         // never autoloaded: a run left by a probe that was killed is replaced.
         // The finally below runs however the asking ends but by exit() or a fatal error, which end the process: this
         // runs then. Registered before the run is written, and removes this run only, never another process's.

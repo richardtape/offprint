@@ -78,7 +78,7 @@ final class Search_Forms
     public static function point(string $html, string $page_url, string $origin): string
     {
         if (!Search::tag_processor_reads()) {
-            return $html; // R35: a tag processor that can't say it stopped short: forms stay as printed (search is off then, so the page is as it was before search)
+            return $html; // a tag processor that can't say it stopped short: forms stay as printed (search is off then, so the page is as it was before search)
         }
         $forms = [];   // each form, in the order its tag is met
         $stack = [];   // the forms open now (indexes into $forms)

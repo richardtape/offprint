@@ -348,7 +348,7 @@ test('search does not change the index it is given', () => {
   assert.strictEqual(JSON.stringify(RED), copy);
 });
 
-// ---- carried from Task 2's review (Task 9)
+// ---- carried from earlier reviews
 
 test('the 1600 bytes are measured before the line breaks are taken out, as WordPress does (parse_query, then parse_search)', () => {
   // 1599 letters and a CR LF: 1601 bytes when measured, so an empty search; 1599 once the break is gone.

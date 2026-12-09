@@ -8,7 +8,7 @@ use Offprint\Search;
 use Offprint\Search_Forms;
 
 /**
- * R35: search needs WordPress 6.5's tag processor (next_token() and paused_at_incomplete_token()). Where the class or
+ * search needs WordPress 6.5's tag processor (next_token() and paused_at_incomplete_token()). Where the class or
  * either method is missing, the guard says so, and every reading that needs them fails closed instead of fataling.
  * Each case runs in a process of its own: it declares a global class.
  */
@@ -50,7 +50,7 @@ final class SearchTagProcessorTest extends TestCase
         $this->assertFalse(Search::tag_processor_reads());
     }
 
-    /** R35: Forms::form_tag() prints no form (as for any form it can't read) where the tag processor can't say it stopped short. */
+    /** Forms::form_tag() prints no form (as for any form it can't read) where the tag processor can't say it stopped short. */
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
     public function test_a_forms_plugins_form_is_not_printed_on_6_4(): void

@@ -10,7 +10,7 @@ require_once __DIR__ . '/../../lib/search.php';
 
 /**
  * Search_Text: the search's parts that need no WordPress. A page's shown text (from_html), the shells a site language's
- * plural rule needs and the table that picks one for each count (plural_table, R1 and R12: its answer is held to
+ * plural rule needs and the table that picks one for each count (plural_table: its answer is held to
  * lib/search.php's own check of a table), and which fixed search address export mode answers, and how (page_for).
  */
 final class SearchTextTest extends TestCase
@@ -349,7 +349,7 @@ final class SearchTextTest extends TestCase
         }
     }
 
-    // --- separator (R12 amended) ---------------------------------------------------------------------------------
+    // --- separator ---------------------------------------------------------------------------------
 
     public function test_separator_is_the_character_number_format_i18n_writes(): void
     {
@@ -386,11 +386,11 @@ final class SearchTextTest extends TestCase
         $this->assertSame(1, preg_match(Search_Text::TOKEN, Search_Text::token()));
         $this->assertNotSame(Search_Text::token(), Search_Text::token());
     }
-    // --- the export's files: batches, the index, the button (Task 5) ------------------------------------------------
+    // --- the export's files: batches, the index, the button ------------------------------------------------
 
     /**
      * A run as an export holds it once the crawl is done and the posts' texts are made: 45 posts that can be shown,
-     * newest first, the first two standing in, and the index's content (R23).
+     * newest first, the first two standing in, and the index's content.
      */
     private static function an_export_run(int $posts = 45): array
     {
@@ -638,7 +638,7 @@ final class SearchTextTest extends TestCase
         $ix = json_decode(Search_Text::index_json(self::an_export_run(0), 10, [], []), true, 8, JSON_THROW_ON_ERROR);
         $this->assertSame([], $ix['posts']);
     }
-    // --- texts_answer: what export mode answers for twenty posts' texts (R23) ----------------------------------------
+    // --- texts_answer: what export mode answers for twenty posts' texts ----------------------------------------
 
     private static function a_texts_entry(int $id, string $refused = ''): array
     {

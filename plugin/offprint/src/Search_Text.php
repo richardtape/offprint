@@ -13,7 +13,7 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  * text, the search page's versions a site language's plural rule needs and the table that picks one for each count, and
  * which of the search's fixed addresses export mode answers, and how. Search.php is the WordPress side.
  *
- * The versions ("shells", R1): none (a search that finds nothing), form-K for each plural form K a count of 100 to 199
+ * The versions ("shells"): none (a search that finds nothing), form-K for each plural form K a count of 100 to 199
  * takes (rendered with a stand-in number of that form, which no site has that many posts to reach), and count-N for
  * each count N of 1 to 99 whose form no count of 100 to 199 takes (rendered with N itself, English's count-1). A count
  * of 200 or more takes the form of 100 plus its last two digits, which holds for gettext's plural rules, so the table
@@ -27,10 +27,10 @@ final class Search_Text
     public const BATCH = 20;
     /** Where a batch is: its number, from 1, never padded (six digits at most: no site has a million batches). */
     private const BATCH_PATH = '/\A\/search\/batch\/([1-9][0-9]{0,5})\.html\z/D';
-    /** Where the texts of twenty of the exported posts are asked for (R23): its number, from 1, never padded. */
+    /** Where the texts of twenty of the exported posts are asked for: its number, from 1, never padded. */
     private const TEXTS_PATH = '/\A\/search\/texts\/([1-9][0-9]{0,5})\.json\z/D';
     /**
-     * A post's address in the index (R24): a site path, a folder's (ending in a slash) or a file's (/2024/note.html), with
+     * A post's address in the index: a site path, a folder's (ending in a slash) or a file's (/2024/note.html), with
      * nothing a saved page's path can't have (a query, a fragment, a space or a control character).
      */
     private const URL = '/\A\/(?:[^\/\x00-\x20\x7F?#]+\/)*(?:[^\/\x00-\x20\x7F?#]+)?\z/D';
@@ -86,7 +86,7 @@ final class Search_Text
     }
 
     /**
-     * The shells $form_of (the site language's plural rule: the form a count takes) needs, R1 and R12:
+     * The shells $form_of (the site language's plural rule: the form a count takes) needs:
      * array('table' => 200 names, the shell for each count 0..199, 'numbers' => 'form-K' => its stand-in), or null when
      * the rule is not one search can show: a form that is no form (below 0, above 999), or a form a count of 100 to 199
      * takes that no stand-in number takes.
@@ -140,7 +140,7 @@ final class Search_Text
      * /search/ is the theme's search page for an empty search that finds nothing (s empty). A shell is the search page
      * for the run's token: none finds nothing; form-K finds its stand-in number; count-N finds N; each shows the run's
      * stand-in results. The rest are an export's only. While it asks for the texts of the posts its crawl exported (the
-     * run's candidates, R23), texts/K.json is the Kth twenty of them. Once the index is made (the run's ids, newest first,
+     * run's candidates), texts/K.json is the Kth twenty of them. Once the index is made (the run's ids, newest first,
      * urls, their pages' addresses, and index), batch N is the search page for an empty search showing the Nth twenty
      * of those posts and saying it found as many; the index and the button are answered by export mode itself.
      *
@@ -212,7 +212,7 @@ final class Search_Text
         return $files;
     }
 
-    /** A post's date as WordPress keeps it (Y-m-d H:i:s), as the index has it (R13: YYYY-MM-DDTHH:MM:SS). */
+    /** A post's date as WordPress keeps it (Y-m-d H:i:s), as the index has it (YYYY-MM-DDTHH:MM:SS). */
     public static function date(string $post_date): string
     {
         return str_replace(' ', 'T', $post_date);
@@ -220,7 +220,7 @@ final class Search_Text
 
     /**
      * The address a page saved at $file (a path in the export, as Paths::to_file() gives it) has on the static site,
-     * site-relative (R24): its folder, for a folder's index.html; else the file itself (a .html permalink's page). Null
+     * site-relative: its folder, for a folder's index.html; else the file itself (a .html permalink's page). Null
      * for what is no such path.
      */
     public static function url_of(string $file): ?string
@@ -233,9 +233,9 @@ final class Search_Text
     }
 
     /**
-     * search/index.json (R12): exactly v, token, numbers (an object, by shell name), thousands, table, pageSize, stopwords
+     * search/index.json: exactly v, token, numbers (an object, by shell name), thousands, table, pageSize, stopwords
      * and posts, each post exactly id, url, title, excerpt, content, date and batch, in the order given (WordPress's
-     * date order, the batches' order: the post at place i is in batch i / BATCH + 1, R3). $posts holds each exported
+     * date order, the batches' order: the post at place i is in batch i / BATCH + 1). $posts holds each exported
      * post's id, url, the three texts (Search_Text::from_html() of what its page shows) and its date as WordPress keeps
      * it. Valid UTF-8 JSON whatever the texts hold (a byte that is not UTF-8 is U+FFFD), written with its slashes and
      * characters plain, so export mode's rewrite of the local address to the public one reads it as any page.
@@ -288,7 +288,7 @@ final class Search_Text
     }
 
     /**
-     * probe.json (R12): exactly the token, the stand-in numbers (an object, by shell name), the table and the thousands
+     * probe.json: exactly the token, the stand-in numbers (an object, by shell name), the table and the thousands
      * separator, for lib/search.php's offprint_search_readable(). Never the posts that stood in.
      */
     public static function probe_json(array $run): string
@@ -305,7 +305,7 @@ final class Search_Text
     }
 
     /**
-     * What export mode answered for the texts of the posts $chunk (R23: Search::print_texts()), read as data: a list of
+     * What export mode answered for the texts of the posts $chunk (Search::print_texts()), read as data: a list of
      * posts, each one of $chunk, in $chunk's order, at most once (a post no longer searchable is left out), with exactly
      * its id, its date as WordPress keeps it, its three texts, and what its search result would hold that search may not
      * show ('' or refused()'s words: words, digits and a few signs, never more than 100 characters, as the
@@ -376,7 +376,7 @@ final class Search_Text
     }
 
     /**
-     * Whether $index is the index's content for the posts $ids at $urls (R23): one entry for each, in their order, with
+     * Whether $index is the index's content for the posts $ids at $urls: one entry for each, in their order, with
      * exactly its id, its url, the three texts and its date as WordPress keeps it.
      */
     private static function index_ok(mixed $index, array $ids, array $urls): bool

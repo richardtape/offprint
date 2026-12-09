@@ -559,7 +559,7 @@ final class SearchTest extends TestCase
         $this->assertLessThan(120, strlen($p[0]));
     }
 
-    // ---- Task 8: what lib/search.php adds for the checks and the publish ----
+    // ---- what lib/search.php adds for the checks and the publish ----
 
     /** A copy of the block fixture in a folder of its own, $edit given each shell's path and bytes to change. */
     private static function blockCopy(?callable $edit = null): string
@@ -576,7 +576,7 @@ final class SearchTest extends TestCase
         return $tmp;
     }
 
-    /** R25: the shells' results with $add put in the first result, of each results shell. */
+    /** the shells' results with $add put in the first result, of each results shell. */
     private static function resultHolds(string $add): callable
     {
         return static fn (string $name, string $bytes): string => 'none.html' === $name ? $bytes
@@ -589,7 +589,7 @@ final class SearchTest extends TestCase
         yield 'an event handler' => ['<img src="/i.png" onerror="x()">', 'onerror'];
         yield 'a frame' => ['<iframe src="/v/"></iframe>', 'iframe'];
         yield 'a form that posts' => ['<form method="post" action="/c/"><input name="s"></form>', 'form'];
-        // R33: the script imports the no-script reading (DOMParser's), where a noscript's content is markup
+        // the script imports the no-script reading (DOMParser's), where a noscript's content is markup
         yield 'an event handler in a noscript' => ['<noscript><img src="/i.png" onload="x()"></noscript>', 'onload'];
     }
 

@@ -139,7 +139,7 @@ final class Exporter
      * or anything but a page) and the report (for its warnings), and fetches what $then gives back as it fetched the
      * seeds, following its links in turn: a second pass, for files made from what the first exported (the search's,
      * Command::export()). $then answers a list of addresses, or words saying why there are none, which are an error.
-     * An address it gives that the crawl took already (a page linked to it) is an error (R26): what was saved there is
+     * An address it gives that the crawl took already (a page linked to it) is an error: what was saved there is
      * not what the second pass would have made. The search page is the one exception: it doesn't depend on the crawl.
      *
      * @param null|Closure(list<string>, Report): (list<string>|string) $then

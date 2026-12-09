@@ -767,7 +767,7 @@ sr_run_on() {
 sr_run_off() { wp option delete offprint_search_run >/dev/null 2>&1; }
 sr_no_run() { [ -z "$(wp db query "SELECT option_name FROM wp_options WHERE option_name='offprint_search_run'" --skip-column-names)" ]; }
 SR_NOSCRIPT='<noscript><p class="offprint-search-noscript">Search needs JavaScript, which is turned off in your browser.</p></noscript>'
-# Search's script, a module, on the search page and every version of it alike (R14).
+# Search's script, a module, on the search page and every version of it alike.
 SR_MAIN="<script type=\"module\" src=\"$PUBLIC/wp-content/mu-plugins/offprint/search/main.js\"></script>"
 # sr_once FILE: how many times FILE loads search's script (as SR_MAIN, exactly), and how many times it names main.js
 sr_once() { printf '%s %s' "$(grep -oF "$SR_MAIN" "$1" | wc -l | tr -d ' ')" "$(grep -o 'search/main\.js' "$1" | wc -l | tr -d ' ')"; }
@@ -812,7 +812,7 @@ check "search: ... and no result"                        lacks "$SR_EMPTY" offpr
 check "search: ... and no words"                         lacks "$SR_EMPTY" "$SR_TOKEN"
 check "search: ... and is the search page"               sh -c 'printf "%s" "$1" | grep -Eq "<body[^>]* class=\"([^\"]* )?search( [^\"]*)?\""' _ "$SR_EMPTY"
 check "search: a version has the same line"              contains "$SR_FORM" "$SR_NOSCRIPT"
-check "search: /search/ loads search's script, once (R14)" equals "$(printf '%s' "$SR_EMPTY" | grep -oF "$SR_MAIN" | wc -l | tr -d ' ')" 1
+check "search: /search/ loads search's script, once" equals "$(printf '%s' "$SR_EMPTY" | grep -oF "$SR_MAIN" | wc -l | tr -d ' ')" 1
 check "search: ... and each version the same tag, once"    equals "$(printf '%s\n%s\n' "$SR_NONE" "$SR_FORM" | grep -oF "$SR_MAIN" | wc -l | tr -d ' ')" 2
 check "search: ... after the line, as on the search page"  sh -c 'for p in "$1" "$2"; do printf "%s" "$p" | tr -d "\n" | grep -qF "$3$4" || exit 1; done' _ "$SR_EMPTY" "$SR_FORM" "$SR_NOSCRIPT" "$SR_MAIN"
 check "search: ... once"                                 equals "$(printf '%s' "$SR_FORM" | grep -o 'offprint-search-noscript' | wc -l | tr -d ' ')" 1
@@ -820,7 +820,7 @@ check "search: the none version holds the words, and no result" sh -c 'printf "%
 check "search: the form-1 version holds the words, and results" sh -c 'printf "%s" "$1" | grep -q "$2" && printf "%s" "$1" | grep -q offprint-search-result-' _ "$SR_FORM" "$SR_TOKEN"
 check "search: a version the run has no shell for is not the search page" lacks "$(fetch /search/shell/form-0.html)" "$SR_NOSCRIPT"
 check "search: /search/ with a query of its own is not the search page" lacks "$(fetch '/search/?s=x')" "$SR_NOSCRIPT"
-# R26: while a run exists, an address under /search/ is search's or a 404, never WordPress's own search for words read
+# while a run exists, an address under /search/ is search's or a 404, never WordPress's own search for words read
 # from the address (search/(.+)/?$), which a link there would have the export save where a file of search's goes.
 for sr_path in /search/shell/form-0.html '/search/?s=x' /search/hello/ /search/index.json /search/batch/1.html /search/more.html /search/texts/1.json; do
   check "search: while a run exists, $sr_path, none of its files yet, is a 404" equals "$(status_of "$SECRET" "$sr_path")" 404
@@ -908,7 +908,7 @@ check "search, twentytwentyone, a main query of ids: ... and two results, marked
 wp option delete e2e_main_ids >/dev/null
 wp theme activate twentytwentyfive >/dev/null
 
-# With no post to show as a result, the probe writes nothing and says why (R19).
+# With no post to show as a result, the probe writes nothing and says why.
 wp option update e2e_nothing_searchable 1 >/dev/null
 sr_probe probe-nothing
 check "search: with nothing searchable the probe exits 3" equals "$SR_STATUS" 3
@@ -959,11 +959,11 @@ wp site switch-language en_US >/dev/null 2>&1
 # --- search: the export's search files (wp offprint export --search=on) -------------------------------------------
 # With --search=on the export writes the run before it crawls (so export mode does search's work while it does), and once
 # every page is exported, the search files, from the posts whose own page was exported only: /search/ and its versions
-# (their stand-in results two of those posts, R2), the index of those posts (each one's title, excerpt and content as its
-# page shows them, R12's keys exactly), each batch of twenty of their results (newest first, then the higher id: R3,
-# R6), and the button. The index passes the Mac's own check (lib/search.php) with the export's pages. A post with a
+# (their stand-in results two of those posts), the index of those posts (each one's title, excerpt and content as its
+# page shows them, exactly the index's keys), each batch of twenty of their results (newest first, then the higher id), and the button. The index passes the Mac's own check (lib/search.php) with the export's
+# pages. A post with a
 # password, a draft, a private post, an attachment, and a published post of a searchable type nothing links to are in
-# neither the index nor a batch. --search=off (the default) makes none of it and removes a run left behind (R4).
+# neither the index nor a batch. --search=off (the default) makes none of it and removes a run left behind.
 # se_export NAME SWITCH: wp offprint export --search=SWITCH into NAME; sets EXPORT_OUT, EXPORT_STATUS, EXPORT_ERR and SE
 # (the folder, as the Mac sees it).
 se_export() {
@@ -1024,7 +1024,7 @@ se_checked() {
 # se_count DIR: how many posts the index holds (0 when there is no index to read).
 se_count() { local n; n=$(sr_json "$1/search/index.json" 'count($j["posts"])' 2>/dev/null); case $n in '' | *[!0-9]*) echo 0 ;; *) echo "$n" ;; esac; }
 
-# R22's reading of a result (Search::refused(), with WordPress's own HTML tag processor) refuses exactly what the Mac's
+# The reading of a result (Search::refused(), with WordPress's own HTML tag processor) refuses exactly what the Mac's
 # check of what search's script inserts refuses (lib/search.php, read as a browser builds it), on the Mac's own cases.
 cat >"$E2E_EXPORT/inserted.txt" <<'HTML'
 <ul><li class="a"><a href="/p/" title="x">T</a><img src="/i.png" alt=""></li></ul><p>on the on</p>
@@ -1083,7 +1083,7 @@ SE_MAC_VERDICTS=$(php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] .
     $doc = offprint_html_parse("<!doctype html><body><div id=\"offprint-part\">" . $html . "</div></body>");
     echo offprint_search_inserted_problems($doc->getElementById("offprint-part")) === array() ? "ok" : "refused", "\n";
   }' "$PWD" "$E2E_EXPORT/inserted.txt")
-check "search export: R22's reading of a result refuses exactly what the Mac's check refuses, case by case" equals "$SE_WP_VERDICTS" "$SE_MAC_VERDICTS"
+check "search export: the reading of a result refuses exactly what the Mac's check refuses, case by case" equals "$SE_WP_VERDICTS" "$SE_MAC_VERDICTS"
 check "search export: control: it refuses some and passes some ($(printf '%s\n' "$SE_WP_VERDICTS" | sort | uniq -c | paste -sd' ' -))" \
   equals "$(printf '%s\n' "$SE_WP_VERDICTS" | sort -u | paste -sd' ' -)" "ok refused"
 rm -f "$E2E_EXPORT/inserted.txt"
@@ -1101,7 +1101,7 @@ SE_RENDERED=$(wp post create --post_title='Rendered post' --post_excerpt='An exc
 <p>Second page words</p>')
 SE_PLAIN=$(wp post create --post_title='Plain post' --post_status=publish --post_author=1 --porcelain \
   --post_content='<!-- wp:paragraph --><p>Words of a post with no excerpt of its own.</p><!-- /wp:paragraph -->')
-# R22: posts whose search result would carry what search's script may not insert. An embed (its iframe made by the
+# posts whose search result would carry what search's script may not insert. An embed (its iframe made by the
 # provider), a hand-written iframe and a hand-written form, each in a block: found, the block not rendered in search's
 # pages. A bare address on its own line of a classic post, which WordPress embeds: found, as the address. A script
 # written into a classic post, outside any block: left out of the search, with a warning naming it. (Made by the
@@ -1154,7 +1154,7 @@ check "search export: the search page, the index, the button, each shell and eac
   equals "$(cd "$SE/search" 2>/dev/null && find . -type f | sort | paste -sd' ' -)" "$(printf '%s\n' $SE_FILES | sort | paste -sd' ' -)"
 SE_PROBLEMS=$(se_problems "$SE")
 check "search export: the Mac's check of the index finds nothing, with the export's pages ($SE_PROBLEMS)" equals "$SE_PROBLEMS" ""
-check "search export: the index has exactly R12's keys"  equals "$(sr_json "$SE/search/index.json" 'implode(",", array_keys($j))')" "v,token,numbers,thousands,table,pageSize,stopwords,posts"
+check "search export: the index has exactly the index's keys"  equals "$(sr_json "$SE/search/index.json" 'implode(",", array_keys($j))')" "v,token,numbers,thousands,table,pageSize,stopwords,posts"
 check "search export: ... each post exactly its seven"   equals "$(sr_json "$SE/search/index.json" 'implode(",", array_unique(array_map(fn ($p) => implode(",", array_keys($p)), $j["posts"])))')" "id,url,title,excerpt,content,date,batch"
 check "search export: ... English's: none, count-1, then form-1, whose stand-in is 987654321; thousands a comma" \
   equals "$(sr_json "$SE/search/index.json" 'json_encode([$j["numbers"], array_count_values($j["table"]), $j["thousands"]])')" '[{"form-1":987654321},{"none":1,"count-1":1,"form-1":198},","]'
@@ -1185,7 +1185,7 @@ check "search export: the shells' stand-in results are the first two posts the e
 check "search export: ... in shell/count-1.html too"      equals "$(sr_marks "$SE/search/shell/count-1.html")" "$SE_FIRST2"
 check "search export: shell/none.html and /search/ show none" sh -c 'test -s "$1/search/shell/none.html" && test -s "$1/search/index.html" && ! grep -q offprint-search-result "$1/search/shell/none.html" "$1/search/index.html"' _ "$SE"
 check "search export: the search page has the line"       grep -qF "$SR_NOSCRIPT" "$SE/search/index.html"
-# R14: search's script, on the search page and every version of it (the shells and the batches) alike, once each; the
+# search's script, on the search page and every version of it (the shells and the batches) alike, once each; the
 # button (a fragment) and every other page never.
 SE_MAIN_N=0
 for f in "$SE"/search/index.html "$SE"/search/shell/*.html "$SE"/search/batch/*.html; do
@@ -1216,7 +1216,7 @@ check "search export: the button: a core Button block, rendered by WordPress, a 
   grep -qF '<button type="button" class="wp-block-button__link wp-element-button">Show more results</button>' "$SE/search/more.html"
 check "search export: ... in the Buttons block"           grep -q 'class="wp-block-buttons' "$SE/search/more.html"
 check "search export: no file says $LOCAL"              never_says "$SE" "$LOCAL_RE"
-# R22.
+# A result never carries what the checks refuse.
 SE_INSERTED=$(se_inserted "$SE")
 check "search export: every result in every batch passes the Mac's check of what search's script inserts ($SE_INSERTED)" equals "$SE_INSERTED" ""
 se_checked "search export: the export"
@@ -1271,7 +1271,7 @@ check "search asked as yes: ... and makes nothing"        test ! -e "$SE"
 # While a run exists (search on), export mode points each search form (GET to the home page, with a control named s: a
 # theme's, a Search block's, one written by hand) at /search/, whatever block, theme or plugin made it, and the home page
 # alone loads search/forward.js, which sends /?s=words to /search/?s=words. A form's other fields are lost, and the export
-# says so, once for each list of them. With search off, with no run or without the header: none of it (R4).
+# says so, once for each list of them. With search off, with no run or without the header: none of it.
 SF_BLOCK=$(wp post create --user=e2e-admin --post_title='Search block post' --post_status=publish --porcelain \
   --post_content='<!-- wp:paragraph --><p>SFBLOCKWORDS</p><!-- /wp:paragraph -->
 <!-- wp:search {"label":"Find in the site","buttonText":"Go"} /-->')
@@ -1363,10 +1363,10 @@ SF_CASES=$(wp eval '
     "of two forms, only the search form" => $got($f("action=\"$o/\"") . $f("method=\"post\" action=\"/x/\"")) === $f($to) . $f("method=\"post\" action=\"/x/\""),
     "a form already at /search/ is left alone" => $same($f("action=\"/search/\"")),
     "an action that is a script address is left alone" => $same($f("action=\"javascript:alert(1)\"")),
-    "R22: a closed form to /search/ with an s is allowed" => Offprint\Search::refused($f("action=\"/search/\"")) === "",
-    "R22: ... one never closed is refused" => Offprint\Search::refused("<form action=\"/search/\"><input name=\"s\"><p>x") !== "",
-    "R22: a POST form is refused" => Offprint\Search::refused($f("method=\"post\" action=\"/search/\"")) !== "",
-    "R22: a form in a form is refused" => Offprint\Search::refused("<form action=\"/search/\"><input name=\"s\"><form action=\"/search/\"><input name=\"s\"></form></form>") !== "",
+    "a closed form to /search/ with an s is allowed" => Offprint\Search::refused($f("action=\"/search/\"")) === "",
+    "... one never closed is refused" => Offprint\Search::refused("<form action=\"/search/\"><input name=\"s\"><p>x") !== "",
+    "a POST form is refused" => Offprint\Search::refused($f("method=\"post\" action=\"/search/\"")) !== "",
+    "a form in a form is refused" => Offprint\Search::refused("<form action=\"/search/\"><input name=\"s\"><form action=\"/search/\"><input name=\"s\"></form></form>") !== "",
   );
   foreach ($cases as $name => $ok) { echo $name, "\t", $ok ? 1 : 0, "\n"; }')
 SF_N=0

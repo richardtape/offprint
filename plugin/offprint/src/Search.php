@@ -14,13 +14,13 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  * Mac to judge (wp offprint search-probe) and the export to save.
  *
  * Export mode does search's work only on a request with the export header (Export_Mode::is_active()) and only while
- * the option offprint_search_run exists (R4): the probe writes it before its requests and deletes it after, whatever
+ * the option offprint_search_run exists: the probe writes it before its requests and deletes it after, whatever
  * happens, and so does an export with search on (wp offprint export --search=on), for its whole crawl. It holds the
  * run's stand-in words (token), numbers, table and thousands separator (as probe.json has them), and the posts that
  * stand in for results (results); an export's, once its crawl is done, the posts it exported while their texts are
- * asked for (candidates: search/texts/K.json, R23), then the posts that can be shown, newest first (ids), their pages'
+ * asked for (candidates: search/texts/K.json, asked for twenty posts at a time), then the posts that can be shown, newest first (ids), their pages'
  * addresses (urls) and the index's content (index), for the batches (search/batch/N.html) and the index
- * (search/index.json). While a run exists, an address under /search/ that is none of these is a 404 (R26). A
+ * (search/index.json). While a run exists, an address under /search/ that is none of these is a 404. A
  * request without the header, or with it and no run, is left as it was: WordPress answers /search/ and /search/shell/...
  * as it always has.
  *
@@ -28,9 +28,9 @@ if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
  */
 final class Search
 {
-    /** The run (R4): never autoloaded, and there only while the pages it stands for are asked for. */
+    /** The run: never autoloaded, and there only while the pages it stands for are asked for. */
     public const OPTION = 'offprint_search_run';
-    /** What the probe says, exiting with 3, when no post can stand in for a result (R19). */
+    /** What the probe says, exiting with 3, when no post can stand in for a result. */
     public const NO_POST = 'No published post to show as a search result.';
     /** The marks on a result: this, and this plus "-ID". lib/search.php reads them (OFFPRINT_SEARCH_MARK). */
     public const MARK = 'offprint-search-result';
@@ -97,7 +97,7 @@ final class Search
      *
      * No form of a forms plugin is printed on any of these (Forms::print_none(), as in a feed): a batch's results and a
      * shell's region are what search's script inserts into /search/ as a visitor searches, past every check a page's
-     * own forms get, and the search page and its versions must differ only where the results are (R14).
+     * own forms get, and the search page and its versions must differ only where the results are.
      */
     public static function answer(): void
     {
@@ -110,7 +110,7 @@ final class Search
         $page = Search_Text::page_for($uri, $run);
         if ($page === null) {
             if ($run !== false) {
-                // R26: while a run exists, an address under /search/ is search's or nothing: never WordPress's own search
+                // while a run exists, an address under /search/ is search's or nothing: never WordPress's own search
                 // for words read from the address (search/(.+)/?$), which a page linking there would have the export save
                 // where a file of search's goes.
                 self::not_found();
@@ -137,15 +137,15 @@ final class Search
             add_action('template_redirect', array(self::class, $print[$page['kind']]), PHP_INT_MAX);
             return;
         }
-        // R22: what search's script would insert (a result) holds nothing the Mac's check refuses: in the main loop the
+        // what search's script would insert (a result) holds nothing the Mac's check refuses: in the main loop the
         // smallest block that holds such a thing renders nothing, and no address is embedded (no_embed()).
-        // Alike on the search page and every version of it (R14).
+        // Alike on the search page and every version of it.
         self::embeds_as_addresses(true);
         add_filter('render_block', array(self::class, 'drop_refused'), PHP_INT_MAX, 2);
         add_action('loop_start', array(self::class, 'loop_start'));
         add_action('loop_end', array(self::class, 'loop_end'));
         add_filter('post_class', array(self::class, 'mark'), PHP_INT_MAX, 3);
-        // Printed alike on the search page and every version of it, the batches too (R14), so they are never a
+        // Printed alike on the search page and every version of it, the batches too, so they are never a
         // difference between them: the line for a browser that runs no script, and the script (which acts only at
         // /search/).
         add_action('wp_footer', array(self::class, 'noscript'));
@@ -156,7 +156,7 @@ final class Search
         }
     }
 
-    /** R26: the answer for an address under /search/ that is none of search's while a run exists. */
+    /** the answer for an address under /search/ that is none of search's while a run exists. */
     private static function not_found(): void
     {
         status_header(404);
@@ -168,7 +168,7 @@ final class Search
 
     /**
      * template_redirect, for /search/index.json: the index (Search_Text::index_json()) of the run's posts, with the texts
-     * the export asked for and kept in the run (R23: print_texts(), Command::export()); the page size is the Reading
+     * the export asked for and kept in the run (print_texts(), Command::export()); the page size is the Reading
      * setting's, the stopwords WordPress's own for a search (stopwords()). Then the request ends: nothing of the theme
      * is printed.
      */
@@ -182,7 +182,7 @@ final class Search
     }
 
     /**
-     * template_redirect, for /search/texts/K.json (R23): for each of the twenty posts this answer is for that is still a
+     * template_redirect, for /search/texts/K.json: for each of the twenty posts this answer is for that is still a
      * searchable post, in order, its date, its texts as its own page shows them (texts()), and what its search result
      * would hold that search's script may not insert ('' for nothing: result_problem()). Asked by the export itself,
      * never saved: twenty posts a request, so no request renders the whole site. Then the request ends.
@@ -262,7 +262,7 @@ final class Search
     /**
      * What $post's search result would hold that search's script may not insert ('' for nothing, else refused()'s
      * words): its title, its excerpt (as WordPress makes one, of its content when it has none) and its content (as a
-     * search's loop shows it: up to a more tag), rendered as a search page's loop renders them (R22: a block that holds
+     * search's loop shows it: up to a more tag), rendered as a search page's loop renders them (a result never carries what the checks refuse: a block that holds
      * such a thing renders nothing, and an address WordPress would embed stays the address: no_embed()). What is left (a script, a frame or a form written
      * into a classic post's content, outside any block) keeps the post out of the search (Command::export()).
      */
@@ -315,7 +315,7 @@ final class Search
     }
 
     /**
-     * embed_oembed_html and embed_handler_html, on search's pages and while a result is checked (R22): an address
+     * embed_oembed_html and embed_handler_html, on search's pages and while a result is checked: an address
      * WordPress would embed (a bare address on its own line or in its own paragraph, an embed block's, an [embed]
      * shortcode's) stays the address, as WordPress prints it when it embeds nothing, never the provider's markup (an
      * iframe or a script, as a rule). Here, not by taking WP_Embed off the_content: a block theme's template is
@@ -341,7 +341,7 @@ final class Search
 
     /**
      * render_block, in a search page's main loop (and while a result is checked): a block whose rendered output holds
-     * something search's script may not insert (refused()) renders nothing (R22). Blocks inside it were asked first, so
+     * something search's script may not insert (refused()) renders nothing. Blocks inside it were asked first, so
      * only the smallest block that holds it goes; the theme's blocks around the loop are never asked.
      */
     public static function drop_refused($content, $block = array())
@@ -357,7 +357,7 @@ final class Search
 
     /**
      * What $html holds that a part search's script inserts may not ('' for nothing): lib/search.php's rules
-     * (offprint_search_inserted_problems(), R16 and R17), read with WordPress's own HTML tag processor, in the same
+     * (offprint_search_inserted_problems()), read with WordPress's own HTML tag processor, in the same
      * words: a template, a script, an iframe, frame, object or embed, a base, a meta with http-equiv, a form that doesn't
      * send s by GET to /search/, an attribute starting on (an event handler), a formaction, a javascript: or vbscript:
      * address in href, src, action, formaction or xlink:href, and SVG animation that sets an address. Markup the
@@ -367,13 +367,13 @@ final class Search
     public static function refused(string $html): string
     {
         if (!self::tag_processor_reads()) {
-            return $html === '' ? '' : self::UNREADABLE; // none, or one too old to say when it stopped short (R35)
+            return $html === '' ? '' : self::UNREADABLE; // none, or one too old to say when it stopped short
         }
         $tags = new \WP_HTML_Tag_Processor($html);
         $form = null;
         $form_refused = 'a form that does not send s by GET to /search/';
         // A form is one search sends: GET to /search/ with an s, or a search form (Search_Forms: GET to the home page with
-        // an s), which the output rewrite points at /search/ (R28). Read as the page it is printed on: the home page.
+        // an s), which the output rewrite points at /search/. Read as the page it is printed on: the home page.
         $origin = Export_Mode::public_origin();
         $form_ok = static fn (array $f): bool => (in_array(strtolower(trim($f['method'], "\t\n\f\r ")), array('', 'get'), true)
                 && trim($f['action'], "\t\n\f\r ") === Search_Forms::ACTION && $f['s'])
@@ -490,7 +490,7 @@ final class Search
 
     /**
      * Of the pages an export saved (each page's file in the export, as the exporter names it), the posts whose own page
-     * is one of them: array('ids' => their ids, 'urls' => their pages' addresses, R24), of the posts WordPress's search
+     * is one of them: array('ids' => their ids, 'urls' => their pages' addresses as the export saved them), of the posts WordPress's search
      * covers for a visitor (published, of a type not excluded from search, no password), less attachments, newest first.
      * WordPress orders a search by relevance and then by date alone; for posts of one date the higher id comes first,
      * which is Offprint's choice (match.js orders them so), not WordPress's.
@@ -637,7 +637,7 @@ final class Search
 
     /**
      * wp_footer: search's script (search/main.js, a module, which imports match.js and region.js beside it: the
-     * exporter follows both), on the search page and each version alike (R14). It acts only when the page is at
+     * exporter follows both), on the search page and each version alike. It acts only when the page is at
      * /search/ (or /search/index.html), so on a shell or a batch it does nothing. Never on any other page.
      */
     public static function print_script(): void
@@ -699,8 +699,8 @@ final class Search
 
     /**
      * Up to $count posts that can stand in for results, newest first: published, of a searchable type, with no password
-     * (WordPress's search for a visitor adds post_password = '', R6). Any such post will do for the probe, which is
-     * never published (R2).
+     * (WordPress's search for a visitor adds post_password = ''). Any such post will do for the probe, which is
+     * never published.
      *
      * @return int[]
      */
@@ -746,13 +746,13 @@ final class Search
         return $out;
     }
 
-    /** What the probe says, exiting with 3, when this WordPress's tag processor is older than search can read markup with (R35). */
+    /** What the probe says, exiting with 3, when this WordPress's tag processor is older than search can read markup with. */
     public const NEEDS_65 = 'Search needs WordPress 6.5 or newer.';
 
     /**
      * Whether this WordPress's WP_HTML_Tag_Processor can tell a token it could not read to its end
      * (next_token() and paused_at_incomplete_token(), added in WordPress 6.5). Where it can't, every reading of markup
-     * that needs it fails closed (R35) and search is off, said plainly (NEEDS_65), never a fatal error.
+     * that needs it fails closed and search is off, said plainly (NEEDS_65), never a fatal error.
      * Not search's alone: Forms (the forms contract's one_form_tag()) asks it too; it lives here, with the line it goes
      * with, as the one place the tool says what it needs of the tag processor.
      */
@@ -770,7 +770,7 @@ final class Search
 
     /**
      * The site language's plural rule: the form a count takes, as WordPress picks it for a translation of its own (its
-     * default text domain), or null when WordPress can't be asked (R19 amended: never guessed). Only the objects
+     * default text domain), or null when WordPress can't be asked (never guessed). Only the objects
      * WordPress itself makes are asked, by their exact class (a plugin's own may pick its forms another way):
      * - NOOP_Translations (no translation loaded): its select_plural_form() is English's rule, as is its
      *   translate_plural().
@@ -778,7 +778,7 @@ final class Search
      *   its translate_plural() does.
      * - WP_Translations (from 6.5), which has no such method: WordPress picks a form by the Plural-Forms header of the
      *   file that holds the translation (WP_Translation_File::get_plural_form(), English's rule without one). The
-     *   controller's header for the domain is given to WordPress's own Gettext reader (MO), which reads it the same
+     *   WordPress's translation controller's header for the domain is given to WordPress's own Gettext reader (MO), which reads it the same
      *   way.
      * Anything else: null, and the probe says so and makes no search.
      *
@@ -805,7 +805,7 @@ final class Search
     }
 
     /**
-     * The thousands separator, as the character a page shows (R12 amended): number_format_i18n() writes WordPress's
+     * The thousands separator, as the character a page shows: number_format_i18n() writes WordPress's
      * own string, an entity (&nbsp;) where the language spaces thousands, which a browser shows as U+00A0.
      */
     public static function thousands(): string

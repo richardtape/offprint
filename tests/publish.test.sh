@@ -451,9 +451,9 @@ check "$t: the warning says why" "[$(search_off "the search page for a search wi
 check "$t: and is printed at the end" "  $(search_off "the search page for a search with results shows no result marked as one")" "$(printf '%s\n' "$out" | tail -n 1)"
 check "$t: no search file is published" "" "$(git -C "$c" ls-tree -r --name-only HEAD -- site/search)"
 check "$t: the probe's folder is left nowhere" "no|no|" "$(exists "$c/var/export/.probe")|$(exists "$c/var/search-probe")|$(cat "$S/export_found")"
-# R25: a theme whose own result markup holds what the script may not insert is off, with the warning: not a failure.
+# a theme whose own result markup holds what the script may not insert is off, with the warning: not a failure.
 newcase; php -r '$f = $argv[1]; file_put_contents($f, str_replace("<h2><a href=\"/post-12/\">", "<script>x()</script><h2><a href=\"/post-12/\">", file_get_contents($f)));' "$S/probe/shell/form-1.html"
-pub --no-push; t="search: a theme whose results hold a script (R25)"
+pub --no-push; t="search: a theme whose results hold a script"
 check "$t: published, search off" "0|1" "$code|$(grep -c 'export --out=/var/www/export --search=off$' "$S/docker.calls")"
 contains "$t: the warning names it" "(the search page for a search with results: the part of the page that changes holds what search can't put on a page (a script element))." "$(js warnings)"
 # The probe's exit 3: search can't be made, for a reason of the site's; the reason is one of the plugin's lines, matched,

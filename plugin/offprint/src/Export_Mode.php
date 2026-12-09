@@ -30,7 +30,7 @@ final class Export_Mode
     private static string $page_uri = '/';
     /** @var string The plain path a version was asked for at, or '' (answer_version()). */
     private static string $version_path = '';
-    /** @var bool|null Whether search's run exists (R4): then export mode points search forms at /search/ and forwards. */
+    /** @var bool|null Whether search's run exists: then export mode points search forms at /search/ and forwards. */
     private static ?bool $search = null;
 
     /** The shared secret. Made on first call and kept out of the autoloaded options. */
@@ -69,7 +69,7 @@ final class Export_Mode
     }
 
     /**
-     * Whether this export has search on (R4): the run option exists. Read once per request, and only here in export mode
+     * Whether this export has search on: the run option exists. Read once per request, and only here in export mode
      * (an ordinary request never gets this far), so with `--search=off` or no run nothing of search's is done.
      */
     private static function search_on(): bool

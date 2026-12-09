@@ -1055,7 +1055,7 @@ final class ExporterTest extends TestCase
         $this->assertErrorContains($report, 'is not empty');
         $this->assertSame([], $this->fetcher->asked);
     }
-    // --- the second pass: the search files, after the crawl (Task 5) ----------------------------------------------
+    // --- the second pass: the search files, after the crawl ----------------------------------------------
 
     /**
      * An export whose $then is asked, once the crawl is done, for more addresses (the search files); it records what it
@@ -1205,7 +1205,7 @@ final class ExporterTest extends TestCase
         $this->assertSame(3, $report->files);
     }
 
-    // --- search's forms (Task 6): with search on, a GET form to /search/ works; what it sends besides s is lost ---------
+    // --- search's forms: with search on, a GET form to /search/ works; what it sends besides s is lost ---------
 
     private const FIND = '<form role="search" method="get" action="/search/"><input type="search" name="s"><button>Find</button></form>';
 

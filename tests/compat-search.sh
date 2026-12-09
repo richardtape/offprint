@@ -100,7 +100,7 @@ echo "# $(wp post list --post_type=post --post_status=publish --format=count) po
 PROBE_OUT=$(wp offprint search-probe --out=/var/www/export/probe 2>&1); PROBE_STATUS=$?
 NEEDS_65="Search needs WordPress 6.5 or newer."
 if [ "$PROBE_STATUS" = 3 ] && [ "$PROBE_OUT" = "$NEEDS_65" ]; then
-  # R35: on WordPress before 6.5 the right outcome is search off with this line, written plainly: no 500, no fatal error.
+  # on WordPress before 6.5 the right outcome is search off with this line, written plainly: no 500, no fatal error.
   case $WPVERSION in 6.[0-4]|6.[0-4].*|[0-5].*) OLD=yes ;; *) OLD=no ;; esac
   check "the probe says search needs WordPress 6.5 (exit 3), on a WordPress before 6.5 ($WPVERSION)" equals "$OLD" yes
   check "the probe wrote nothing" test -z "$(ls -A "$E2E_EXPORT/probe" 2>/dev/null)"

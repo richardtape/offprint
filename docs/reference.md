@@ -1093,8 +1093,12 @@ folder out of WordPress's reach (`var/search-probe`) and reads it on the Mac, wi
 is untrusted data like everything WordPress writes, never run, and each file is read as a browser reads it (by a browser
 that runs scripts and by one that doesn't). The page is **readable** when there is one place on it, the region, that
 differs between the empty page and each version, the version's results sit together inside it, and what the script would
-insert holds no script, event handler, frame, `meta`, `referrerpolicy` attribute, or form but a search form to
-`/search/`. Search is then on, and the export is told (`--search=on`, and `CHECK_SITE_SEARCH=on` for the checks).
+insert holds no script, event handler, frame, `meta` (but microdata's: an `itemprop` and its `content`, nothing else),
+`referrerpolicy` attribute, or form but a search form to `/search/`. A search box outside the results that holds the
+words in a version (a header's or a footer's) is no difference: an attribute among `value`, `placeholder`, `title`,
+`alt` and `aria-label` that the empty page leaves empty (or doesn't have) and the version fills with exactly the
+stand-in word is a token slot, which the script fills in the page itself, so it doesn't widen the region. Any other
+difference does. Search is then on, and the export is told (`--search=on`, and `CHECK_SITE_SEARCH=on` for the checks).
 
 When it isn't readable, search is **off**: the publish carries on, says "Warning: search is off: REASON. Search boxes
 show the home page, as before. See docs/known-limitations.md.", and the export makes none of search's files and rewrites
@@ -1122,7 +1126,7 @@ With search on, under `/search/` (every file written once, as WordPress answered
 | `index.json` | The index: for each exported, searchable post, its address, title, excerpt, content (as its page shows them, as text), date and batch; the plural table, stop words and page size. Public. |
 | `shell/none.html`, `shell/form-K.html`, `shell/count-N.html` | The page as the theme prints it for no results and for results, one for each plural form of the site's language. |
 | `batch/N.html` | The results of twenty posts each, newest first, as the theme prints one result, marked. |
-| `more.html` | The "Show more results" button (a core Button block in a Buttons block that WordPress's own layout centres under the results). |
+| `more.html` | The "Show more results" button: a small page whose body is a core Button block in a Buttons block that WordPress's own layout centres under the results, and whose head is what WordPress made for that render (the layout's rule for the block's container, and the Button and Buttons blocks' own stylesheets where WordPress loads a block's styles with the block), which the script adds to the search page's head as it adds a version's styles. `bin/check-site` holds that head to stylesheets of the site and styles. |
 
 and, in the plugin's copy, `search/main.js`, `match.js`, `region.js` (the shared rule for the changing part of the
 page) and `forward.js` (on the home page only: an old `/?s=WORDS` address is sent to `/search/?s=WORDS`). The four are
@@ -1152,15 +1156,18 @@ page or route of WordPress's own at `/search/` stops the export ("rename it").
 
 `main.js` acts only on `/search/` and `/search/index.html`. It reads the words from the page's address (`?s=`, as PHP
 reads a query), finds the changing part by comparing the page's own file (fetched afresh) with the version for that many
-results, finds that part in the live page (matching the file's elements with the page's level by level, passing over
-elements a script put in, such as WordPress's skip link before 7.0 or a cookie banner; when it can't tell which element
-is the file's, or a script changed the part's own attributes, it leaves the page as it is), and replaces it with the
-version's markup, imported node by node (never `innerHTML`; a `noscript`'s content is not imported), with each stand-in
-result replaced by the real results' markup, the words as text only (into text nodes and into the attribute values
-`value`, `placeholder`, `title`, `alt` and `aria-label` that held the stand-in word exactly; never a URL attribute, a
-selector or markup), and the count where the theme printed it. Every request it makes is same-origin, to a file under
-`/search/` or the script's own folder, with no referrer and no words. Matching is `match.js`: WordPress's own terms,
-stop words and order, over the index.
+results, finds that part in the live page (level by level, pairing the file's elements with the page's of the same name
+by their order, so a class a script added on the way changes nothing; where a script put in an element of that name,
+such as WordPress's skip link before 7.0 or a cookie banner, by their name and attributes, when those still pair one to
+one; when it can't tell which element is the file's, or a script changed the part's own attributes, it leaves the page
+as it is), and replaces it with the version's markup (keeping an `id` a script gave the part, such as the target of
+WordPress's skip link before 7.0, and nothing else of it), imported node by node (never `innerHTML`; a `noscript`'s
+content is not imported), with each stand-in result replaced by the real results' markup, the words as text only (into
+text nodes and into the attribute values `value`, `placeholder`, `title`, `alt` and `aria-label` that held the stand-in
+word exactly; outside the part, into a token slot, only where the page's own attribute is still as its file has it;
+never a URL attribute, a selector or markup), and the count where the theme printed it. Every request it makes is
+same-origin, to a file under `/search/` or the script's own folder, with no referrer and no words. Matching is
+`match.js`: WordPress's own terms, stop words and order, over the index.
 
 ### What has been tested
 
@@ -1182,58 +1189,63 @@ Checked again after the fix: (to be filled)
 ## Search under themes and WordPress versions
 
 Static search (the probe, `export --search=on`, the checks and the script) works from the theme's own search page, so
-how well it works depends on the theme. `bash tests/compat-search.sh THEME_SLUG [WP_VERSION]` tests it under a theme from
-wordpress.org and, when a version is given, a WordPress of that version (installed first), on the throwaway WordPress as
-`tests/e2e.sh` does. It makes 24 posts of plain text (each on a date of its own; twelve of them hold one word, so that a
-search for it has more results than a page shows) and a page with a search form, and asks the probe, as a publish does,
-whether the Mac can read the theme's search page (`lib/search.php`). A probe that fails to run (an exit other than 0, or
-3 on a WordPress before 6.5) is a FAIL. A theme it can't read is a finding, not a failure:
-the publish warns and makes no search, so the run says what the probe said, and checks that an export with search off
-passes `bin/check-site` (told search is off) and has no `search/`. A readable theme is exported with `--search=on` and
-checked: the export has no errors (any PHP `Deprecated` or `Notice` line is shown, never a failure: none was seen); `bin/check-site`
-passes with `CHECK_SITE_SEARCH=on`; the search form on the exported page sends to `/search/`; no file holds the local host
-name; the index holds every post and the page; for six searches over the posts (one word, two words, a phrase, the
-words reversed, one with an excluded word, one that finds nothing) `match.js`'s ids over the exported `index.json` are
-WordPress's own (`WP_Query`), in WordPress's order; and `main.js`, run in node on `tests/fixtures/fake-dom.js` by
-`tests/compat-search.mjs` on the exported `search/index.html` with the exported files as the site, fetches the shell the
-index names for that many results, shows WordPress's first ten results in WordPress's order with no stand-in word or
-number left, and shows the button when more wait and only then, and pressing it shows the rest, in order, and takes
-it away; `search/more.html` holds a button. It also prints, as notes and not checks, which element is the region (the
+how well it works depends on the theme. `bash tests/compat-search.sh THEME_SLUG [WP_VERSION]` tests it under a theme
+from wordpress.org and, when a version is given, a WordPress of that version (installed first), on the throwaway
+WordPress as `tests/e2e.sh` does. It makes 24 posts of plain text (each on a date of its own; twelve of them hold one
+word, so that a search for it has more results than a page shows) and a page with a search form, and asks the probe, as
+a publish does, whether the Mac can read the theme's search page (`lib/search.php`). A probe that fails to run (an exit
+other than 0, or 3 on a WordPress before 6.5) is a FAIL. A theme it can't read is a finding, not a failure: the publish
+warns and makes no search, so the run says what the probe said, and checks that an export with search off passes
+`bin/check-site` (told search is off) and has no `search/`. A readable theme is exported with `--search=on` and checked:
+the export has no errors (any PHP `Deprecated` or `Notice` line is shown, never a failure: none was seen);
+`bin/check-site` passes with `CHECK_SITE_SEARCH=on`; the search form on the exported page sends to `/search/`; no file
+holds the local host name; the index holds every post and the page; for six searches over the posts (one word, two
+words, a phrase, the words reversed, one with an excluded word, one that finds nothing) `match.js`'s ids over the
+exported `index.json` are WordPress's own (`WP_Query`), in WordPress's order; and `main.js`, run in node on
+`tests/fixtures/fake-dom.js` by `tests/compat-search.mjs` on the exported `search/index.html` with the exported files as
+the site, fetches the shell the index names for that many results, shows WordPress's first ten results in WordPress's
+order with no stand-in word or number left, and shows the button when more wait and only then, and pressing it shows the
+rest, in order, and takes it away; `search/more.html` holds a button; the button's own styles (the stylesheets and
+styles of `more.html`'s head) are on the page in each search that showed it; and the page's skip link, where it has one,
+still has its target after each search. It also prints, as notes and not checks, which element is the region (the
 smallest element that differs between the empty search page and a results page: a region as wide as the site's wrapper
 replaces the theme's menus too, with the results; whether a region is too wide is judged by hand, or by what the region
-holds, and the run does not decide it), and whether each shell's style text differs from the page's, and
-whether only in layout class names. On a WordPress before 6.5 the probe says "Search needs WordPress 6.5 or newer."
-(exit 3) and nothing else is tried of search: the run checks that line, that the probe wrote nothing, that `export
---search=on` by hand says it (`Error: ` and the line, exit 1) and stops, and then the search-off checks above, plus that
-the export's output holds no PHP fatal error. On a WordPress before 7.0 the node run first does to the page what core's
-skip link script does there before search's script runs (a link put in before the `.wp-site-blocks` wrapper, and the
-first `main` given an id when it has none), and says so in a note. The script runs in node, not in a browser (what a
-browser has run is under [What has been tested](#what-has-been-tested)).
-Its last line is the table's row. It needs Docker, the network and PHP 8.4 or newer (as the checks do), and exits 0
-only when no check failed.
+holds, and the run does not decide it), what makes it as wide as it is (the first difference under each of its children
+that differs), the token slots outside it, and whether each shell's style text differs from the page's, and whether only
+in layout class names. On a WordPress before 6.5 the probe says "Search needs WordPress 6.5 or newer." (exit 3) and
+nothing else is tried of search: the run checks that line, that the probe wrote nothing, that `export --search=on` by
+hand says it (`Error: ` and the line, exit 1) and stops, and then the search-off checks above, plus that the export's
+output holds no PHP fatal error. On a WordPress before 7.0 the node run first does to the page what core's skip link
+script does there before search's script runs (a link put in before the `.wp-site-blocks` wrapper, and the first `main`
+given an id when it has none), and says so in a note. The script runs in node, not in a browser (what a browser has run
+is under [What has been tested](#what-has-been-tested)). Its last line is the table's row. It needs Docker, the network
+and PHP 8.4 or newer (as the checks do), and exits 0 only when no check failed.
 
 | Theme | Version | WordPress | Tested | Result | Region |
 | --- | --- | --- | --- | --- | --- |
-| Twenty Twenty-Five (`twentytwentyfive`) | 1.6 | 7.2 | 9 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group` (the page's main) |
+| Twenty Twenty-Five (`twentytwentyfive`) | 1.6 | 7.2 | 9 December 2026 | search on, 50 ok, 0 FAIL | `main.wp-block-group` (the page's main) |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group.alignfull` |
 | Twenty Twenty-Three (`twentytwentythree`) | 1.8 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group` |
-| Twenty Twenty-One (`twentytwentyone`) | 2.9 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.site#page`: the whole wrapper, header and footer included |
+| Twenty Twenty-One (`twentytwentyone`) | 2.9 | 7.2 | 9 December 2026 | search on, 50 ok, 0 FAIL | `div.site#page`: the whole wrapper, header and footer included (the footer's Search block: its box's words are a token slot now, but its label's `for` differs, a number WordPress counts up through the page) |
 | Twenty Twenty (`twentytwenty`) | 3.3 | 7.2 | 8 December 2026 | search off: the part of the page that changes holds a script element; 6 ok, 0 FAIL | none |
 | Astra (`astra`) | 4.14.4 | 7.2 | 9 December 2026 | search on, 48 ok, 0 FAIL | `div.content-area.primary#primary`, holding a `nav` |
 | GeneratePress (`generatepress`) | 3.6.1 | 7.2 | 9 December 2026 | search on, 48 ok, 0 FAIL | `div.site-content#content`, holding a `header` |
 | Kadence (`kadence`) | 1.6.0.2 | 7.2 | 8 December 2026 | search off: the results are in two places on the page for a search with results; 6 ok, 0 FAIL | none |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.7 | 9 December 2026 | search on, 48 ok, 0 FAIL, with core's skip link put in first | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.7 | 9 December 2026 | search on, 49 ok, 1 FAIL, with core's skip link put in first: after a search the skip link's target is gone (the `main` core's script gave the id is inside the wide region) | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included (a group's layout class, numbered before 6.8, and the heading differ) |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.4 | 8 December 2026 | search off: Search needs WordPress 6.5 or newer.; 9 ok, 0 FAIL | none |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.5 | 9 December 2026 | search on, 48 ok, 0 FAIL, with core's skip link put in first | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.5 | 9 December 2026 | search on, 49 ok, 1 FAIL, with core's skip link put in first: after a search the skip link's target is gone, as on 6.7 | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included (as on 6.7) |
 | Twenty Twenty-Five (`twentytwentyfive`) | 1.6 | 6.9 | 9 December 2026 | search on, 48 ok, 0 FAIL, with core's skip link put in first (and the id it gives the page's main) | `main.wp-block-group` (the page's main) |
 
 What was run: each theme above on the WordPress the throwaway's image installed that day (7.2), `twentytwentyfour` on
 6.7, 6.5 and 6.4, and `twentytwentyfive` on 6.9; nothing on 6.6, 6.8, 7.0 or 7.1.x. The runs of 9 December were after
 the script learned to find its region in a page another script changed (before 7.0, core's skip link goes in before the
-wrapper, and without that a search on these would have shown the empty page); the rest are of 8 December, before it. A
-theme shows its version as installed from wordpress.org that day. Only a block theme's or a classic theme's default
-search page was tried, with core's blocks, and one site of plain posts: no plugin changes the page, and a theme's own
-search-page template edited in the site editor was not tried.
+wrapper, and without that a search on these would have shown the empty page); the rest are of 8 December, before it.
+Twenty Twenty-Five and Twenty Twenty-One on 7.2 and Twenty Twenty-Four on 6.7 and 6.5 were run again on 9 December,
+after the token slots, the button's own styles and the skip link's id (50 checks from then on: the button's styles and
+the skip link's target were added); the other rows of 9 December are from before those, with 48 checks. A theme shows
+its version as installed from wordpress.org that day. Only a block theme's or a classic theme's default search page was
+tried, with core's blocks, and one site of plain posts: no plugin changes the page, and a theme's own search-page
+template edited in the site editor was not tried.
 
 What the runs found:
 
@@ -1245,10 +1257,16 @@ What the runs found:
   search form goes on sending to the home page, as before search), and a forms plugin's form tag is not printed (the
   forms contract's rule for a form it can't read: its description still prints, so `bin/check-site` refuses a page that
   has one, and the form has to be left off it).
-- **A wide region.** On Twenty Twenty-One and, on WordPress 6.7, Twenty Twenty-Four, the region is the site's whole
-  wrapper, so a swap replaces the theme's menus, header and footer with the shell's copies (the shell's are the page's
-  own, with the words in them: they look the same, but a script a theme attached to them is lost). Twenty Twenty-Four
-  on 7.2 has the narrow region (`main`); why 6.7 differs was not looked into. Astra's region holds a `nav` and GeneratePress's a
+- **A wide region.** On Twenty Twenty-One and, on WordPress 6.5 and 6.7, Twenty Twenty-Four, the region is the site's
+  whole wrapper, so a swap replaces the theme's menus, header and footer with the shell's copies (the shell's are the
+  page's own, with the words in them: they look the same, but a script a theme attached to them is lost: Twenty
+  Twenty-One's menu toggle no longer opens after a search). A search box outside the results that holds the words is a
+  token slot and no longer widens it, but on both something else differs outside the results: on Twenty Twenty-One the
+  footer's Search block's label (`for`, and its box's `id`), a number WordPress counts up through the page, which a
+  results page reaches further on; on Twenty Twenty-Four on 6.7, a group's layout class (before 6.8 WordPress numbers
+  those through the page too) and the heading, the same on 6.5. Twenty Twenty-Four on 7.2 has the narrow region
+  (`main`). On 6.5 and 6.7 the skip link's target, the `main` core's script gives an id, is inside that wide region, so
+  after a search the link points at nothing (each run's one FAIL). Astra's region holds a `nav` and GeneratePress's a
   `header`: that these are not the site's own menu, which stays outside the region, was read by hand from the exported
   pages, not checked by the run.
 - **Style text.** A shell's style elements differ from the page's, but not in layout class names (the names

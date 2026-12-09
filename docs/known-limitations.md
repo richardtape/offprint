@@ -105,26 +105,35 @@ posts above applies to it too. How it works and what it makes is in [docs/refere
 - **A plugin's changes to WordPress's search are not followed.** A plugin that hides posts from the main search query or
   changes which columns search reads, and a changed exclusion prefix (`-`), have no effect on the static search.
 - **A result is drawn in the theme's own markup, minus what can't be inserted safely.** An embed (a video, a tweet), a
-  hand-written form or an event handler inside a result isn't shown there (an embed shows as its address). A post whose
-  result still can't be shown safely is left out of search, and the publish names it. What to do: nothing, or change the
-  post.
+  hand-written form, an event handler or a `meta` (but microdata's: an `itemprop` and its `content`) inside a result
+  isn't shown there (an embed shows as its address). A post whose result still can't be shown safely is left out of
+  search, and the publish names it. What to do: nothing, or change the post.
 - **The count of results is printed in the theme's own words.** On a site in a language the theme has no translation
   for, a plural form the theme doesn't have may show. A theme that prints the count or the visitor's words inside a
   longer attribute value (an `aria-label` such as "N results") shows a stand-in there.
 - **Results come as many at a time as Settings, Reading says**, then a "Show more results" button (a core Button
-  block, in a Buttons block that carries WordPress's own centring: the end-to-end suite checks the exported button has
-  WordPress's class for it; whether it sits centred has not been checked in a browser yet; a classic theme may not
-  style it, or may show it differently if it doesn't load the block styles).
-- **On some themes the part of the page that changes is wider than the results.** Twenty Twenty-One (and Twenty
-  Twenty-Four on WordPress 6.5 and 6.7) swap the whole page wrapper, header and footer included, so their menus are
-  replaced by the search page's own copy of them, and a menu that relies on a script may not open after a search. What
-  to do: see the region note in reference.md's table; a theme with a narrower region doesn't have this. Twenty
-  Twenty-One's menus after a search were not looked at in a browser (the site it was checked on had no menu).
-- **A script that changes the page before search's runs.** Search finds the part to swap in the page as the browser
-  has it then: an element a script put in (WordPress's own skip link, before 7.0; a cookie banner) is passed over, and
-  so is a class a script added on the way. But when a script put in an element just like one on the way, or changed
-  the part itself (its class, say), search can't tell which is which, and shows the empty search page rather than
-  guess. What to do: nothing, or have that script leave the search page alone.
+  block, in a Buttons block that carries WordPress's own centring; the button's file carries the styles WordPress made
+  for it, the rule that centres its container and the block's own stylesheet, and the script adds them to the search
+  page: the end-to-end suite checks the exported file has them; whether it sits centred since has not been checked in a
+  browser yet; a classic theme may still show it otherwise than its own buttons).
+- **On some themes the part of the page that changes is wider than the results.** A search box outside the results
+  that shows the words (a header's or a footer's widget) no longer widens it: search fills it in the page itself. What
+  still widens it is anything else the theme prints differently around the results for a search: the words or the count
+  in another attribute or in text outside the results, another class on a wrapper, a box that already holds something
+  on the empty page, or a number WordPress counts up through the page (Twenty Twenty-One's footer Search block's label;
+  a block's layout class before WordPress 6.8, as on Twenty Twenty-Four on 6.5 and 6.7). Then the whole wrapper may be
+  swapped, header and footer included, so the theme's menus are replaced by the search page's own copy of them, and a
+  menu that relies on a script may not open after a search (Twenty Twenty-One's menu toggle doesn't). And before
+  WordPress 7.0, where core's skip link points into such a wrapper, it points at nothing after a search. What to do: see
+  the region column of reference.md's table; a theme with a narrower region doesn't have this.
+- **A script that changes the page before search's runs.** Search finds the part to swap in the page as the browser has
+  it then: an element a script put in (WordPress's own skip link, before 7.0; a cookie banner) is passed over, and so is
+  a class a script added on the way. But when a script put in an element just like one on the way, or put one in and
+  changed one of the page's own of that name too, or changed the part itself (its class, say), search can't tell which
+  is which, and shows the empty search page rather than guess. An `id` a script gave the part itself (WordPress's skip
+  link target, before 7.0) is kept after a search; one it gave an element inside the part is not. A search box outside
+  the part whose words a script already changed is left as the script made it. What to do: nothing, or have that script
+  leave the search page alone.
 - **Old addresses.** `/?s=WORDS` (a bookmark, a search engine's structured data) is forwarded from the home page to
   `/search/?s=WORDS`. WordPress's pretty address `/search/WORDS/` is not served: it is a 404 on the static site.
 - **A search form with more fields is pointed at `/search/` like the rest, and the extra fields are ignored** (a post

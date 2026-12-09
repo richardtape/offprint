@@ -48,7 +48,8 @@ bin/check-site                the export checks; bin/check-site-addresses.php do
                               index names is there and nothing else in search/, the index's shape, the search page's
                               versions read as the probe's are, each batch holding each of its posts' results once and
                               no other mark, and each part the script inserts (a version's region, a result, the
-                              button) free of what may not be inserted, in both readings; with off, no search/ and
+                              button) free of what may not be inserted, in both readings, and the button's head holding
+                              only its styles (stylesheets of the site, styles); with off, no search/ and
                               nothing sent to /search/; either way the four scripts the tool's own, loaded only by
                               search's pages (main.js) and the home page (forward.js), no form still sending s to the
                               home page with search on, and a warning for an index over 2,000,000 bytes compressed
@@ -108,7 +109,8 @@ plugin/                       the WordPress plugin: offprint.php, offprint/{admi
                               asked for after the crawl, from the posts whose own page it exported only: the index
                               (index.json: each one's words as its page shows them), the batches of their results
                               (batch/N.html, twenty each) and the button (more.html, a core Button block the plugin
-                              writes); search's pages print no forms plugin's form; src/Search_Text.php its parts with
+                              writes, in a small page whose head is the styles WordPress made for its render);
+                              search's pages print no forms plugin's form; src/Search_Text.php its parts with
                               no WordPress function (a page's shown text, the plural table, which address is which
                               version, the index's JSON); src/Search_Forms.php (decisions with no WordPress function; point() uses WordPress's tag processor, tested in e2e) is which form
                               is a search form (GET to the home page, a control named s) and what it sends besides
@@ -119,7 +121,8 @@ plugin/                       the WordPress plugin: offprint.php, offprint/{admi
                               and committed, no dependency: main.js (every render of the search page loads it, alike;
                               it acts only at /search/: the visitor's words matched by match.js, WordPress's rules,
                               over index.json, the region region.js finds, lib/search.php's rule, swapped for a
-                              shell's, its stand-ins for the batches' results, the words as text only), match.js,
+                              shell's, its stand-ins for the batches' results, the words as text only, and the token
+                              slots outside the region filled), match.js,
                               region.js and forward.js;
                               src/Comments_View.php is what the admin bar says of comments and forms (counts of each
                               kind, and times);
@@ -304,8 +307,9 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
   sha256, so a change to one is a change to that test in the same commit, and `bin/check-site` refuses an export whose
   copies differ (and one that loads a script where it may not be: `main.js` only on search's pages, `forward.js` only on
   the home page). The visitor's words go only into text nodes and into the attribute values `value`, `placeholder`,
-  `title`, `alt` and `aria-label` that held the stand-in word exactly in a checked version of the page: never into
-  markup, a selector, a URL attribute or a script's or style's text. The script's own requests are same-origin, to files
+  `title`, `alt` and `aria-label` that held the stand-in word exactly in a checked version of the page (outside the
+  region, a token slot, only where the live page's attribute is still the file's): never into markup, a selector, a URL
+  attribute or a script's or style's text. The script's own requests are same-origin, to files
   under `/search/` and its own folder, with `mode: 'same-origin'` and `referrerPolicy: 'no-referrer'`, and carry no
   words. What it inserts is imported node by node, never as a string of markup, and `bin/check-site` (through
   `lib/search.php`, in both readings of a page) refuses a theme or a post whose part holds a script, an event handler, a
@@ -351,9 +355,9 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1570 tests
-node --test tests/*.test.js                 # 305 tests
-bash tests/check-site.test.sh               # 896
+composer install && vendor/bin/phpunit      # 1660 tests
+node --test tests/*.test.js                 # 334 tests
+bash tests/check-site.test.sh               # 903
 bash tests/new.test.sh                      # 381
 bash tests/publish.test.sh                  # 1501 (slow: several minutes)
 bash tests/adapter.test.sh                  # 2282 (slow: several minutes)
@@ -367,12 +371,12 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 983; needs Docker; not in CI
+bash tests/e2e.sh                           # 987; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
                                             # or the other suites that use its project
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh, compat-search.sh or rehearsal.sh
-bash tests/compat-search.sh twentytwentyfive  # 48 (a theme found unreadable: 7; before WordPress 6.5: 9); needs Docker and the network; not in CI;
+bash tests/compat-search.sh twentytwentyfive  # 50 (a theme found unreadable: 7; before WordPress 6.5: 9); needs Docker and the network; not in CI;
                                             # never beside e2e.sh, compat-seo.sh, compat-pagination.sh or rehearsal.sh
 bash tests/backup-real.sh                   # 15; needs the real age (brew install age); not in CI
 bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the real age; not in CI

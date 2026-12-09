@@ -362,8 +362,9 @@ function offprint_search_posts_problems( mixed $posts, array $exported ): array 
  * What a part the script inserts into a page may not hold, one short line each (names of elements and attributes only,
  * never the page's words): a script element of any namespace, an attribute starting `on` (an event handler runs when
  * inserted; an imported script element doesn't, but is refused anyway), a frame, a base (it moves every address), a
- * meta with http-equiv (a refresh), a form that doesn't send `s` by GET to /search/, a formaction, and a javascript: or
- * vbscript: address in href, src, action, formaction or xlink:href (read as a browser reads a scheme).
+ * meta with http-equiv (a refresh), a form that doesn't send `s` by GET to /search/, a formaction, formmethod, formtarget
+ * or formenctype (a button's own way of sending its form), a form attribute (a control of another form), and a
+ * javascript: or vbscript: address in href, src, action, formaction or xlink:href (read as a browser reads a scheme).
  */
 function offprint_search_inserted_problems( Dom\Element $root ): array {
 	$p = array();
@@ -382,7 +383,7 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 		} elseif ( 'script' === $name ) {
 			$p[] = 'a script element';
 		} elseif ( in_array( $name, array( 'iframe', 'frame', 'object', 'embed' ), true ) ) {
-			$p[] = "a $name element";
+			$p[] = ( 'frame' === $name ? 'a' : 'an' ) . " $name element";
 		} elseif ( 'base' === $name ) {
 			$p[] = 'a base element';
 		} elseif ( 'meta' === $name && $el->hasAttribute( 'http-equiv' ) ) {
@@ -393,7 +394,8 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 		if ( in_array( $name, array( 'animate', 'set', 'animatemotion', 'animatetransform' ), true ) ) {
 			// SVG animation can set an address (href) on its parent after the part is inserted, past the checks of
 			// every attribute below, and a script address can be one of the values it sets.
-			$target = strtolower( preg_replace( '/\A.*:/s', '', offprint_html_attr( $el, 'attributeName' ) ) );
+			// (attributeName read as a browser reads it: its ASCII white space trimmed, then any prefix dropped)
+			$target = strtolower( preg_replace( '/\A.*:/s', '', trim( offprint_html_attr( $el, 'attributeName' ), "\t\n\f\r " ) ) );
 			$to_script = false;
 			foreach ( array( 'values', 'to', 'from', 'by' ) as $k ) {
 				foreach ( explode( ';', offprint_html_attr( $el, $k ) ) as $v ) {
@@ -401,7 +403,7 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 				}
 			}
 			if ( 'href' === $target || $to_script ) {
-				$p[] = "an $name element that sets an address";
+				$p[] = ( 'set' === $name ? 'a' : 'an' ) . " $name element that sets an address";
 			}
 		}
 		foreach ( $el->attributes as $attr ) {
@@ -409,8 +411,14 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 			$label = strtolower( preg_replace( '/[^A-Za-z0-9:_.-]/', '?', substr( $attr->nodeName, 0, 40 ) ) );
 			if ( str_starts_with( strtolower( $attr->nodeName ), 'on' ) || str_starts_with( $an, 'on' ) ) {
 				$p[] = "an attribute named $label";
-			} elseif ( 'formaction' === $an ) {
-				$p[] = 'a formaction attribute';
+			} elseif ( in_array( $an, array( 'formaction', 'formmethod', 'formtarget', 'formenctype' ), true ) ) {
+				// What a button says of how its form is sent: elsewhere, by another method, into another window. A search
+				// form's own action and method are all that may send it (offprint_search_form_ok() asks them).
+				$p[] = "a $an attribute";
+			} elseif ( 'form' === $an && null === $attr->namespaceURI ) {
+				// A control that names a form by its id is that form's, wherever it stands: inserted, it would join a
+				// form of the page's own (a comment form's, say) and be sent with it.
+				$p[] = 'an element with a form attribute';
 			}
 			if ( in_array( $an, array( 'href', 'src', 'action', 'formaction' ), true ) && offprint_search_script_url( $attr->value ) ) {
 				$p[] = "a javascript: or vbscript: address in $an";
@@ -428,18 +436,29 @@ function offprint_search_script_url( string $value ): bool {
 	return str_starts_with( $v, 'javascript:' ) || str_starts_with( $v, 'vbscript:' );
 }
 
-/** A form the script may insert: GET (or none: GET), to /search/, with a control named s. */
+/**
+ * A form the script may insert: GET (or none: GET), to /search/, with a control named s that is its own (no form
+ * attribute: one that names a form is that form's), and no button in it that would send it another way (a formaction,
+ * formmethod, formtarget or formenctype of its own).
+ */
 function offprint_search_form_ok( Dom\Element $form ): bool {
 	if ( ! in_array( strtolower( trim( offprint_html_attr( $form, 'method' ), "\t\n\f\r " ) ), array( '', 'get' ), true )
 		|| '/search/' !== trim( offprint_html_attr( $form, 'action' ), "\t\n\f\r " ) ) {
 		return false;
 	}
+	$s = false;
 	foreach ( offprint_html_nodes( $form ) as $node ) {
-		if ( $node instanceof Dom\Element && 's' === offprint_html_attr( $node, 'name' ) ) {
-			return true;
+		if ( ! $node instanceof Dom\Element ) {
+			continue;
 		}
+		foreach ( array( 'formaction', 'formmethod', 'formtarget', 'formenctype' ) as $how ) {
+			if ( $node->hasAttribute( $how ) ) {
+				return false;
+			}
+		}
+		$s = $s || ( 's' === offprint_html_attr( $node, 'name' ) && ! $node->hasAttribute( 'form' ) );
 	}
-	return false;
+	return $s;
 }
 
 /**
@@ -497,7 +516,11 @@ function offprint_search_shell_reading( Dom\HTMLDocument $page, Dom\HTMLDocument
 			return $no( 'the search page for a search with nothing found shows a result marked as one' );
 		}
 		// identical to the empty page is fine: the script leaves the body as it is
-		return array( 'why' => '', 'sig' => null === $region ? null : array( $region['path'], offprint_search_names( $page->body, $region['path'] ) ) );
+		if ( null === $region ) {
+			return array( 'why' => '', 'sig' => null );
+		}
+		$inserted = offprint_search_region_problem( $region, $for );
+		return '' !== $inserted ? $no( $inserted ) : array( 'why' => '', 'sig' => array( $region['path'], offprint_search_names( $page->body, $region['path'] ) ) );
 	}
 	if ( null === $region ) {
 		return $no( "the search page for $for is the same as the empty one" );
@@ -524,7 +547,24 @@ function offprint_search_shell_reading( Dom\HTMLDocument $page, Dom\HTMLDocument
 			return $no( "the results are in two places on the page for $for" );
 		}
 	}
+	$inserted = offprint_search_region_problem( $region, $for );
+	if ( '' !== $inserted ) {
+		return $no( $inserted );
+	}
 	return array( 'why' => '', 'sig' => array( $region['path'], offprint_search_names( $page->body, $region['path'] ) ) );
+}
+
+/**
+ * R25: what the script would insert of a shell (its region, the theme's own markup of a search page, the stand-in
+ * results in it too) held to what an inserted part may not hold (offprint_search_inserted_problems): '' or one sentence
+ * naming the first thing found. A theme whose own search page holds one makes search off, not a failed publish: the
+ * theme is what can't be read, as a page with no region is. Asked of each reading the caller has (R33: the no-script
+ * reading is the tree DOMParser builds, the one the script imports).
+ */
+function offprint_search_region_problem( array $region, string $for ): string {
+	$problems = offprint_search_inserted_problems( $region['shell'] );
+	return array() === $problems ? ''
+		: "the search page for $for: the part of the page that changes holds what search can't put on a page ({$problems[0]})";
 }
 
 /**
@@ -534,7 +574,8 @@ function offprint_search_shell_reading( Dom\HTMLDocument $page, Dom\HTMLDocument
  * folder's either), a file is capped, a page with a NUL or ESC byte is refused as every page is, each is given the
  * reader's deadline (offprint_html_deadline() is always called: it ends the process on a slow one, so a unit test resets
  * it), and each is read as a browser that runs no script and as one that does (lib/html.php): a page with no scripting
- * reading is refused, and the two readings must give one region.
+ * reading is refused, and the two readings must give one region. What a shell's region holds (the theme's own markup of
+ * its results, which the script would insert) is held to offprint_search_inserted_problems in both readings (R25).
  */
 function offprint_search_readable( string $dir ): array {
 	$off = static fn( string $why ): array => array( 'on' => false, 'why' => $why );
@@ -550,11 +591,22 @@ function offprint_search_readable( string $dir ): array {
 		|| array() !== offprint_search_table_problems( $probe['table'] ?? null, $probe['numbers'] ?? null ) ) {
 		return $off( 'the search probe (probe.json) is not in the shape it should be' );
 	}
-	$token = $probe['token'];
-	$names = array_values( array_unique( $probe['table'] ) );
+	$why = offprint_search_shells_problem( $dir, $probe['token'], $probe['table'] );
+	return '' === $why ? array( 'on' => true, 'why' => '' ) : $off( $why );
+}
+
+/**
+ * Whether the search page ($dir/index.html) and its versions ($dir/shell/NAME.html, each name $table gives) can be read
+ * as search needs, given the stand-in words $token: '' or why not, a plain sentence for the site's owner (no page
+ * content in it). The probe's folder is asked so (offprint_search_readable), and an export's search/ folder, with the
+ * token and table its index.json gives (bin/check-site-search.php): one reading of both. $table has been checked
+ * (offprint_search_table_problems) by the caller, so each name is a shell's (none, count-N, form-K), never a path.
+ */
+function offprint_search_shells_problem( string $dir, string $token, array $table ): string {
+	$names = array_values( array_unique( $table ) );
 	// WordPress can write the folder: a linked shell folder would lead outside it.
 	if ( is_link( "$dir/shell" ) || ! is_dir( "$dir/shell" ) ) {
-		return $off( 'the search page versions (the shell folder) are not there' );
+		return 'the search page versions (the shell folder) are not there';
 	}
 	$read = static function ( string $file, string $what ) use ( $dir ): array {
 		$bytes = offprint_search_file( "$dir/$file", $what );
@@ -583,33 +635,33 @@ function offprint_search_readable( string $dir ): array {
 	};
 	$page = $read( 'index.html', 'the empty search page (index.html)' );
 	if ( isset( $page['why'] ) ) {
-		return $off( $page['why'] );
+		return $page['why'];
 	}
 	foreach ( $page['docs'] as $doc ) {
 		if ( array() !== offprint_search_mark_elements( $doc->body, OFFPRINT_SEARCH_MARK ) ) {
-			return $off( 'the empty search page holds a result mark' );
+			return 'the empty search page holds a result mark';
 		}
 	}
 	foreach ( $names as $name ) {
 		$none = 'none' === $name;
 		$shell = $read( "shell/$name.html", "the search page for $name" );
 		if ( isset( $shell['why'] ) ) {
-			return $off( $shell['why'] );
+			return $shell['why'];
 		}
 		$for = $none ? 'a search with nothing found' : 'a search with results';
 		$sigs = array();
 		foreach ( array( 0, 1 ) as $k ) {
 			$one = offprint_search_shell_reading( $page['docs'][ $k ], $shell['docs'][ $k ], $token, $none, $for );
 			if ( '' !== $one['why'] ) {
-				return $off( $one['why'] );
+				return $one['why'];
 			}
 			$sigs[] = $one['sig'];
 		}
 		// A theme whose two readings (a noscript in the head, say) put the region in different places can't be swapped
 		// by a script that finds it in the live page, which a browser that runs scripts built.
 		if ( $sigs[0] !== $sigs[1] ) {
-			return $off( "the search page for $for is read differently by a browser that runs scripts and one that doesn't" );
+			return "the search page for $for is read differently by a browser that runs scripts and one that doesn't";
 		}
 	}
-	return array( 'on' => true, 'why' => '' );
+	return '';
 }

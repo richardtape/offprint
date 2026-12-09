@@ -42,9 +42,9 @@ else bad "a site's names, addresses or ports left in the tool's code:"; echo "$h
 # which publish it serves, what to say when it doesn't) is in that host's adapter (adapters/, and lib/adapter.sh's
 # contract). Comments too. Files not yet committed are searched as well (--untracked).
 hits="$(git grep -n -I -i -E --untracked 'build\.json|wrangler|cloudflare|workers\.dev|GitHub Actions|Deploy workflow' \
-  -- bin/publish bin/check-site bin/check-site-addresses.php lib)"
-if [ -z "$hits" ]; then ok "no host named in bin/publish, bin/check-site, bin/check-site-addresses.php or lib/"
-else bad "a host named in bin/publish, bin/check-site, bin/check-site-addresses.php or lib/:"; echo "$hits"; fi
+  -- bin/publish bin/check-site bin/check-site-addresses.php bin/check-site-search.php lib)"
+if [ -z "$hits" ]; then ok "no host named in bin/publish, bin/check-site, bin/check-site-addresses.php, bin/check-site-search.php or lib/"
+else bad "a host named in bin/publish, bin/check-site, bin/check-site-addresses.php, bin/check-site-search.php or lib/:"; echo "$hits"; fi
 
 if git ls-files --error-unmatch templates/compose.yaml > /dev/null 2>&1; then
   hits="$(git grep -n -E '^name:' -- templates/compose.yaml)"

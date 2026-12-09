@@ -15,7 +15,9 @@ bin/new                       makes a new site folder outside every site and rep
                               site on the Mac uses), .gitignore, the first commit
 bin/publish                   export, check, back up (the database dump, encrypted with age to site.json's backup
                               recipients, as backup/db.sql.age), commit, push, then the adapter's deploy, and wait for
-                              the live site
+                              the live site; before the export, wp offprint search-probe into var/export/.probe, moved
+                              to var/search-probe and read there with lib/search.php, decides search on or off (off:
+                              a warning, with the reason), which the export (--search=) and bin/check-site are told
 bin/backup                    offprint backup verify (the committed backup opens with the owner's key, and is a whole
                               dump) and restore (the local database replaced from it or from a dump file, the one
                               before kept encrypted in var/before-restore/)
@@ -41,7 +43,15 @@ bin/check-site                the export checks; bin/check-site-addresses.php do
                               two scripts are the tool's own) and a forms plugin's form's (held to the comment form's
                               rules, its description to the tool's own Form_Description.php); both read each page as
                               lib/html.php does, and on a site with a pigeonhole the second reads a file a browser
-                              reads as XML with the XML parser too
+                              reads as XML with the XML parser too; bin/check-site-search.php the search ones, told on
+                              or off (CHECK_SITE_SEARCH; untold, search/index.html decides): with on, every file the
+                              index names is there and nothing else in search/, the index's shape, the search page's
+                              versions read as the probe's are, each batch holding each of its posts' results once and
+                              no other mark, and each part the script inserts (a version's region, a result, the
+                              button) free of what may not be inserted, in both readings; with off, no search/ and
+                              nothing sent to /search/; either way the four scripts the tool's own, loaded only by
+                              search's pages (main.js) and the home page (forward.js), no form still sending s to the
+                              home page with search on, and a warning for an index over 2,000,000 bytes compressed
 bin/setup-wp                  makes a site's local WordPress (certificate, containers, install, options); on a WordPress it
                               installs, deletes the untouched Sample Page; on any run, commits the tool's own plugin/
                               (never the copy WordPress can write) when HEAD doesn't have it
@@ -154,7 +164,9 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               parser builds (tests/fixtures/html-tree.php);
                               tests/search-match.test.js tests match.js; tests/search-browser.test.js the other
                               three (region.js against lib/search.php on its fixtures and on pages changed at random),
-                              and holds the four scripts' hashes;
+                              and holds the four scripts' hashes; tests/fixtures/search-export/ is an export's search
+                              files (search/ only: the suites copy the four scripts in), for tests/check-site.test.sh
+                              and tests/publish.test.sh, whose stand-in docker answers the probe and --search=on;
                               tests/fixtures/adapters/workflow is an adapter outside the tool, for tests/publish.test.sh;
                               tests/fixtures/forms-standin is a forms plugin's integration (the handler my-forms), for
                               tests/e2e.sh and tests/rehearsal.sh;
@@ -315,12 +327,12 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1544 tests
+composer install && vendor/bin/phpunit      # 1561 tests
 node --test tests/*.test.js                 # 297 tests
-bash tests/check-site.test.sh               # 815
+bash tests/check-site.test.sh               # 884
 bash tests/new.test.sh                      # 381
-bash tests/publish.test.sh                  # 1439 (slow: several minutes)
-bash tests/adapter.test.sh                  # 2281 (slow: several minutes)
+bash tests/publish.test.sh                  # 1491 (slow: several minutes)
+bash tests/adapter.test.sh                  # 2282 (slow: several minutes)
 bash tests/secret.test.sh                   # 335
 bash tests/agent.test.sh                    # 361
 bash tests/hosts-block.test.sh              # 4
@@ -331,7 +343,7 @@ bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 910; needs Docker; not in CI
+bash tests/e2e.sh                           # 916; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh or rehearsal.sh

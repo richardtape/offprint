@@ -22,12 +22,19 @@
 # with none:
 #   CHECK_SITE_PIGEONHOLE_PATH        its path
 #   CHECK_SITE_PIGEONHOLE_RECIPIENTS  its one or two age public keys, with a space between
-# Prints one line per failure and exits non-zero if there were any. A warning (from 80% of a limit) goes to stderr.
+# And whether the export was made with search, for the search checks:
+#   CHECK_SITE_SEARCH  on or off (bin/publish always says, once it has asked whether the theme's search page can be
+#                      read); unset or empty (offprint check, a test), on when the export has search/index.html, else
+#                      off, and the export is held to that
+# Prints one line per failure and exits non-zero if there were any. A warning (from 80% of a limit, or a search index
+# that is large to download) goes to stderr.
 # Exits 2, having read nothing, on a missing DIR, a missing or malformed host, or a malformed name or limit.
 # The address checks (links, images, forms, CSS, feeds) are in bin/check-site-addresses.php; the comment-form checks
 # (what a page's form carries is site.json's, the two scripts are the tool's own, a forms plugin's form can't post by
 # itself any more than the comment form can; each page read as a browser builds it, by one that runs scripts and by one
-# that doesn't) in bin/check-site-pigeonhole.php.
+# that doesn't) in bin/check-site-pigeonhole.php; the search checks (every file search's script reads and inserts is
+# what it trusts it to be, its scripts are the tool's own, and only search's own pages load them) in
+# bin/check-site-search.php.
 set -u
 # lib/site.sh first, found by the shell's own builtins: it makes the PATH safe to use before anything is looked up on it
 # (php, below, among others). Of the rest of it, only TOOL is used here.
@@ -101,7 +108,18 @@ fi
 if ! ( LC_ALL=C; [[ $to_come_bytes =~ $count_re ]] ) || [ "$to_come_bytes" -gt 1048576 ]; then
   echo "bin/check-site: CHECK_SITE_TO_COME_BYTES must be a whole number of at most 1048576." >&2; exit 2
 fi
+# Search: on or off, as bin/publish says (it asked the theme first, and told WordPress), checked before anything is read;
+# untold, decided by the export itself, which is then held to that (a lenient reading only for which it is: either way
+# every search file there is checked, or none may be there).
+search="${CHECK_SITE_SEARCH:-}"
+case "$search" in
+  on|off|"") ;;
+  *) echo "bin/check-site: CHECK_SITE_SEARCH must be on or off (or unset: then the export's search/index.html decides)." >&2; exit 2 ;;
+esac
 cd "$dir" || exit 2
+if [ -z "$search" ]; then
+  if [ -e search/index.html ] || [ -L search/index.html ]; then search=on; else search=off; fi
+fi
 fail=0
 bad() { echo "$1"; fail=1; }
 
@@ -203,6 +221,27 @@ forms="$(php "$here/check-site-pigeonhole.php" . "$TOOL/plugin/offprint" export 
 if [ "$forms_rc" = 2 ]; then echo "bin/check-site: $forms" >&2; exit 2; fi
 if [ "$forms_rc" != 0 ]; then bad "the comment-form check could not run: $forms"; forms=""; fi
 [ -z "$forms" ] || { printf '%s\n' "$forms"; fail=1; }
+
+# Search. Every file search's script reads (the index, the search page's versions, the batches of results, the button)
+# is WordPress's, and the script inserts parts of them into a visitor's page trusting what this check held them to: no
+# script, event handler, frame or form of another's there, each result where the index says, and its scripts the tool's
+# own, loaded only by search's own pages. With search off, WordPress was asked for none of it, and none may be there,
+# nor a form sent to /search/. Settings and this PHP's parser are checked there before anything is read (exit 2). A
+# line that starts "warning: " is a warning (the index is large to download), sent to stderr with the others; any other
+# line is a failure, and so is its exit 1, whatever its lines are (a file's name can't make a failure a warning).
+srch="$(php "$here/check-site-search.php" . "$TOOL/plugin/offprint" "$search" 2>&1)"; srch_rc=$?
+if [ "$srch_rc" = 2 ]; then echo "bin/check-site: $srch" >&2; exit 2; fi
+if [ "$srch_rc" != 0 ] && [ "$srch_rc" != 1 ]; then bad "the search check could not run: $srch"; srch=""; fi
+[ "$srch_rc" != 1 ] || fail=1
+while IFS= read -r l; do
+  case "$l" in
+    "") ;;
+    "warning: "*) echo "$l" >&2 ;;
+    *) echo "$l"; fail=1 ;;
+  esac
+done <<EOT
+$srch
+EOT
 
 # Size: the whole, compressed; how many files; each file. (A name with a line end in it is refused above, and may be
 # counted twice here.) The file to come counts in each, as if it were there.

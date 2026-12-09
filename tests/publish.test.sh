@@ -36,6 +36,14 @@ newcase() {
   echo '<rss><channel><link>https://www.example.com/</link></channel></rss>' > "$S/fixture/feed/index.xml"
   echo '<html><body>Hello</body></html>' > "$S/fixture/hello/index.html"
   echo 'Exported 4 files, 200 bytes.' > "$S/export_stdout"
+  # What the stand-in search probe writes (a theme whose search page can be read: tests/fixtures/search/block), and the
+  # search files the stand-in export adds when it is asked for search (--search=on): tests/fixtures/search-export's,
+  # whose index's posts are /hello/ and /, and the tool's four scripts where the plugin copy serves them. So a publish
+  # here has search on, unless the case says otherwise (probe_exit, probe_stdout: what the probe ends with instead).
+  cp -R "$SRC/tests/fixtures/search/block" "$S/probe"
+  mkdir -p "$S/search_fixture/wp-content/mu-plugins/offprint/search"
+  cp -R "$SRC/tests/fixtures/search-export/search" "$S/search_fixture/"
+  cp "$SRC/plugin/offprint/search/"*.js "$S/search_fixture/wp-content/mu-plugins/offprint/search/"
   echo 0 > "$S/export_exit"; echo 0 > "$S/dump_exit"
   printf -- '-- MariaDB dump\nCREATE TABLE t (a int);\nINSERT INTO t VALUES (1);\n\n-- Dump completed\n' > "$S/dump_body"
   # The stand-in docker notes each compose call (as one line, and argument by argument, and the OFFPRINT_* variables it
@@ -108,11 +116,22 @@ case "$*" in
   "exec "*"wp post delete 2 --force") [ -f "$STUB_DIR/post_delete_fails" ] && { echo "Error: Failed deleting post 2." >&2; exit 1; }
     rm -f "$STUB_DIR/post2.json"; echo "Success: Deleted post 2."; exit 0 ;;
   "exec "*"wp option update "*|"exec "*"wp rewrite structure "*) exit 0 ;;
+  # The search probe: writes $STUB_DIR/probe into var/export/.probe (inside var/export's mount, as the publish asks), or
+  # ends as probe_exit and probe_stdout say; on_probe runs as it writes (WordPress doing more than it was asked).
+  "exec "*"wp offprint search-probe "*)
+    [ -f "$STUB_DIR/on_probe" ] && /bin/sh "$STUB_DIR/on_probe"
+    if [ -f "$STUB_DIR/probe_exit" ]; then cat "$STUB_DIR/probe_stdout" 2>/dev/null; exit "$(cat "$STUB_DIR/probe_exit")"; fi
+    case "$*" in *" --out=/var/www/export/.probe") ;; *) echo "Error: the stand-in probe was given another folder." ; exit 1 ;; esac
+    cp -R "$STUB_DIR/probe" "$PWD/var/export/.probe"
+    echo "Wrote the search page and 3 versions of it."; exit 0 ;;
   "exec "*"wp offprint export"*)
+    # what the export found in var/export as it started (the probe's folder must be gone by then)
+    ( cd "$PWD/var/export" && find . -mindepth 1 ) > "$STUB_DIR/export_found"
     [ -f "$STUB_DIR/stage_during" ] && git -C "$PWD" add stray.txt
     [ -f "$STUB_DIR/export_sleep" ] && sleep 2
     [ -f "$STUB_DIR/export_stderr_only" ] && { echo "Error: There has been a critical error on this website." >&2; exit 1; }
     [ -f "$STUB_DIR/export_leaves_nothing" ] || cp -R "$STUB_DIR/fixture/." "$PWD/var/export/"
+    case "$*" in *" --search=on") [ -f "$STUB_DIR/export_leaves_nothing" ] || cp -R "$STUB_DIR/search_fixture/." "$PWD/var/export/" ;; esac
     [ -f "$STUB_DIR/export_fifo" ] && mkfifo "$PWD/var/export/pipe"
     [ -d "$STUB_DIR/plant_wp" ] && mkdir -p "$PWD/wp-content/plugins" && cp -R "$STUB_DIR/plant_wp" "$PWD/wp-content/plugins/planted"
     # (as on_install for setup-wp: WordPress writing wp-content/ while it exports)
@@ -175,6 +194,8 @@ STUB
   git -C "$c" push -q origin main
   commits0="$(git -C "$c" rev-list --count HEAD)"
 }
+# made: a folder (printed) holding what the stand-in export makes with search on: the fixture and search's files.
+made() { rm -rf "$tmp/case$n/made"; cp -R "$S/fixture" "$tmp/case$n/made" && cp -R "$S/search_fixture/." "$tmp/case$n/made/" && echo "$tmp/case$n/made"; }
 bare_newcase() { no_plugin=1; newcase "$@"; no_plugin=0; }   # newcase, the site with no plugin yet
 # toolcopy: a copy of the tool for this case alone (bin/, lib/, templates/, plugin/), so the case can change one of its
 # scripts; pub runs that copy from then on.
@@ -248,7 +269,8 @@ valid "$t"; oldsite "$t"; oldbackup "$t"; nocommit "$t"
 # --- success, no push ---
 newcase; pub --no-push; t="success with --no-push"
 check "$t: exits 0" 0 "$code"; valid "$t"
-check "$t: site/ equals the export" "" "$(diff -r "$c/site" "$S/fixture" 2>&1)"
+check "$t: site/ equals the export (search's files too)" "" "$(diff -r "$c/site" "$c/var/export" 2>&1)"
+check "$t: (which is the stand-in's, search's files too)" "" "$(diff -r "$c/var/export" "$(made)" 2>&1)"
 check "$t: db.sql.age is the new dump, encrypted" "yes" "$(grep -q 'INSERT INTO t' "$c/backup/db.sql.age" && echo yes)"
 check "$t: one new commit" "$((commits0 + 1))" "$(git -C "$c" rev-list --count HEAD)"
 check "$t: commit touches only site/, wp-content/, backup/" "" \
@@ -258,7 +280,7 @@ check "$t: no trailers in the message" 1 "$(git -C "$c" log -1 --format=%B | gre
 check "$t: nothing pushed" "$commits0" "$(git -C "$O" rev-list --count main)"
 check "$t: lock removed" no "$([ -e "$c/var/publish.lock" ] && echo yes || echo no)"
 compose_only "$t"
-check "$t: asked whether WordPress runs, exported, dumped" "ps exec exec" \
+check "$t: asked whether WordPress runs, for its search page, exported, dumped" "ps exec exec exec" \
   "$(awk '{ for (i = 1; i <= NF; i++) if ($i == "ps" || $i == "exec") { printf "%s%s", (n++ ? " " : ""), $i; break } }' "$S/docker.calls")"
 # Whose the compose project is: asked of Docker once for the whole publish, for this site's project name.
 check "$t: asked docker ps -a once, for the project's containers and their folders" \
@@ -363,7 +385,7 @@ newcase; pub --dry-run; t="--dry-run"
 check "$t: exits 0" 0 "$code"; check "$t: state" checking "$(js state)"
 check "$t: message" "Dry run: a copy of the export passed the checks; the export is in var/export, and nothing else changed." "$(js message)"; valid "$t"
 check "$t: the checked copy is gone" no "$([ -e "$c/site.new" ] && echo yes || echo no)"
-check "$t: the export is in var/export" "" "$(diff -r "$c/var/export" "$S/fixture" 2>&1)"
+check "$t: the export is in var/export" "" "$(diff -r "$c/var/export" "$(made)" 2>&1)"
 oldsite "$t"; oldbackup "$t"; nocommit "$t"
 check "$t: no dump was asked for" 0 "$(grep -c mariadb-dump "$S/docker.calls")"
 check "$t: working tree clean" "" "$(git -C "$c" status --porcelain)"
@@ -396,6 +418,84 @@ newcase; printf 'Warning: w1\nError: Could not fetch /hello/\n' > "$S/export_std
 check "$t: the warning is printed after the failure" "  Warning: w1" "$(printf '%s\n' "$out" | tail -n 1)"
 newcase; printf 'Warning: w1\nExported 4 files, 200 bytes.\n' > "$S/export_stdout"; pub; t="a warning on a full run"
 check "$t: live" live "$(js state)"; check "$t: warnings kept to the end" '["Warning: w1"]' "$(js warnings)"
+
+# --- search: before the export, WordPress is asked for its search page (wp offprint search-probe), which the Mac reads
+# with the tool's own lib/search.php; the export is then made with search on or off, and the check told which ---
+search_off() {  # the warning a publish gives when search is off, for the reason $1
+  printf "Warning: search is off: the theme's search page can't be read (%s). Search boxes show the home page, as before. See docs/known-limitations.md." "$1"
+}
+exists() { if [ -e "$1" ] || [ -L "$1" ]; then echo yes; else echo no; fi; }
+calls_of() { grep -n "$1" "$S/docker.calls" | head -n 1 | cut -d: -f1; }
+newcase; pub --no-push; t="search: a theme whose search page can be read"
+check "$t: committed" "0|$((commits0 + 1))" "$code|$(git -C "$c" rev-list --count HEAD)"
+check "$t: WordPress was asked for its search page, into var/export/.probe" 1 "$(grep -c 'exec -T -u www-data wordpress wp offprint search-probe --out=/var/www/export/.probe$' "$S/docker.calls")"
+check "$t: before the export" yes "$([ "$(calls_of search-probe)" -lt "$(calls_of 'offprint export')" ] && echo yes)"
+check "$t: the export was asked for search" 1 "$(grep -c 'wp offprint export --out=/var/www/export --search=on$' "$S/docker.calls")"
+check "$t: the probe's folder was gone when the export started (var/export was empty)" "" "$(cat "$S/export_found")"
+check "$t: and is left nowhere" "no|no" "$(exists "$c/var/export/.probe")|$(exists "$c/var/search-probe")"
+check "$t: search's files are published" "site/search/index.html|site/search/index.json" "$(git -C "$c" ls-tree -r --name-only HEAD -- site/search | grep -E 'index\.(html|json)$' | paste -sd'|' -)"
+check "$t: no warning" "[]" "$(js warnings)"
+# The check is told on or off (CHECK_SITE_SEARCH), never left to decide by the export: each case below would pass a
+# check that decided by whether the export has search/index.html.
+newcase; rm -rf "$S/search_fixture"; mkdir "$S/search_fixture"; pub --no-push; t="search: on, and a WordPress that made none of search's files"
+check "$t: refused by the check, told search is on" "1|The export failed the checks, nothing was published: search/index.html: is not in the export as a file, and search needs it." "$code|$(js message)"; nocommit "$t"
+newcase; cp -R "$SRC/tests/fixtures/search/no-mark" "$S/probe.new"; rm -rf "$S/probe"; mv "$S/probe.new" "$S/probe"
+cp -R "$S/search_fixture/." "$S/fixture/"; pub --no-push; t="search: off, and a WordPress that made search's files all the same"
+check "$t: refused by the check, told search is off" 1 "$code"
+contains "$t: (search's files, there with search off)" "The export failed the checks, nothing was published: search/: the export has a search folder, but search is off for it" "$(js message)"; nocommit "$t"
+# A theme whose search page can't be read: search off, with the reason lib/search.php gives, as a warning.
+newcase; rm -rf "$S/probe"; cp -R "$SRC/tests/fixtures/search/no-mark" "$S/probe"; pub --no-push; t="search: a theme whose search page can't be read"
+check "$t: published" "0|$((commits0 + 1))" "$code|$(git -C "$c" rev-list --count HEAD)"
+check "$t: the export was asked for no search" 1 "$(grep -c 'wp offprint export --out=/var/www/export --search=off$' "$S/docker.calls")"
+check "$t: the warning says why" "[$(search_off "the search page for a search with results shows no result marked as one" | php -r 'echo json_encode(stream_get_contents(STDIN), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);')]" "$(js warnings)"
+check "$t: and is printed at the end" "  $(search_off "the search page for a search with results shows no result marked as one")" "$(printf '%s\n' "$out" | tail -n 1)"
+check "$t: no search file is published" "" "$(git -C "$c" ls-tree -r --name-only HEAD -- site/search)"
+check "$t: the probe's folder is left nowhere" "no|no|" "$(exists "$c/var/export/.probe")|$(exists "$c/var/search-probe")|$(cat "$S/export_found")"
+# R25: a theme whose own result markup holds what the script may not insert is off, with the warning: not a failure.
+newcase; php -r '$f = $argv[1]; file_put_contents($f, str_replace("<h2><a href=\"/post-12/\">", "<script>x()</script><h2><a href=\"/post-12/\">", file_get_contents($f)));' "$S/probe/shell/form-1.html"
+pub --no-push; t="search: a theme whose results hold a script (R25)"
+check "$t: published, search off" "0|1" "$code|$(grep -c 'export --out=/var/www/export --search=off$' "$S/docker.calls")"
+contains "$t: the warning names it" "(the search page for a search with results: the part of the page that changes holds what search can't put on a page (a script element))." "$(js warnings)"
+# The probe's exit 3: search can't be made, for a reason of the site's; the reason is one of the plugin's lines, matched,
+# never shown as WordPress wrote it.
+for spec in "No published post to show as a search result.|no published post to show as a search result" \
+  "The site language's plural rule can't be read.|the site language's plural rule can't be read" \
+  "The site language's plural rule has a form search can't show.|the site language's plural rule has a form search can't show"; do
+  newcase; echo 3 > "$S/probe_exit"; printf 'Notice: something a plugin printed\n%s\n' "${spec%%|*}" > "$S/probe_stdout"; pub --no-push
+  t="search: the probe says '${spec%%|*}'"
+  check "$t: published, search off" "0|1" "$code|$(grep -c 'export --out=/var/www/export --search=off$' "$S/docker.calls")"
+  contains "$t: the warning gives the reason" "$(search_off "${spec#*|}")" "$(js warnings)"
+done
+newcase; echo 3 > "$S/probe_exit"; printf '<b>Search is off</b> because https://mysite.test/ says so\n' > "$S/probe_stdout"; pub --no-push; t="search: the probe exits 3 with a line of its own"
+check "$t: published, search off" "0|1" "$code|$(grep -c 'export --out=/var/www/export --search=off$' "$S/docker.calls")"
+contains "$t: the warning gives a reason of the tool's" "$(search_off "WordPress said search can't be made, for a reason this Offprint doesn't know")" "$(js warnings)"
+check "$t: nothing of WordPress's line in the status" 0 "$(grep -c 'mysite.test\|<b>' "$c/var/status.json")"
+# Any other failure of the probe fails the publish, as the export's does.
+newcase; echo 1 > "$S/probe_exit"; printf 'Error: https://www.example.com/search/ answered 500.\n' > "$S/probe_stdout"; pub; t="search: the probe fails"
+check "$t: the publish fails, with the probe's error" "1|failed|The search probe failed: https://www.example.com/search/ answered 500." "$code|$(js state)|$(js message)"; valid "$t"
+check "$t: the export never ran" 0 "$(grep -c 'wp offprint export' "$S/docker.calls")"; nocommit "$t"; oldsite "$t"
+newcase; echo 255 > "$S/probe_exit"; : > "$S/probe_stdout"; pub; t="search: the probe crashes, saying nothing"
+check "$t: the publish fails" "1|The search probe failed; see var/publish.log" "$code|$(js message)"; nocommit "$t"
+# What the probe leaves is WordPress's: a folder that is a link is not read, and anything else it put in var/export goes
+# before the export.
+newcase; printf 'ln -s "%s" "$PWD/var/export/.probe.real"; echo x > "$PWD/var/export/left.txt"\n' "$S/probe" > "$S/on_probe"
+pub --no-push; t="search: the probe leaves something else in var/export"
+check "$t: published" 0 "$code"; check "$t: the export still started from an empty var/export" "" "$(cat "$S/export_found")"
+newcase; mkdir -p "$tmp/case$n/elsewhere"; cp -R "$SRC/tests/fixtures/search/block/." "$tmp/case$n/elsewhere/"
+printf 'rm -f "$PWD/var/export/.probe"; ln -s "%s" "$PWD/var/export/.probe"\n' "$tmp/case$n/elsewhere" > "$S/on_probe"; echo 0 > "$S/probe_exit"; : > "$S/probe_stdout"
+pub --no-push; t="search: the probe's folder is a link (to a readable one)"
+check "$t: published, search off" "0|1" "$code|$(grep -c 'export --out=/var/www/export --search=off$' "$S/docker.calls")"
+contains "$t: the warning says why" "$(search_off "the search probe left no folder to read")" "$(js warnings)"
+check "$t: the link is gone, and what it led to is untouched" "no|no|yes" "$(exists "$c/var/export/.probe")|$(exists "$c/var/search-probe")|$(exists "$tmp/case$n/elsewhere/probe.json")"
+# The Mac reads the probe with the tool's own lib/search.php: when it can't, nothing is published.
+newcase; toolcopy; printf '<?php\nexit( 5 );\n' > "$T/lib/search.php"; pub --no-push; t="search: the Mac can't read the probe"
+check "$t: the publish fails" "1|The theme's search page couldn't be read on this Mac (see var/publish.log); nothing was published." "$code|$(js message)"
+check "$t: the export never ran" 0 "$(grep -c 'wp offprint export' "$S/docker.calls")"; nocommit "$t"
+check "$t: the probe's folder is left nowhere" "no|no" "$(exists "$c/var/export/.probe")|$(exists "$c/var/search-probe")"
+# A dry run asks too, and leaves the export with search's files in var/export, and no probe.
+newcase; pub --dry-run; t="search: a dry run"
+check "$t: passes, search on" "0|1" "$code|$(grep -c 'export --out=/var/www/export --search=on$' "$S/docker.calls")"
+check "$t: the export in var/export has search, and no probe" "yes|no|no" "$(exists "$c/var/export/search/index.json")|$(exists "$c/var/export/.probe")|$(exists "$c/var/search-probe")"
 
 # --- fix round 1 ---
 newcase; touch "$S/export_stderr_only"; echo 1 > "$S/export_exit"; : > "$S/export_stdout"; pub; t="export fails with an error only on stderr"
@@ -452,7 +552,7 @@ check "$t: failed" failed "$(js state)"; valid "$t"; oldsite "$t"; nocommit "$t"
 # The limit puts the fixture at about 90% of it, well inside the 80–100% band: the copy that is
 # checked packs to a few bytes more or less than the fixture (file times), so a limit that put it
 # at exactly 80% made this case fail now and then (and a failed CI run stops a publish deploying).
-newcase; size="$(tar -czf - -C "$S/fixture" . | wc -c | tr -d ' ')"
+newcase; size="$(tar -czf - -C "$(made)" . | wc -c | tr -d ' ')"
 echo "ADAPTER_MAX_TOTAL_BYTES=$((size * 10 / 9))" >> "$c/adapters/workflow/adapter.sh"; git -C "$c" commit -q -am "a smaller limit"
 pub --dry-run; t="size warning"
 contains "$t: on the terminal" "warning: the site is" "$out"; contains "$t: in status.json" "over 80%" "$(js warnings)"; valid "$t"
@@ -1052,19 +1152,21 @@ newcase "My Sites/a&b"; pub --no-push; t="a site folder at 'My Sites/a&b'"
 check "$t: exits 0" 0 "$code"; valid "$t"
 check "$t: ends Committed, not pushed" "[checking] Committed, not pushed (--no-push)." "$(printf '%s\n' "$out" | tail -n 1)"
 check "$t: one new commit" "$((commits0 + 1))" "$(git -C "$c" rev-list --count HEAD)"
-check "$t: site/ equals the export" "" "$(diff -r "$c/site" "$S/fixture" 2>&1)"
+check "$t: site/ equals the export (search's files too)" "" "$(diff -r "$c/site" "$c/var/export" 2>&1)"
+check "$t: (which is the stand-in's, search's files too)" "" "$(diff -r "$c/var/export" "$(made)" 2>&1)"
 check "$t: db.sql.age is the new dump, encrypted" "yes" "$(grep -q 'INSERT INTO t' "$c/backup/db.sql.age" && echo yes)"
 compose_only "$t"
 check "$t: the site folder reaches docker as one argument, every time" "" \
   "$(W="[compose][-p][example][--project-directory][$(cd "$c" && pwd -P)][-f][$(cd "$T" && pwd -P)/templates/compose.yaml][" \
     awk 'index($0, ENVIRON["W"]) != 1' "$S/docker.argv" 2>&1)"
-check "$t: (three calls)" 3 "$(wc -l < "$S/docker.argv" | tr -d ' ')"
+check "$t: (four calls)" 4 "$(wc -l < "$S/docker.argv" | tr -d ' ')"
 pub --no-push; t="the same site folder, nothing changed"; check "$t: state" unchanged "$(js state)"
 # Run from a folder inside the site, with no OFFPRINT_SITE: it finds the site above and works there.
 newcase; out="$(cd "$c/wp-content" && env -u OFFPRINT_SITE PATH="$S/bin:$PATH" STUB_DIR="$S" /bin/bash "$T/bin/publish" --no-push 2>&1)"; code=$?
 t="run from wp-content/, with no OFFPRINT_SITE"
 check "$t: exits 0" 0 "$code"; check "$t: one new commit" "$((commits0 + 1))" "$(git -C "$c" rev-list --count HEAD)"
-check "$t: site/ equals the export" "" "$(diff -r "$c/site" "$S/fixture" 2>&1)"; compose_only "$t"
+check "$t: site/ equals the export (search's files too)" "" "$(diff -r "$c/site" "$c/var/export" 2>&1)"
+check "$t: (which is the stand-in's, search's files too)" "" "$(diff -r "$c/var/export" "$(made)" 2>&1)"; compose_only "$t"
 # Outside any site folder: one clear message, exit 2, nothing started (Review Focus 4).
 newcase; out="$(cd "$tmp/nosite" && PATH="$S/bin:$PATH" STUB_DIR="$S" /bin/bash "$T/bin/publish" --no-push 2>&1)"; code=$?; t="run outside any site folder"
 check "$t: exits 2" 2 "$code"; check "$t: says so" "$nosite_msg" "$out"

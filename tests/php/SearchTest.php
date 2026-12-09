@@ -558,4 +558,130 @@ final class SearchTest extends TestCase
         $p = self::inserted('<p on' . str_repeat('x', 200) . '="1">a</p>');
         $this->assertLessThan(120, strlen($p[0]));
     }
+
+    // ---- Task 8: what lib/search.php adds for the checks and the publish ----
+
+    /** A copy of the block fixture in a folder of its own, $edit given each shell's path and bytes to change. */
+    private static function blockCopy(?callable $edit = null): string
+    {
+        $tmp = sys_get_temp_dir() . '/offprint-search-' . bin2hex(random_bytes(4));
+        mkdir("$tmp/shell", 0777, true);
+        foreach (['probe.json', 'index.html'] as $f) {
+            copy(self::DIR . "/block/$f", "$tmp/$f");
+        }
+        foreach (glob(self::DIR . '/block/shell/*.html') as $f) {
+            $bytes = (string) file_get_contents($f);
+            file_put_contents("$tmp/shell/" . basename($f), null === $edit ? $bytes : $edit(basename($f), $bytes));
+        }
+        return $tmp;
+    }
+
+    /** R25: the shells' results with $add put in the first result, of each results shell. */
+    private static function resultHolds(string $add): callable
+    {
+        return static fn (string $name, string $bytes): string => 'none.html' === $name ? $bytes
+            : str_replace('<h2><a href="/post-12/">Result 1</a></h2>', '<h2><a href="/post-12/">Result 1</a></h2>' . $add, $bytes);
+    }
+
+    public static function themesOwnResultMarkup(): iterable
+    {
+        yield 'a script element' => ['<script>1</script>', 'a script element'];
+        yield 'an event handler' => ['<img src="/i.png" onerror="x()">', 'onerror'];
+        yield 'a frame' => ['<iframe src="/v/"></iframe>', 'iframe'];
+        yield 'a form that posts' => ['<form method="post" action="/c/"><input name="s"></form>', 'form'];
+        // R33: the script imports the no-script reading (DOMParser's), where a noscript's content is markup
+        yield 'an event handler in a noscript' => ['<noscript><img src="/i.png" onload="x()"></noscript>', 'onload'];
+    }
+
+    #[DataProvider('themesOwnResultMarkup')]
+    public function testAThemeWhoseResultsHoldWhatTheScriptMayNotInsertIsUnreadableR25(string $add, string $word): void
+    {
+        $tmp = self::blockCopy(self::resultHolds($add));
+        try {
+            $r = offprint_search_readable($tmp);
+            $this->assertFalse($r['on']);
+            $this->assertStringContainsString('the part of the page that changes holds what search can\'t put on a page', $r['why']);
+            $this->assertStringContainsString($word, $r['why']);
+            $this->assertStringNotContainsString('abcdef0123456789abcdef01', $r['why']);
+        } finally {
+            exec('rm -rf ' . escapeshellarg($tmp));
+        }
+    }
+
+    public function testTheSameShellsWithoutItAreReadable(): void
+    {
+        $tmp = self::blockCopy(self::resultHolds('<p>more words</p>'));
+        try {
+            $this->assertSame(['on' => true, 'why' => ''], offprint_search_readable($tmp));
+        } finally {
+            exec('rm -rf ' . escapeshellarg($tmp));
+        }
+    }
+
+    public function testWhatIsOutsideThePartThatChangesIsNotAsked(): void
+    {
+        // the theme's own script, in every version alike, is never inserted
+        $tmp = self::blockCopy();
+        try {
+            $this->assertStringContainsString('<script src="/wp-includes/js/theme.js"></script>', (string) file_get_contents("$tmp/shell/form-1.html"));
+            $this->assertTrue(offprint_search_readable($tmp)['on']);
+        } finally {
+            exec('rm -rf ' . escapeshellarg($tmp));
+        }
+    }
+
+    public function testTheShellsAreAskedOfAnyFolderGivenItsTokenAndTable(): void
+    {
+        // what bin/check-site-search.php asks of an export's search/ folder (its token and table from index.json)
+        $probe = json_decode((string) file_get_contents(self::DIR . '/block/probe.json'), true);
+        $this->assertSame('', offprint_search_shells_problem(self::DIR . '/block', $probe['token'], $probe['table']));
+        $this->assertStringContainsString('shows no result marked as one', offprint_search_shells_problem(self::DIR . '/no-mark', $probe['token'], $probe['table']));
+        $tmp = self::blockCopy(self::resultHolds('<script>1</script>'));
+        try {
+            $this->assertStringContainsString('a script element', offprint_search_shells_problem($tmp, $probe['token'], $probe['table']));
+        } finally {
+            exec('rm -rf ' . escapeshellarg($tmp));
+        }
+    }
+
+    public function testAFramesetIsNoBodyToTheRegionNorToTheShells(): void
+    {
+        // N1: null is "no region", which is also "the bodies are equal": a frameset is refused before it is asked
+        $doc = offprint_html_parse('<!doctype html><frameset><frame src="/a/"></frameset>');
+        $this->assertNull(offprint_search_region($doc, $doc));
+        $probe = json_decode((string) file_get_contents(self::DIR . '/block/probe.json'), true);
+        $this->assertStringContainsString('no body', offprint_search_shells_problem(self::DIR . '/frameset', $probe['token'], $probe['table']));
+    }
+
+    public static function insertedBadToo(): iterable
+    {
+        // N3: a browser reads attributeName with its ASCII white space trimmed
+        yield 'set href, spaced' => ['<svg><a><set attributeName=" href " to="/x/"/></a></svg>', 'set'];
+        yield 'animate xlink:href, tab and newline' => ['<svg><a><animate attributeName="&#9;xlink:href&#10;" values="/a/;/b/"/></a></svg>', 'animate'];
+        // what a form's own button says of how it is sent
+        yield 'formmethod' => ['<form action="/search/"><input name="s"><button formmethod="post">a</button></form>', 'formmethod'];
+        yield 'formtarget' => ['<form action="/search/"><input name="s"><button formtarget="_blank">a</button></form>', 'formtarget'];
+        yield 'formenctype' => ['<form action="/search/"><input name="s"><button formenctype="text/plain">a</button></form>', 'formenctype'];
+        // a control another form's: it would join that form, wherever on the page it is
+        yield 'a control of another form' => ['<input name="comment" form="commentform">', 'a form attribute'];
+        yield 'the s of another form' => ['<form action="/search/"><input name="s" form="other"></form>', 'form'];
+    }
+
+    #[DataProvider('insertedBadToo')]
+    public function testEachInsertedProblemIsNamedToo(string $html, string $word): void
+    {
+        $p = self::inserted($html);
+        $this->assertNotSame([], $p, $html);
+        $this->assertStringContainsString($word, strtolower(implode("\n", $p)));
+    }
+
+    public function testASearchFormWhoseOwnSIsAnotherFormsIsNoSearchForm(): void
+    {
+        $doc = offprint_html_parse('<!doctype html><body><form id="f" action="/search/"><input name="s" form="other"></form></body>');
+        $this->assertFalse(offprint_search_form_ok($doc->getElementById('f')));
+        $doc = offprint_html_parse('<!doctype html><body><form id="f" action="/search/"><input name="s"><button formmethod="post">a</button></form></body>');
+        $this->assertFalse(offprint_search_form_ok($doc->getElementById('f')));
+        $doc = offprint_html_parse('<!doctype html><body><form id="f" action="/search/"><input name="s"><button type="submit">a</button></form></body>');
+        $this->assertTrue(offprint_search_form_ok($doc->getElementById('f')));
+    }
 }

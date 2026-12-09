@@ -1010,6 +1010,17 @@ se_inserted() {
     }
     echo ($argv[3] ?? "") === "count" ? $n : implode("; ", $out);' "$PWD" "$1" "${2:-}"
 }
+# se_checked LABEL [on|off]: the search check (bin/check-site-search.php, as bin/check-site runs it) on the last export
+# (SE), told search is on (or off), as bin/publish tells bin/check-site: every file of search's held to what search's
+# script trusts it to be, or none there. (Not the whole bin/check-site: this site's password-protected post prints
+# WordPress's password form, to wp-login.php, which the address check refuses whatever search is.) Its refusals, not
+# its warnings.
+se_checked() {
+  SE_LINES=$(CHECK_SITE_HOST="$SITE_PUBLIC_HOST" php "$TOOL/bin/check-site-search.php" "$SE" "$TOOL/plugin/offprint" "${2:-on}" 2>&1)
+  SE_CHECK=$?
+  SE_LINES=$(printf '%s\n' "$SE_LINES" | grep -v '^warning: ' | head -8 | paste -sd'|' -)
+  check "$1 passes the search check, told search is ${2:-on} ($SE_LINES)" equals "$SE_CHECK|$SE_LINES" "0|"
+}
 # se_count DIR: how many posts the index holds (0 when there is no index to read).
 se_count() { local n; n=$(sr_json "$1/search/index.json" 'count($j["posts"])' 2>/dev/null); case $n in '' | *[!0-9]*) echo 0 ;; *) echo "$n" ;; esac; }
 
@@ -1057,6 +1068,14 @@ cat >"$E2E_EXPORT/inserted.txt" <<'HTML'
 <form action="javascript:x()"></form>
 <svg><a xlink:href="javascript:x()"></a></svg>
 <button formaction="javascript:x()">a</button>
+<form action="/search/"><input name="s"><button formmethod="post">a</button></form>
+<form action="/search/"><input name="s"><button formtarget="_blank">a</button></form>
+<form action="/search/"><input name="s"><button formenctype="text/plain">a</button></form>
+<input name="comment" form="commentform">
+<form action="/search/"><input name="s" form="other"></form>
+<svg><a><set attributeName=" href " to="/x/"/></a></svg>
+<svg><a><animate attributeName="&#9;xlink:href&#10;" values="/a/;/b/"/></a></svg>
+<form action="/search/"><input name="s"><button type="submit">Go</button></form>
 HTML
 SE_WP_VERDICTS=$(wp eval 'foreach (file("/var/www/export/inserted.txt", FILE_IGNORE_NEW_LINES) as $html) { echo Offprint\Search::refused($html) === "" ? "ok" : "refused", "\n"; }')
 SE_MAC_VERDICTS=$(php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
@@ -1200,6 +1219,7 @@ check "search export: no file says $LOCAL"              never_says "$SE" "$LOCAL
 # R22.
 SE_INSERTED=$(se_inserted "$SE")
 check "search export: every result in every batch passes the Mac's check of what search's script inserts ($SE_INSERTED)" equals "$SE_INSERTED" ""
+se_checked "search export: the export"
 check "search export: control: the check reads the results" test "$(se_inserted "$SE" count)" -ge "$SE_N"
 for se_id in "$SE_EMBED" "$SE_FRAME" "$SE_FORM" "$SE_BARE"; do
   check "search export: post $se_id, whose own page holds an embed, a frame or a form, is found" contains " $SE_IDS " " $se_id "
@@ -1233,6 +1253,7 @@ se_export search-off off
 check "search off: exits 0"                               equals "$EXPORT_STATUS" 0
 check "search off: no file of search's"                   test ! -e "$SE/search"
 check "search off: control: the export is there"          test -s "$SE/hello-static/index.html"
+se_checked "search off: the export" off
 check "search off: the run left behind is removed"        sr_no_run
 
 # Not asked, search is off; asked anything but on or off, the export refuses before it starts.
@@ -1301,6 +1322,7 @@ check "search forms export: ... neither is left out"      lacks "$EXPORT_OUT" "/
 check "search forms export: ... nor the other"            lacks "$EXPORT_OUT" "/hand-search-post/ is left out"
 SF_INSERTED=$(se_inserted "$SE")
 check "search forms export: every result passes the Mac's check of what search's script inserts ($SF_INSERTED)" equals "$SF_INSERTED" ""
+se_checked "search forms export: the export"
 check "search forms export: the forwarder is on the home page, once" equals "$(grep -oF "$SF_FWD" "$SE/index.html" | wc -l | tr -d ' ')" 1
 check "search forms export: ... and on no other page"     equals "$(grep -rlF 'search/forward.js' --include='*.html' "$SE" | paste -sd' ' -)" "$SE/index.html"
 check "search forms export: ... and it is exported, the tool's own" cmp -s "$SE/wp-content/mu-plugins/offprint/search/forward.js" "$TOOL/plugin/offprint/search/forward.js"
@@ -1453,6 +1475,7 @@ n=1; while [ "$n" -le "$SE_B" ]; do
 done
 SE_INSERTED=$(se_inserted "$SE")
 check "search export, twentytwentyone: every result in every batch passes the Mac's check of what search's script inserts ($SE_INSERTED)" equals "$SE_INSERTED" ""
+se_checked "search export, twentytwentyone: the export"
 check "search export, twentytwentyone: the stand-ins are the first two posts exported" \
   equals "$(sr_marks "$SE/search/shell/form-1.html")" "$(se_ids "$SE" | tr ' ' '\n' | head -2 | paste -sd' ' -)"
 wp theme activate twentytwentyfive >/dev/null
@@ -2227,6 +2250,11 @@ check "forms, search on: ... nor the plugin's form as it writes it" sh -c '! gre
 check "forms, search on: the index has no word of the form" lacks "$(se_post "$SE" "$FM_BOTH" content)" "Leave this field empty"
 SE_PROBLEMS=$(se_problems "$SE")
 check "forms, search on: the Mac's check of the index finds nothing ($SE_PROBLEMS)" equals "$SE_PROBLEMS" ""
+se_checked "forms, search on: the export"
+CHECK_SITE_PIGEONHOLE_PATH=/_pigeonhole CHECK_SITE_PIGEONHOLE_RECIPIENTS="$PG_DAILY $PG_RECOVERY" CHECK_SITE_SEARCH=on \
+  check_site_as_published "$SE" "$WORK/forms-search-checked"
+SE_CHECK=$?; SE_LINES=$(printf '%s\n' "$CHECK_OUT" | grep -v '^warning: \|PATH entries left out' | head -8 | paste -sd'|' -)
+check "forms, search on: the export passes the whole of bin/check-site, as a publish checks it, told search is on ($SE_LINES)" equals "$SE_CHECK|$SE_LINES" "0|"
 
 # --- a collected form, handed to the plugin that answers for it (wp offprint import-submission) ----------------------
 # What offprint collect hands WordPress for a form: the same import, which asks offprint_import_form (Form_Import), as no

@@ -1224,6 +1224,147 @@ lp_page > "$lp/pub.html"
 start=$SECONDS; php -r 'echo str_repeat("<div>", 200000);' > "$lp/live.html"; php "$root/bin/check-live-page.php" "$lp/pub.html" "$lp/live.html" > /dev/null 2>&1; code=$?
 if [ "$code" -ne 0 ] && [ $((SECONDS - start)) -le 30 ]; then ok "live page: one nested 200,000 deep ends the check (exit $code) within 30 seconds"; else bad "live page: the deep page (exit $code, $((SECONDS - start)) seconds)"; fi
 ph_off
+# --- search (bin/check-site-search.php): with search on, every file search's script reads is what it trusts it to be;
+# with search off, there is none of search's, and nothing sends to /search/ ----------------------------------------------
+# ss_site: a small site with search, as an export with search on makes it: tests/fixtures/search-export's search/ files
+# (the search page, its three versions, one batch of two results, the button and the index, whose posts are /hello/ and
+# /), the tool's four scripts where the plugin copy serves them, and the home page loading forward.js.
+SS_JS=wp-content/mu-plugins/offprint/search
+ss_site() {
+  newsite
+  cp -R "$root/tests/fixtures/search-export/search" "$site/"
+  mkdir -p "$site/hello" "$site/$SS_JS"
+  echo '<html><body><p>Hello</p></body></html>' > "$site/hello/index.html"
+  cp "$root/plugin/offprint/search/"*.js "$site/$SS_JS/"
+  printf '<html><head><script type="module" src="https://www.example.com/%s/forward.js"></script></head><body><p>Hello</p><form role="search" action="/search/"><input name="s"></form></body></html>\n' "$SS_JS" > "$site/index.html"
+}
+# ss_edit FILE FROM TO: FILE (under the site) with the text FROM replaced by TO
+ss_edit() { php -r '$f = $argv[1]; $b = file_get_contents($f); if (!str_contains($b, $argv[2])) { exit(1); } file_put_contents($f, str_replace($argv[2], $argv[3], $b));' "$site/$1" "$2" "$3" || echo "ss_edit: no '$2' in $1" >&2; }
+# ss_drop FILE: FILE (under the site) taken away
+ss_drop() { ( cd "$site" && rm -f -- "$1" ); }
+ss_r12='<li class="wp-block-post post-12 offprint-search-result offprint-search-result-12"><h2><a href="/hello/">Hello</a></h2></li>'
+warns() {  # description, expected text on stderr: the check passes, with that warning
+  run
+  if [ "$code" -eq 0 ] && [ -z "$out" ] && printf '%s' "$err" | grep -qF -- "$2"; then ok "warns: $1"; else bad "warns: $1 (exit $code, output: $out, stderr: $err)"; fi
+}
+export CHECK_SITE_SEARCH=on
+ss_site; passes "search on: an export with search, every file as search's script trusts it to be"
+ss_site; mkdir -p "$site/2026"; echo '<p>Note</p>' > "$site/2026/note.html"; ss_edit search/index.json '"url":"/"' '"url":"/2026/note.html"'
+passes "search on: a post whose page is saved as a file of its own (R24)"
+newsite; fails "search on: an export with no search files" "search/index.json: is not in the export as a file, and search needs it."
+ss_site; ss_drop search/shell/form-1.html; fails "search on: a version of the search page the index names is missing" "search/shell/form-1.html: is not in the export as a file, and search needs it."
+ss_site; ss_drop search/batch/1.html; fails "search on: a batch is missing" "search/batch/1.html: is not in the export as a file, and search needs it."
+ss_site; ss_drop search/more.html; fails "search on: the button is missing" "search/more.html: is not in the export as a file, and search needs it."
+ss_site; ss_drop search/index.html; fails "search on: the search page is missing" "search/index.html: is not in the export as a file, and search needs it."
+ss_site; echo x > "$site/search/shell/form-2.html"; fails "search on: a file in search/ the index names no use for" "search/shell/form-2.html: is in search/, but is none of search's files"
+ss_site; ss_edit search/index.json '"url":"/hello/"' '"url":"/nope/"'; fails "search on: a post whose page the export doesn't have" "search/index.json: post 1 has a url that is not a page the export made (exported)."
+ss_site; ss_edit search/index.json '"batch":1}]' '"batch":2}]'; fails "search on: a post in a batch its place doesn't give" "post 2 has a batch that is not the one its place gives"
+ss_site; ss_edit search/index.json '"v":1' '"v":2'; fails "search on: an index of another shape" "search/index.json: v is not 1."
+ss_site; php -r 'echo "{\"v\":1,\"pad\":\"", str_repeat("x", 20971520), "\"}";' > "$site/search/index.json"
+fails "search on: an index over 20 MiB, which the script won't read" "search/index.json: the index is 20971521 bytes, over the 20971520 allowed."
+# The search page and its versions, as the probe's are read (lib/search.php), and what their part holds (R25, R33).
+ss_site; ss_edit search/shell/form-1.html ' offprint-search-result-12' ''; fails "search on: a version whose result has no id" "search/: the search page and its versions can't be read as search needs them: the search page for a search with results has a result whose mark has no whole id"
+ss_site; ss_edit search/shell/form-1.html '<h2><a href="/post-12/">' '<img src="/i.png" onerror="x()"><h2><a href="/post-12/">'
+fails "search on: a version whose part holds an event handler (R25)" "the part of the page that changes holds what search can't put on a page (an attribute named onerror)"
+ss_site; ss_edit search/shell/count-1.html '<h2><a href="/post-12/">' '<noscript><iframe src="/v/"></iframe></noscript><h2><a href="/post-12/">'
+fails "search on: ... an iframe a noscript holds, which the script's DOMParser makes an element (R33)" "the part of the page that changes holds what search can't put on a page (an iframe element)"
+ss_site; ss_edit search/shell/none.html '<body class="search search-no-results">' '<frameset><frame src="/a/"></frameset><body>'
+fails "search on: a version that is a frameset (N1: no region of one)" "has no body (a frameset?)"
+# The batches: each post the index puts in one, once, marked, and nothing else marked; each piece as an inserted part.
+ss_site; ss_edit search/batch/1.html "$ss_r12" ''; fails "search on: a batch without a post the index puts in it" "search/batch/1.html: holds no result marked for post 12, which the index puts in it"
+ss_site; ss_edit search/batch/1.html "$ss_r12" "$ss_r12$ss_r12"; fails "search on: a batch with a post's result twice" "search/batch/1.html: holds the result of post 12 more than once"
+ss_site; ss_edit search/batch/1.html "$ss_r12" "$ss_r12"'<li class="offprint-search-result offprint-search-result-99">x</li>'
+fails "search on: a batch with a result the index doesn't put in it" "search/batch/1.html: holds a result mark the index doesn't put in this batch"
+ss_site; ss_edit search/batch/1.html '<link rel="stylesheet"' '<link class="offprint-search-result offprint-search-result-98" rel="stylesheet"'
+fails "search on: ... a mark in the head, where the script looks too" "holds a result mark the index doesn't put in this batch"
+ss_site; ss_edit search/batch/1.html "$ss_r12" '<li class="offprint-search-result offprint-search-result-12 offprint-search-result-7">x</li>'
+fails "search on: a batch with one result marked with two ids" "holds a result mark the index doesn't put in this batch (or one with no whole id)"
+ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<h2><a href="/hello/">Hello</a></h2><div class="offprint-search-result offprint-search-result-7">x</div>'
+fails "search on: a batch with one result inside another" "search/batch/1.html: holds a result mark inside another"
+ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<h2><a href="/hello/" onclick="x()">Hello</a></h2>'
+fails "search on: a batch's piece with an event handler" "search/batch/1.html: the result of post 12 holds what search can't put on a page: an attribute named onclick."
+ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<noscript><img src="/i.png" onerror="x()"></noscript><h2><a href="/hello/">Hello</a></h2>'
+fails "search on: ... one in a noscript, an element in the no-script reading (R33)" "the result of post 12 holds what search can't put on a page: an attribute named onerror."
+ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<form method="post" action="/c/"><input name="s"></form>'
+fails "search on: a batch's piece with a form that posts" "the result of post 12 holds what search can't put on a page: a form that does not send s by GET to /search/."
+ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<form action="/search/"><input name="s"><button formmethod="post">Go</button></form>'
+fails "search on: ... a search form whose button sends it by another method" "a formmethod attribute"
+ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<input name="comment" form="commentform">'
+fails "search on: ... a control of another form" "an element with a form attribute."
+ss_site; ss_edit search/batch/1.html '<h2><a href="/hello/">Hello</a></h2>' '<svg><a><set attributeName=" href " to="/x/"/></a></svg>'
+fails "search on: ... an svg set whose attributeName is href with spaces around it (N3)" "a set element that sets an address"
+ss_site; printf '<p>a\000b</p>' >> "$site/search/batch/1.html"; fails "search on: a batch with a NUL byte" "search/batch/1.html: holds a NUL or ESC byte, which no page needs."
+ss_site; printf '<frameset><frame src="/a/"></frameset>' > "$site/search/batch/1.html"; fails "search on: a batch that is a frameset (N1)" "search/batch/1.html: has no body (a frameset?)."
+# The button.
+ss_site; ss_edit search/more.html '<button type="button"' '<button type="button" onclick="x()"'; fails "search on: the button with an event handler" "search/more.html: holds what search can't put on a page: an attribute named onclick."
+ss_site; echo '<script>x()</script>' >> "$site/search/more.html"; fails "search on: the button's file with a script" "search/more.html: holds what search can't put on a page: a script element."
+# The scripts: the tool's own, all four, and nothing else beside them.
+ss_site; echo '// more' >> "$site/$SS_JS/main.js"; fails "search on: main.js changed" "$SS_JS/main.js: is not this Offprint's own script (plugin/offprint/search/main.js), byte for byte"
+ss_site; ss_drop "$SS_JS/region.js"; fails "search on: region.js missing" "$SS_JS/region.js: is not in the export, and search needs it."
+ss_site; echo x > "$site/$SS_JS/extra.js"; fails "search on: another file beside the four" "$SS_JS/extra.js: is none of search's four scripts, in the folder that holds them."
+# Who loads them: main.js only search's own pages, forward.js only the home page, the other two none (R14).
+ss_load() { printf '<html><body><p>Hello</p>%s</body></html>\n' "$1" > "$site/${2:-hello/index.html}"; }
+ss_site; ss_load '<script type="module" src="https://www.example.com/wp-content/mu-plugins/offprint/search/main.js"></script>'
+fails "search on: main.js loaded by another page" "hello/index.html: loads search's script main.js, which only the search page, its versions and its batches may load."
+ss_site; ss_load '<script type="module" src="../wp-content/mu-plugins/offprint/search/m%61in.js"></script>'
+fails "search on: ... by a relative address, percent-encoded" "hello/index.html: loads search's script main.js"
+ss_site; ss_load '<base href="https://www.example.com/wp-content/mu-plugins/offprint/"><script type="module" src="search/MAIN.JS"></script>'
+fails "search on: ... through a base, in other letters" "hello/index.html: loads search's script main.js"
+ss_site; ss_load '<svg><script href="/wp-content/mu-plugins/offprint/search/main.js"></script></svg>'
+fails "search on: ... by an svg script" "hello/index.html: loads search's script main.js"
+ss_site; ss_load '<script type="module" src="/wp-content/mu-plugins/offprint/search/main.js"></script>' search/more.html
+fails "search on: ... by the button's file" "search/more.html: loads search's script main.js"
+ss_site; ss_load '<script type="module" src="/wp-content/mu-plugins/offprint/search/forward.js"></script>'
+fails "search on: forward.js loaded by a page but the home page" "hello/index.html: loads search's script forward.js, which only the home page (index.html) may load."
+ss_site; ss_load '<script type="module" src="/wp-content/mu-plugins/offprint/search/match.js"></script>'
+fails "search on: match.js loaded by a page" "hello/index.html: loads search's script match.js, which only main.js may load (it imports it)."
+ss_site; ss_load '<script type="module" src="https://other.example.com/wp-content/mu-plugins/offprint/search/main.js"></script>'
+passes "search on: another site's main.js is not this site's"
+# A search form the rewrite missed (R29).
+ss_site; ss_load '<form role="search" method="get" action="/"><input name="s"></form>'
+fails "search on: a search form still sending the words to the home page" "hello/index.html: has a search form that still sends the words to the home page (by GET, with a field named s)"
+ss_site; ss_load '<form action="https://www.example.com/index.html"><input name="s"></form>'
+fails "search on: ... to the home page's file, by its whole address, with no method" "hello/index.html: has a search form that still sends the words to the home page"
+ss_site; ss_load '<form><input name="s"></form>' index.html
+fails "search on: ... with no address, on the home page" "index.html: has a search form that still sends the words to the home page"
+ss_site; ss_load '<form id="f" action="/search/"><button formaction="/">Go</button></form><input name="s" form="f">'
+fails "search on: ... by a button's address, its s outside it, named by the form's id" "has a search form that still sends the words to the home page"
+ss_site; ss_load '<form method="post" action="/"><input name="s"></form>'; passes "search on: a form that posts to the home page is no search form"
+ss_site; echo '<rss><channel><link>https://www.example.com/</link><item><description><![CDATA[<form action="https://www.example.com/"><input name="s"></form>]]></description></item></channel></rss>' > "$site/feed/index.xml"
+passes "search on: a post's search form in the feed, as WordPress wrote it (a feed reader that sends it is forwarded)"
+ss_site; echo '<html><body><form action="/"><input name="s"></form></body></html>' > "$site/page.xml"
+fails "search on: ... but one in an .xml file that is no feed is a page's" "page.xml: has a search form that still sends the words to the home page"
+ss_site; ss_load '<form action="/"><input name="q"></form>'; passes "search on: nor one with no field named s"
+# The index's size: a warning, not a failure.
+ss_site; php -r '$ix = json_decode(file_get_contents($argv[1]), true); $ix["posts"][0]["content"] = base64_encode(random_bytes(2250000)); file_put_contents($argv[1], json_encode($ix, JSON_UNESCAPED_SLASHES));' "$site/search/index.json"
+warns "search on: an index over 2,000,000 bytes compressed" "warning: search/index.json is "
+contains_err() { if printf '%s' "$err" | grep -qF -- "$2"; then ok "$1"; else bad "$1 (no '$2' in '$err')"; fi; }
+contains_err "search on: the warning says the limit" "bytes compressed, over 2000000: a visitor's first search downloads all of it"
+ss_site; run; if [ -z "$err" ]; then ok "search on: no warning for a small index"; else bad "search on: no warning for a small index ($err)"; fi
+# Search off: none of search's files, nothing that loads its scripts, nothing that sends to /search/.
+export CHECK_SITE_SEARCH=off
+newsite; passes "search off: a site with no search"
+ss_site; fails "search off: an export with search's files" "search/: the export has a search folder, but search is off for it"
+ss_site; fails "search off: ... and its pages loading main.js" "search/index.html: loads search's script main.js, but search is off for this export."
+ss_site; fails "search off: ... and the home page loading forward.js" "index.html: loads search's script forward.js, but search is off for this export."
+newsite; mkdir "$site/Search"; echo x > "$site/Search/a.txt"; fails "search off: a search folder in other letters" "Search/: the export has a search folder, but search is off for it"
+newsite; echo '<form role="search" action="/search/"><input name="s"></form>' > "$site/hello.html"
+fails "search off: a search form pointed at /search/" "hello.html: has a form or a button that sends to /search/, but search is off for this export"
+newsite; echo '<form action="/"><input name="s"><button formaction="https://www.example.com/search/index.html">Go</button></form>' > "$site/hello.html"
+fails "search off: a button that sends to /search/" "hello.html: has a form or a button that sends to /search/"
+newsite; echo '<form role="search" action="/"><input name="s"></form>' > "$site/hello.html"; passes "search off: a search form to the home page, as WordPress prints it"
+newsite; mkdir -p "$site/$SS_JS"; cp "$root/plugin/offprint/search/"*.js "$site/$SS_JS/"; passes "search off: the four scripts, unchanged, loaded by no page"
+newsite; mkdir -p "$site/$SS_JS"; echo 'alert(1)' > "$site/$SS_JS/forward.js"; fails "search off: a changed copy of one" "$SS_JS/forward.js: is not this Offprint's own script"
+# Untold (offprint check, test scripts: R8): on when the export has search/index.html, off when it hasn't.
+unset CHECK_SITE_SEARCH
+ss_site; passes "search untold: an export with search/index.html is held to search on, and passes"
+ss_site; ss_drop search/batch/1.html; fails "search untold: ... and refused as search on" "search/batch/1.html: is not in the export as a file, and search needs it."
+ss_site; ss_drop search/index.html; fails "search untold: an export with search/ and no search/index.html is held to search off" "search/: the export has a search folder, but search is off for it"
+newsite; passes "search untold: a site with no search"
+CHECK_SITE_SEARCH=maybe; export CHECK_SITE_SEARCH; newsite; run
+if [ "$code" -eq 2 ] && [ -z "$out" ] && printf '%s' "$err" | grep -qF 'CHECK_SITE_SEARCH must be on or off'; then ok "search: CHECK_SITE_SEARCH neither on nor off: exit 2, nothing read"
+else bad "search: CHECK_SITE_SEARCH neither on nor off (exit $code, output: $out, stderr: $err)"; fi
+unset CHECK_SITE_SEARCH
 # --- the PATH clean-up (lib/site.sh, sourced first): look-alikes WordPress could put in wp-content/ never run ---
 # bin/check-site run by itself, from inside a site folder's wp-content/, which holds look-alikes of bash, dirname, php,
 # mktemp, git, docker, curl, readlink and env (each noting that it ran), with the PATH reaching there through . first,

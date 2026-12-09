@@ -394,7 +394,7 @@ final class Search
                 return is_string($v) ? $v : '';
             };
             if (in_array($name, array('template', 'script', 'iframe', 'frame', 'object', 'embed', 'base'), true)) {
-                return "a $name element";
+                return (in_array($name, array('iframe', 'object', 'embed'), true) ? 'an' : 'a') . " $name element";
             }
             if ($name === 'meta' && $tags->get_attribute('http-equiv') !== null) {
                 return 'a meta element with http-equiv';
@@ -420,8 +420,9 @@ final class Search
                         $to_script = $to_script || self::script_url($v);
                     }
                 }
-                if (strtolower((string) preg_replace('/\A.*:/s', '', $value('attributename'))) === 'href' || $to_script) {
-                    return "an $name element that sets an address";
+                // (attributeName as a browser reads it: its ASCII white space trimmed, then any prefix dropped)
+                if (strtolower((string) preg_replace('/\A.*:/s', '', trim($value('attributename'), "\t\n\f\r "))) === 'href' || $to_script) {
+                    return ($name === 'set' ? 'a' : 'an') . " $name element that sets an address";
                 }
             }
             foreach ((array) $tags->get_attribute_names_with_prefix('') as $attr) {
@@ -430,8 +431,11 @@ final class Search
                 if (str_starts_with($attr, 'on') || str_starts_with($local, 'on')) {
                     return 'an attribute named ' . substr((string) preg_replace('/[^a-z0-9:_.-]/', '?', $attr), 0, 40);
                 }
-                if ($local === 'formaction') {
-                    return 'a formaction attribute';
+                if (in_array($local, array('formaction', 'formmethod', 'formtarget', 'formenctype'), true)) {
+                    return "a $local attribute"; // a button's own way of sending its form
+                }
+                if ($attr === 'form') {
+                    return 'an element with a form attribute';
                 }
                 if (in_array($local, array('href', 'src', 'action'), true) && self::script_url($value($attr))) {
                     return "a javascript: or vbscript: address in $local";

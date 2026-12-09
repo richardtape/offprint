@@ -267,6 +267,7 @@ cleanup() {
     remove site.new
     [ -z "$IDX" ] || rm -f "$IDX" "$IDX.lock"
     rm -f "$VAR/tree.txt" "$VAR/ignored.z" "$VAR/gh.out" "$VAR/gh.err" "$VAR/check.out" "$VAR/check.err"
+    remove "$VAR/search-probe"   # the search probe's folder, once moved out of var/export
     # The readable dump, and an encrypted one not yet in backup/, never outlive the publish that made them.
     rm -f "$VAR/db.sql.tmp" "$VAR/db.sql.age.tmp"
     rm -rf "$LOCK"
@@ -447,10 +448,60 @@ mkdir -p "$EXPORT"
 chmod -R u+rwX "$EXPORT" 2>/dev/null   # a read-only folder the last export left must not stop this one
 find "$EXPORT" -mindepth 1 -delete 2>>"$LOG" || fail "Couldn't empty var/export"
 out="$VAR/export.out"
+
+# --- search: can the theme's search page be read? Asked before the export, which must know: export mode points every
+# search form at /search/ as it makes each page, and the tool never edits a saved file. WordPress writes its search page
+# and the page's versions (wp offprint search-probe) into var/export/.probe, inside the one folder of var/ it can write;
+# the folder is then moved out of its reach (var/search-probe: var/ itself is not in its mount; a rename, so what is read
+# is what was moved, a link moved as a link), read on the Mac by the tool's own lib/search.php (never anything of the site
+# folder's), and removed; var/export is emptied again, so the export starts from nothing and the check never sees it.
+# Search is on when it can be read, else off with the reason, as a warning (a theme that can't be read is no failure:
+# its search boxes go on showing the home page). The probe's exit 3 is WordPress saying search can't be made, for a
+# reason of the site's: off, with the reason matched against the plugin's own lines (WordPress is untrusted, and its
+# line would reach status.json); any other failure fails the publish, as the export's does. A probe folder this Mac
+# can't read at all (php not there, or stopped at a file's deadline) fails it too, before anything is exported.
+SEARCH=on; SEARCH_WHY=""; PROBE="$VAR/search-probe"
+remove "$PROBE"
 rc=0
-dc exec -T -u www-data wordpress wp offprint export --out=/var/www/export > "$out" 2> "$out.err" < /dev/null || rc=$?
+dc exec -T -u www-data wordpress wp offprint search-probe --out=/var/www/export/.probe > "$out" 2> "$out.err" < /dev/null || rc=$?
+cat "$out" "$out.err" >> "$LOG"
+if [ "$rc" -eq 3 ]; then
+  SEARCH=off
+  if grep -qFx "No published post to show as a search result." "$out"; then SEARCH_WHY="no published post to show as a search result"
+  elif grep -qFx "The site language's plural rule can't be read." "$out"; then SEARCH_WHY="the site language's plural rule can't be read"
+  elif grep -qFx "The site language's plural rule has a form search can't show." "$out"; then SEARCH_WHY="the site language's plural rule has a form search can't show"
+  else SEARCH_WHY="WordPress said search can't be made, for a reason this Offprint doesn't know"; fi
+elif [ "$rc" -ne 0 ]; then
+  remove "$EXPORT/.probe"
+  first="$(grep -m1 '^Error: ' "$out" | sed 's/^Error: //' | cut -c1-200 || true)"
+  [ -n "$first" ] || first="$(grep -m1 '^Error: ' "$out.err" | sed 's/^Error: //' | cut -c1-200 || true)"
+  if [ -n "$first" ]; then fail "The search probe failed: $first"; else fail "The search probe failed; see var/publish.log"; fi
+else
+  mv "$EXPORT/.probe" "$PROBE" 2>>"$LOG"
+  if [ -L "$PROBE" ] || [ ! -d "$PROBE" ]; then
+    SEARCH=off; SEARCH_WHY="the search probe left no folder to read"
+  else
+    answer="$(php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
+      offprint_html_require_parser();
+      $r = offprint_search_readable( $argv[2] );
+      echo $r["on"] ? "on" : "off\t" . $r["why"], "\n";' "$TOOL" "$PROBE" 2>>"$LOG" < /dev/null)" || answer=""
+    case "$answer" in
+      on) ;;
+      "off	"?*) SEARCH=off; SEARCH_WHY="$(printf '%s' "${answer#off?}" | head -n 1 | printable | cut -c1-300)" ;;
+      *) remove "$PROBE"; fail "The theme's search page couldn't be read on this Mac (see var/publish.log); nothing was published." ;;
+    esac
+  fi
+fi
+remove "$PROBE"; remove "$EXPORT/.probe"
+find "$EXPORT" -mindepth 1 -delete 2>>"$LOG" || fail "Couldn't empty var/export"
+log "search is $SEARCH${SEARCH_WHY:+ ($SEARCH_WHY)}"
+
+rc=0
+dc exec -T -u www-data wordpress wp offprint export --out=/var/www/export --search="$SEARCH" > "$out" 2> "$out.err" < /dev/null || rc=$?
 cat "$out" "$out.err" >> "$LOG"
 WARNINGS="$(grep '^Warning: ' "$out" || true)"
+# Search off is the publish's own warning: the theme's search boxes show the home page, as before search was built.
+[ "$SEARCH" = on ] || warn "Warning: search is off: the theme's search page can't be read ($SEARCH_WHY). Search boxes show the home page, as before. See docs/known-limitations.md."
 if [ "$rc" -ne 0 ]; then
   errors="$(grep -c '^Error: ' "$out" || true)"
   first="$(grep -m1 '^Error: ' "$out" | sed 's/^Error: //' | cut -c1-200 || true)"
@@ -535,14 +586,16 @@ fi
 # In the background, stopped (with everything it started) after CHECK_TIMEOUT seconds: an export built to keep the
 # check busy must not hang the publish, and the agent behind it. It is the tool's, given the site's two hosts, the
 # names only the publish may write at the root (which of them it has written, and which it still writes), those the
-# host gives a meaning of its own there, and the host's limits, each set here, so none comes from this script's own
-# environment.
+# host gives a meaning of its own there, the host's limits, and whether WordPress was asked for search (never left to
+# the export to say: a WordPress that ignored --search=off, or made none of search's files with it on, is refused), each
+# set here, so none comes from this script's own environment.
 CHECK_SITE_HOST="$SITE_PUBLIC_HOST" CHECK_SITE_LOCAL_HOST="$SITE_LOCAL_HOST" \
   CHECK_SITE_RESERVED="$ADAPTER_PREPARE_FILES $ADAPTER_HOST_FILES" CHECK_SITE_ALLOWED="$allowed" \
   CHECK_SITE_SPECIAL="$ADAPTER_HOST_SPECIAL_FILES" CHECK_SITE_TO_COME="$to_come" CHECK_SITE_TO_COME_BYTES="$to_come_bytes" \
   CHECK_SITE_MAX_BYTES="$ADAPTER_MAX_TOTAL_BYTES" CHECK_SITE_MAX_FILES="$ADAPTER_MAX_FILES" \
   CHECK_SITE_MAX_FILE_BYTES="$ADAPTER_MAX_FILE_BYTES" \
   CHECK_SITE_PIGEONHOLE_PATH="$SITE_PIGEONHOLE_PATH" CHECK_SITE_PIGEONHOLE_RECIPIENTS="$SITE_PIGEONHOLE_RECIPIENTS" \
+  CHECK_SITE_SEARCH="$SEARCH" \
   /bin/bash "$TOOL/bin/check-site" "$SITE/site.new" > "$VAR/check.out" 2> "$VAR/check.err" < /dev/null &
 cpid=$!
 waited=0

@@ -30,8 +30,10 @@ exists() { if [ -e "$1" ] || [ -L "$1" ]; then echo yes; else echo no; fi; }
 # --- the stand-ins, shared by every case; each case's own state is in its STUB_DIR ---
 mkdir -p "$tmp/bin"
 # docker: the two questions lib/site.sh asks before any compose call (no such project yet) are noted in docker.queries;
-# compose calls in docker.calls, answered by subcommand: WordPress runs, the export copies the case's fixture into
-# var/export (with export_reverse, one file at a time, in reverse order), the dump is a small whole one.
+# compose calls in docker.calls, answered by subcommand: WordPress runs, the search probe says search can't be made (no
+# post to show as a result: search is off, so an export here is the fixture alone; tests/publish.test.sh is search's),
+# the export copies the case's fixture into var/export (with export_reverse, one file at a time, in reverse order), the
+# dump is a small whole one.
 cat > "$tmp/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 if [ "${1:-}" != compose ]; then echo "$*" >> "$STUB_DIR/docker.queries"; exit 0; fi
@@ -40,6 +42,7 @@ shift
 while [ $# -ge 2 ]; do case "$1" in -p|--project-directory|-f) shift 2 ;; *) break ;; esac; done
 case "$*" in
   "ps "*) echo wordpress; echo db; exit 0 ;;
+  "exec "*"wp offprint search-probe "*) echo "No published post to show as a search result."; exit 3 ;;
   "exec "*"wp offprint export"*)
     if [ -f "$STUB_DIR/export_reverse" ]; then
       # file by file, in reverse name order, each folder made as the first file in it is copied
@@ -129,9 +132,14 @@ pub() {  # bin/publish for the site $c, from the case folder, with the stand-ins
   out="$(cd "$tmp/case$n" && PATH="$S/bin:$tmp/bin:$PATH" STUB_DIR="$S" OFFPRINT_SITE="$c" PUBLISH_POLL_SECONDS=1 \
     /bin/bash "$SRC/bin/publish" "$@" 2>&1)"; code=$?
 }
-js() {  # key -> value of that key in var/status.json
-  php -r '$j = json_decode( (string) file_get_contents( $argv[1] ), true ); if ( ! is_array( $j ) ) { exit( 3 ); }
-    $v = $j[ $argv[2] ] ?? null; echo is_array( $v ) ? json_encode( $v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) : ( is_bool( $v ) ? ( $v ? "true" : "false" ) : $v );' "$c/var/status.json" "$1"
+# The warning every publish here gives (its stand-in WordPress has no post to show as a search result, so search is off):
+# left out of the warnings js gives, so each case's own are seen as they are (one case below looks for it).
+SEARCH_OFF="Warning: search is off: the theme's search page can't be read (no published post to show as a search result). Search boxes show the home page, as before. See docs/known-limitations.md."
+js() {  # key -> value of that key in var/status.json (the warnings without SEARCH_OFF)
+  SEARCH_OFF="$SEARCH_OFF" php -r '$j = json_decode( (string) file_get_contents( $argv[1] ), true ); if ( ! is_array( $j ) ) { exit( 3 ); }
+    $v = $j[ $argv[2] ] ?? null;
+    if ( "warnings" === $argv[2] && is_array( $v ) ) { $v = array_values( array_filter( $v, fn( $w ) => $w !== getenv( "SEARCH_OFF" ) ) ); }
+    echo is_array( $v ) ? json_encode( $v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) : ( is_bool( $v ) ? ( $v ? "true" : "false" ) : $v );' "$c/var/status.json" "$1"
 }
 valid() {  # status.json is a final one: valid JSON, all six keys, running false
   if php -r '$j = json_decode( (string) file_get_contents( $argv[1] ), true );
@@ -796,6 +804,8 @@ sha="$(git -C "$c" rev-parse HEAD)"
 check "$t: exits 0" 0 "$code"; check "$t: saved" saved "$(js state)"; valid "$t"
 check "$t: the message" "Committed and pushed ${sha:0:7}; this site has no host set up (site.json \"adapter\")." "$(js message)"
 check "$t: the status names the commit" "$sha" "$(js commit)"
+check "$t: the warning search off gives is in the status, once (js leaves it out)" 1 \
+  "$(SEARCH_OFF="$SEARCH_OFF" php -r '$j = json_decode( (string) file_get_contents( $argv[1] ), true ); echo count( array_keys( $j["warnings"], getenv( "SEARCH_OFF" ), true ) );' "$c/var/status.json")"
 check "$t: pushed" "$sha" "$(git -C "$O" rev-parse main)"
 check "$t: it reserves no names (build.json and offprint.json are the export's own here)" "site/build.json site/offprint.json" \
   "$(git -C "$c" ls-tree --name-only HEAD -- site/build.json site/offprint.json | tr '\n' ' ' | sed 's/ $//')"

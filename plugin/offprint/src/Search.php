@@ -360,7 +360,7 @@ final class Search
     /**
      * What $html holds that a part search's script inserts may not ('' for nothing): lib/search.php's rules
      * (offprint_search_inserted_problems()), read with WordPress's own HTML tag processor, in the same
-     * words: a template, a script, an iframe, frame, object or embed, a base, a meta of any kind, a form that doesn't
+     * words: a template, a script, an iframe, frame, object or embed, a base, a meta but microdata's, a form that doesn't
      * send s by GET to /search/, an attribute starting on (an event handler), a referrerpolicy attribute, a formaction, a javascript: or vbscript:
      * address in href, src, action, formaction or xlink:href, and SVG animation that sets an address. Markup the
      * processor can't read to its end is refused too. The Mac's check reads the published files again, as a browser
@@ -399,7 +399,13 @@ final class Search
                 return (in_array($name, array('iframe', 'object', 'embed'), true) ? 'an' : 'a') . " $name element";
             }
             if ($name === 'meta') {
-                return 'a meta element'; // a refresh, or a referrer policy for the page whose address holds the words
+                // a refresh, a charset, or a referrer policy for the page whose address holds the words; only microdata's
+                // (an itemprop and its content, nothing else) is processed by no browser (lib/search.php's
+                // offprint_search_microdata_meta())
+                $attrs = array_map(static fn ($a): string => strtolower((string) $a), (array) $tags->get_attribute_names_with_prefix(''));
+                if (!in_array('itemprop', $attrs, true) || array_diff($attrs, array('itemprop', 'content')) !== array()) {
+                    return 'a meta element';
+                }
             }
             if ($name === 'form') {
                 if ($form !== null) {

@@ -497,7 +497,14 @@ final class SearchTest extends TestCase
         yield 'meta refresh' => ['<meta http-equiv="refresh" content="0;url=/x/">', 'meta'];
         // a browser processes a meta naming a referrer policy wherever it is inserted: the page's address holds the words
         yield 'meta referrer' => ['<meta name="referrer" content="unsafe-url">', 'meta'];
-        yield 'meta of any kind' => ['<meta itemprop="name" content="x">', 'meta'];
+        yield 'meta charset' => ['<meta charset="utf-8">', 'meta'];
+        // microdata's meta holds itemprop and content and nothing else: one with a name too is a name's, and processed
+        yield 'meta itemprop with a name' => ['<meta itemprop="name" name="referrer" content="unsafe-url">', 'meta'];
+        yield 'meta itemprop with http-equiv' => ['<meta itemprop="x" http-equiv="refresh" content="0;url=/x/">', 'meta'];
+        yield 'meta itemprop with charset' => ['<meta itemprop="x" charset="utf-8">', 'meta'];
+        yield 'meta itemprop with another attribute' => ['<meta itemprop="x" content="y" media="all">', 'meta'];
+        yield 'meta with content only' => ['<meta content="x">', 'meta'];
+        yield 'meta with nothing' => ['<meta>', 'meta'];
         yield 'referrerpolicy on a link' => ['<a href="https://example.com/" referrerpolicy="unsafe-url">a</a>', 'referrerpolicy'];
         yield 'REFERRERPOLICY on an image' => ['<img src="https://example.com/i.png" REFERRERPOLICY="unsafe-url">', 'referrerpolicy'];
         yield 'form post' => ['<form method="post" action="/search/"><input name="s"></form>', 'form'];
@@ -533,6 +540,24 @@ final class SearchTest extends TestCase
         $root = $doc->getElementById('r');
         $root->appendChild($doc->createElement('frame'));
         $this->assertSame(array('a frame element'), offprint_search_inserted_problems($root));
+    }
+
+    public function testAMicrodataMetaOfItempropAndContentAloneIsNotAProblem(): void
+    {
+        // what a recipe or review plugin, or a classic theme's schema, prints: the browser processes no such meta
+        $this->assertSame([], self::inserted('<div itemscope><meta itemprop="ratingValue" content="4"><meta content="2026-12-01" itemprop="datePublished"></div>'));
+        $this->assertSame([], self::inserted('<META ITEMPROP="name" CONTENT="x">'));
+        $this->assertSame([], self::inserted('<meta itemprop="name">'));
+    }
+
+    public function testAMetaWhoseItempropIsOfANamespaceIsAProblem(): void
+    {
+        $doc = offprint_html_parse('<!doctype html><body><div id="r"></div></body>');
+        $root = $doc->getElementById('r');
+        $meta = $doc->createElement('meta');
+        $meta->setAttributeNS('urn:example', 'x:itemprop', 'name');
+        $root->appendChild($meta);
+        $this->assertSame(array('a meta element'), offprint_search_inserted_problems($root));
     }
 
     public function testAnAnimationOfSomethingElseIsNotAProblem(): void

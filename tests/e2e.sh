@@ -1104,6 +1104,16 @@ cat >"$E2E_EXPORT/inserted.txt" <<'HTML'
 <meta http-equiv="refresh" content="0;url=/x/">
 <meta name="referrer" content="unsafe-url">
 <meta itemprop="name" content="x">
+<div itemscope><meta itemprop="ratingValue" content="4"><meta content="2026-12-01" itemprop="datePublished"></div>
+<META ITEMPROP="name" CONTENT="x">
+<meta itemprop="name">
+<meta charset="utf-8">
+<meta itemprop="name" name="referrer" content="unsafe-url">
+<meta itemprop="x" http-equiv="refresh" content="0;url=/x/">
+<meta itemprop="x" charset="utf-8">
+<meta itemprop="x" content="y" media="all">
+<meta content="x">
+<meta>
 <a href="https://example.com/" referrerpolicy="unsafe-url">a</a>
 <img src="https://example.com/i.png" REFERRERPOLICY="unsafe-url">
 <form method="post" action="/search/"><input name="s"></form>

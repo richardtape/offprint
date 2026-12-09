@@ -362,11 +362,11 @@ function offprint_search_posts_problems( mixed $posts, array $exported ): array 
  * What a part the script inserts into a page may not hold, one short line each (names of elements and attributes only,
  * never the page's words): a script element of any namespace, an attribute starting `on` (an event handler runs when
  * inserted; an imported script element doesn't, but is refused anyway), a frame, a base (it moves every address), a
- * meta (a refresh, a referrer policy), a form that doesn't send `s` by GET to /search/, a formaction, formmethod, formtarget
+ * meta (a refresh, a referrer policy) but microdata's, a form that doesn't send `s` by GET to /search/, a formaction, formmethod, formtarget
  * or formenctype (a button's own way of sending its form), a form attribute (a control of another form), and a
  * javascript: or vbscript: address in href, src, action, formaction or xlink:href (read as a browser reads a scheme),
- * a meta of any kind, and a referrerpolicy attribute (either could send the page's address, which holds the words, to
- * another site).
+ * a meta but microdata's (an itemprop and its content, nothing else), and a referrerpolicy attribute (either could send
+ * the page's address, which holds the words, to another site).
  */
 function offprint_search_inserted_problems( Dom\Element $root ): array {
 	$p = array();
@@ -388,9 +388,10 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 			$p[] = ( 'frame' === $name ? 'a' : 'an' ) . " $name element";
 		} elseif ( 'base' === $name ) {
 			$p[] = 'a base element';
-		} elseif ( 'meta' === $name ) {
-			// A meta is processed wherever it is inserted: http-equiv (a refresh), or a name of referrer, which would have
-			// the page send its address (it holds the visitor's words) to other sites. None is needed in a result.
+		} elseif ( 'meta' === $name && ! offprint_search_microdata_meta( $el ) ) {
+			// A meta is processed wherever it is inserted: http-equiv (a refresh), a charset, or a name of referrer, which
+			// would have the page send its address (it holds the visitor's words) to other sites. Only microdata's (an
+			// itemprop and its content, nothing else) is let through: a browser processes none of it.
 			$p[] = 'a meta element';
 		} elseif ( 'form' === $name && ! offprint_search_form_ok( $el ) ) {
 			$p[] = 'a form that does not send s by GET to /search/';
@@ -434,6 +435,22 @@ function offprint_search_inserted_problems( Dom\Element $root ): array {
 		}
 	}
 	return array_values( array_unique( $p ) );
+}
+
+/**
+ * Whether a meta element is microdata's alone: an itemprop, and maybe its content, of no namespace, and no other
+ * attribute (no name, http-equiv or charset, which a browser processes wherever the meta is inserted). What a recipe or a
+ * review plugin, or a classic theme's schema, prints in a post's result. Search::refused() holds the same.
+ */
+function offprint_search_microdata_meta( Dom\Element $meta ): bool {
+	$itemprop = false;
+	foreach ( $meta->attributes as $attr ) {
+		if ( null !== $attr->namespaceURI || ! in_array( $attr->localName, array( 'itemprop', 'content' ), true ) ) {
+			return false;
+		}
+		$itemprop = $itemprop || 'itemprop' === $attr->localName;
+	}
+	return $itemprop;
 }
 
 /** Whether an address's scheme, read as a browser reads it, is javascript or vbscript. */

@@ -458,7 +458,8 @@ check "$t: published, search off" "0|1" "$code|$(grep -c 'export --out=/var/www/
 contains "$t: the warning names it" "(the search page for a search with results: the part of the page that changes holds what search can't put on a page (a script element))." "$(js warnings)"
 # The probe's exit 3: search can't be made, for a reason of the site's; the reason is one of the plugin's lines, matched,
 # never shown as WordPress wrote it.
-for spec in "No published post to show as a search result.|no published post to show as a search result" \
+for spec in "Search needs WordPress 6.5 or newer.|search needs WordPress 6.5 or newer" \
+  "No published post to show as a search result.|no published post to show as a search result" \
   "The site language's plural rule can't be read.|the site language's plural rule can't be read" \
   "The site language's plural rule has a form search can't show.|the site language's plural rule has a form search can't show"; do
   newcase; echo 3 > "$S/probe_exit"; printf 'Notice: something a plugin printed\n%s\n' "${spec%%|*}" > "$S/probe_stdout"; pub --no-push

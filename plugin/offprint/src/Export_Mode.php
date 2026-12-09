@@ -416,7 +416,7 @@ final class Export_Mode
     /** Each search form on the page sent to /search/ (Search_Forms::point()), when this export has the tag processor. */
     private static function point_search_forms(string $html): string
     {
-        return class_exists('WP_HTML_Tag_Processor') ? Search_Forms::point($html, self::$public . self::$page_uri, self::$public) : $html;
+        return Search::tag_processor_reads() ? Search_Forms::point($html, self::$public . self::$page_uri, self::$public) : $html;
     }
 
     /** Whether the response is HTML, by the Content-Type WordPress set (the last one, as PHP sends it). */

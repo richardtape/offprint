@@ -118,6 +118,10 @@ final class Forms
     /** Whether $tag is one opening form tag, whole, and nothing else: no text, comment or other tag before or after. */
     private static function one_form_tag(string $tag): bool
     {
+        // R35: WordPress before 6.5 has neither method, and can't say a tag stopped short: no form is whole, so none is printed.
+        if (!Search::tag_processor_reads()) {
+            return false;
+        }
         $html = new \WP_HTML_Tag_Processor($tag);
         return $html->next_token() && $html->get_token_type() === '#tag' && $html->get_tag() === 'FORM' && !$html->is_tag_closer()
             && !$html->next_token() && !$html->paused_at_incomplete_token();

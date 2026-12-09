@@ -366,8 +366,8 @@ final class Search
      */
     public static function refused(string $html): string
     {
-        if (!class_exists('WP_HTML_Tag_Processor')) {
-            return $html === '' ? '' : self::UNREADABLE;
+        if (!self::tag_processor_reads()) {
+            return $html === '' ? '' : self::UNREADABLE; // none, or one too old to say when it stopped short (R35)
         }
         $tags = new \WP_HTML_Tag_Processor($html);
         $form = null;
@@ -744,6 +744,21 @@ final class Search
             }
         }
         return $out;
+    }
+
+    /** What the probe says, exiting with 3, when this WordPress's tag processor is older than search can read markup with (R35). */
+    public const NEEDS_65 = 'Search needs WordPress 6.5 or newer.';
+
+    /**
+     * Whether this WordPress's WP_HTML_Tag_Processor can tell a token it could not read to its end
+     * (next_token() and paused_at_incomplete_token(), added in WordPress 6.5). Where it can't, every reading of markup
+     * that needs it fails closed (R35) and search is off, said plainly (NEEDS_65), never a fatal error.
+     */
+    public static function tag_processor_reads(): bool
+    {
+        return class_exists('WP_HTML_Tag_Processor')
+            && method_exists('WP_HTML_Tag_Processor', 'paused_at_incomplete_token')
+            && method_exists('WP_HTML_Tag_Processor', 'next_token');
     }
 
     /** What the probe says, exiting with 3, when WordPress can't be asked for the site language's plural rule. */

@@ -1106,20 +1106,22 @@ only when no check failed.
 | GeneratePress (`generatepress`) | 3.6.1 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.site-content#content`, holding a `header` |
 | Kadence (`kadence`) | 1.6.0.2 | 7.2 | 8 December 2026 | search off: the results are in two places on the page for a search with results; 6 ok, 0 FAIL | none |
 | Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.7 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included |
-| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.4 | 8 December 2026 | search off: no probe, the probe's request answered 500; 5 ok, 1 FAIL | none |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.4 | 8 December 2026 | search off: Search needs WordPress 6.5 or newer.; 9 ok, 0 FAIL | none |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.5 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included |
 
 What was run: each theme above on the WordPress the throwaway's image installed that day (7.2), and `twentytwentyfour` on
-6.7 and 6.4; nothing on 6.5, 6.6, 6.8, 6.9, 7.0 or 7.1.x. A theme shows its version as installed from wordpress.org that
+6.7, 6.5 and 6.4; nothing on 6.6, 6.8, 6.9, 7.0 or 7.1.x. A theme shows its version as installed from wordpress.org that
 day. Only a block theme's or a classic theme's default search page was tried, with core's blocks, and one site of plain
 posts: no plugin changes the page, and a theme's own search-page template edited in the site editor was not tried.
 
 What the runs found:
 
-- **WordPress 6.4: the 6.4 row is a failure of the tool's, not of the theme.** The plugin calls
-  `WP_HTML_Tag_Processor::paused_at_incomplete_token()` (`Search.php`, `Search_Forms.php`, `Forms.php`), which core
-  added after 6.4 (it is not there in 6.4), so the search page's versions answer 500 and the probe stops with
-  `Error: .../search/shell/count-1.html answered 500.`. 6.4 is the oldest WordPress the tool claims to support; search
-  on 6.4 doesn't work yet.
+- **Search needs WordPress 6.5 or newer.** Its reading of markup uses `WP_HTML_Tag_Processor::next_token()` and
+  `paused_at_incomplete_token()`, which core added in 6.5. On 6.4 (the oldest WordPress the rest of the tool supports)
+  the probe prints "Search needs WordPress 6.5 or newer." and exits 3, the publish warns that search is off for that
+  reason and goes ahead without search, and `wp offprint export --search=on` by hand says the same and stops. Nothing
+  answers 500: the search page's own readings fail closed (a form is left as printed, and the checks say so), and a
+  forms plugin's form is not printed at all (the forms contract's rule for a form it can't read).
 - **A wide region.** On Twenty Twenty-One and, on WordPress 6.7, Twenty Twenty-Four, the region is the site's whole
   wrapper, so a swap replaces the theme's menus, header and footer with the shell's copies (the shell's are the page's
   own, with the words in them: they look the same, but a script a theme attached to them is lost). Twenty Twenty-Four

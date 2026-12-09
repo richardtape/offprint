@@ -52,7 +52,7 @@ A core Query Loop block that doesn't take over the page's main list pages with a
 The export's part of pagination ran in WordPress and in the suites, with core's blocks, under eight themes on
 WordPress 7.1.5 and, for the older versions, Twenty Twenty-Four on 6.4, 6.6 and 6.7 and Twenty Twenty-Five on 6.9
 (the table in [docs/reference.md](reference.md#paginated-query-loops-under-themes-and-wordpress-versions) is the
-record). Nothing was run on 6.5, 6.8, 7.0 or 7.1 before 7.1.5, though it is expected to work from 6.4.
+record). Nothing was run on 6.5, 6.8, 7.0 or 7.1 before 7.1.5, though it is expected to work from 6.4. (Search is the exception: it needs 6.5; see the search table in reference.md.)
 The suites check links and files, not what a browser does with them. In a browser, a loop's pages have been seen in the spike before this was
 built (in-place loading, on a static copy made by hand as the export makes it, on 7.1.5), and after a real publish on
 one real site, the owner's own, on 7.1.5, with both of the Query Loop's "Reload full page" settings (on and off) and

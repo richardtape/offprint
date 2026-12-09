@@ -91,6 +91,10 @@ final class Command
      */
     private static function export_with_search(Exporter $exporter, string $out, string $public, Fetcher $fetch): Report
     {
+        if (!Search::tag_processor_reads()) {
+            WP_CLI::line('Error: ' . Search::NEEDS_65); // R35: run by hand (the publish's probe would have said off)
+            WP_CLI::halt(1);
+        }
         $form_of = Search::plural_form_of();
         $shells = $form_of === null ? null : Search_Text::plural_table($form_of);
         if ($shells === null) {
@@ -223,7 +227,7 @@ final class Command
     /**
      * Writes the search page's versions, as an export renders them, for the Mac to judge before an export.
      *
-     * Asks WordPress, as the export does, for its search page (/search/: the theme's search page for a search of no words, finding nothing) and for each version of it a search on the static site needs (/search/shell/NAME.html: the search page for stand-in words, finding nothing, or showing one or two real posts, marked, with a stand-in count, once for each plural form of the site's language), and writes them into an empty folder as index.html and shell/NAME.html, with probe.json (the stand-in words and numbers, the thousands separator, and which version each count from 0 to 199 takes). Nothing it writes is published. When search can't be made for a reason of the site's, it prints one line saying why, writes nothing and exits with 3: "No published post to show as a search result.", "The site language's plural rule can't be read." or "The site language's plural rule has a form search can't show." When WordPress can't render them, or has a page or route of its own at /search/, it prints an error and exits with 1.
+     * Asks WordPress, as the export does, for its search page (/search/: the theme's search page for a search of no words, finding nothing) and for each version of it a search on the static site needs (/search/shell/NAME.html: the search page for stand-in words, finding nothing, or showing one or two real posts, marked, with a stand-in count, once for each plural form of the site's language), and writes them into an empty folder as index.html and shell/NAME.html, with probe.json (the stand-in words and numbers, the thousands separator, and which version each count from 0 to 199 takes). Nothing it writes is published. When search can't be made for a reason of the site's, it prints one line saying why, writes nothing and exits with 3: "Search needs WordPress 6.5 or newer.", "No published post to show as a search result.", "The site language's plural rule can't be read." or "The site language's plural rule has a form search can't show." When WordPress can't render them, or has a page or route of its own at /search/, it prints an error and exits with 1.
      *
      * ## OPTIONS
      *
@@ -245,6 +249,11 @@ final class Command
             WP_CLI::error('OFFPRINT_PUBLIC_ORIGIN is not defined, so there is no public address to render the search page for.');
         }
         $public = rtrim((string) OFFPRINT_PUBLIC_ORIGIN, '/');
+        // R35: before anything is made, so nothing is written.
+        if (!Search::tag_processor_reads()) {
+            WP_CLI::line(Search::NEEDS_65);
+            WP_CLI::halt(3);
+        }
         // R19: before anything is made, so nothing is written.
         $results = Search::stand_ins(2);
         if ($results === array()) {

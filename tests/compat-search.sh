@@ -98,10 +98,21 @@ echo "# $(wp post list --post_type=post --post_status=publish --format=count) po
 # --- the probe: can the Mac read the theme's search page? ---------------------------------------------------
 # What bin/publish does first: wp offprint search-probe, and the Mac's reading of its folder (lib/search.php).
 PROBE_OUT=$(wp offprint search-probe --out=/var/www/export/probe 2>&1); PROBE_STATUS=$?
-check "the probe ends without errors" equals "$PROBE_STATUS" 0
-[ "$PROBE_STATUS" = 0 ] || printf '%s\n' "$PROBE_OUT" | head -10 | sed 's/^/    probe: /'
-READABLE=$(php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
+NEEDS_65="Search needs WordPress 6.5 or newer."
+if [ "$PROBE_STATUS" = 3 ] && [ "$PROBE_OUT" = "$NEEDS_65" ]; then
+  # R35: on WordPress before 6.5 the right outcome is search off with this line, written plainly: no 500, no fatal error.
+  case $WPVERSION in 6.[0-4]|6.[0-4].*|[0-5].*) OLD=yes ;; *) OLD=no ;; esac
+  check "the probe says search needs WordPress 6.5 (exit 3), on a WordPress before 6.5 ($WPVERSION)" equals "$OLD" yes
+  check "the probe wrote nothing" test -z "$(ls -A "$E2E_EXPORT/probe" 2>/dev/null)"
+  HAND=$(wp offprint export --out=/var/www/export/by-hand --search=on 2>&1); HAND_STATUS=$?
+  check "export --search=on by hand says the same line and stops (exit 1)" equals "$HAND_STATUS|$HAND" "1|Error: $NEEDS_65"
+  READABLE="off: $NEEDS_65"
+else
+  check "the probe ends without errors" equals "$PROBE_STATUS" 0
+  [ "$PROBE_STATUS" = 0 ] || printf '%s\n' "$PROBE_OUT" | head -10 | sed 's/^/    probe: /'
+  READABLE=$(php -r 'require $argv[1] . "/lib/html.php"; require $argv[1] . "/lib/search.php";
   $r = offprint_search_readable($argv[2]); echo $r["on"] ? "on" : "off: " . $r["why"];' "$PWD" "$E2E_EXPORT/probe" 2>&1)
+fi
 echo "# the probe's reading: $READABLE"
 case $READABLE in on) SEARCH=on ;; *) SEARCH=off ;; esac
 REGION="none"
@@ -140,6 +151,7 @@ if [ "$SEARCH" = off ]; then
   echo "search off: ${READABLE#off: }"
   se_export compat-off off
   look_at_output
+  check "search off: no PHP fatal error, no 500, in the export's output" lacks "$EXPORT_OUT$EXPORT_ERR" "Fatal error"
   check "search off: the export ended without errors" equals "$EXPORT_STATUS" 0
   check "search off: ... and said no Error:" lacks "$EXPORT_OUT" "Error: "
   check "search off: no search/ in the export" test ! -e "$SE/search"

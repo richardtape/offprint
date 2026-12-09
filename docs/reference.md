@@ -1070,6 +1070,70 @@ been seen in a browser once, on 7.1.5, in the spike before this was built (on a 
 makes it), and after a real publish on one real site (the owner's own, 7.1.5, both "Reload full page" settings and Back), and on no other version. On the official image's PHP 8.3
 every run printed no `Deprecated` or `Notice` line (the script shows any it sees).
 
+## Search under themes and WordPress versions
+
+Static search (the probe, `export --search=on`, the checks and the script) works from the theme's own search page, so
+how well it works depends on the theme. `bash tests/compat-search.sh THEME_SLUG [WP_VERSION]` tests it under a theme from
+wordpress.org and, when a version is given, a WordPress of that version (installed first), on the throwaway WordPress as
+`tests/e2e.sh` does. It makes 24 posts of plain text (each on a date of its own; twelve of them hold one word, so that a
+search for it has more results than a page shows) and a page with a search form, and asks the probe, as a publish does,
+whether the Mac can read the theme's search page (`lib/search.php`). A theme it can't read is a finding, not a failure:
+the publish warns and makes no search, so the run says what the probe said, and checks that an export with search off
+passes `bin/check-site` (told search is off) and has no `search/`. A readable theme is exported with `--search=on` and
+checked: the export has no errors (any PHP `Deprecated` or `Notice` line is shown, never a failure: none was seen); `bin/check-site`
+passes with `CHECK_SITE_SEARCH=on`; the search form on the exported page sends to `/search/`; no file holds the local host
+name; the index holds every post and the page; for six searches over the posts (one word, two words, a phrase, the
+words reversed, one with an excluded word, one that finds nothing) `match.js`'s ids over the exported `index.json` are
+WordPress's own (`WP_Query`), in WordPress's order; and `main.js`, run in node on `tests/fixtures/fake-dom.js` by
+`tests/compat-search.mjs` on the exported `search/index.html` with the exported files as the site, fetches the shell the
+index names for that many results, shows WordPress's first ten results in WordPress's order with no stand-in word or
+number left, and shows the button when more wait and only then, and pressing it shows the rest, in order, and takes
+it away; `search/more.html` holds a button. It also prints, as notes and not checks, which element is the region (the
+smallest element that differs between the empty search page and a results page: a region as wide as the site's wrapper
+replaces the theme's menus too, with the results), and whether each shell's style text differs from the page's, and
+whether only in layout class names. The script runs in node, not in a browser; no browser has run it on any of these.
+Its last line is the table's row. It needs Docker, the network and PHP 8.4 or newer (as the checks do), and exits 0
+only when no check failed.
+
+| Theme | Version | WordPress | Tested | Result | Region |
+| --- | --- | --- | --- | --- | --- |
+| Twenty Twenty-Five (`twentytwentyfive`) | 1.6 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group` (the page's main) |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group.alignfull` |
+| Twenty Twenty-Three (`twentytwentythree`) | 1.8 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `main.wp-block-group` |
+| Twenty Twenty-One (`twentytwentyone`) | 2.9 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.site#page`: the whole wrapper, header and footer included |
+| Twenty Twenty (`twentytwenty`) | 3.3 | 7.2 | 8 December 2026 | search off: the part of the page that changes holds a script element; 6 ok, 0 FAIL | none |
+| Astra (`astra`) | 4.14.4 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.content-area.primary#primary`, holding a `nav` |
+| GeneratePress (`generatepress`) | 3.6.1 | 7.2 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.site-content#content`, holding a `header` |
+| Kadence (`kadence`) | 1.6.0.2 | 7.2 | 8 December 2026 | search off: the results are in two places on the page for a search with results; 6 ok, 0 FAIL | none |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.7 | 8 December 2026 | search on, 48 ok, 0 FAIL | `div.wp-site-blocks`: the whole wrapper, navigation, header and footer included |
+| Twenty Twenty-Four (`twentytwentyfour`) | 1.7 | 6.4 | 8 December 2026 | search off: no probe, the probe's request answered 500; 5 ok, 1 FAIL | none |
+
+What was run: each theme above on the WordPress the throwaway's image installed that day (7.2), and `twentytwentyfour` on
+6.7 and 6.4; nothing on 6.5, 6.6, 6.8, 6.9, 7.0 or 7.1.x. A theme shows its version as installed from wordpress.org that
+day. Only a block theme's or a classic theme's default search page was tried, with core's blocks, and one site of plain
+posts: no plugin changes the page, and a theme's own search-page template edited in the site editor was not tried.
+
+What the runs found:
+
+- **WordPress 6.4: the 6.4 row is a failure of the tool's, not of the theme.** The plugin calls
+  `WP_HTML_Tag_Processor::paused_at_incomplete_token()` (`Search.php`, `Search_Forms.php`, `Forms.php`), which core
+  added after 6.4 (it is not there in 6.4), so the search page's versions answer 500 and the probe stops with
+  `Error: .../search/shell/count-1.html answered 500.`. 6.4 is the oldest WordPress the tool claims to support; search
+  on 6.4 doesn't work yet.
+- **A wide region.** On Twenty Twenty-One and, on WordPress 6.7, Twenty Twenty-Four, the region is the site's whole
+  wrapper, so a swap replaces the theme's menus, header and footer with the shell's copies (the shell's are the page's
+  own, with the words in them: they look the same, but a script a theme attached to them is lost). Twenty Twenty-Four
+  on 7.2 has the narrow region (`main`); why 6.7 differs was not looked into. Astra's region holds a `nav` and GeneratePress's a
+  `header` (inside the page's content, not the site's own menu, which stays).
+- **Style text.** A shell's style elements differ from the page's, but not in layout class names (the names
+  `wp-container-...-is-layout-N` didn't differ in any theme run): the shell has between one and eight style elements
+  more than the page, the block styles of what the results use (post title, post content, featured image, and so on),
+  which the empty page doesn't print. The script adds those styles to the head (once), so a result looks as the theme
+  makes it. A shell for nothing found has the page's styles exactly.
+- Whether a theme prints the count of results varies (on 17 results, only Twenty Twenty-One printed it; the note
+  the script prints is rough, a number elsewhere on the page can pass for the count): the script replaces it where it
+  is, and shows nothing where it isn't.
+
 ## Tests
 
 | Suite | Command | Needs Docker | In CI |
@@ -1096,6 +1160,7 @@ every run printed no `Deprecated` or `Notice` line (the script shows any it sees
 | End to end | `bash tests/e2e.sh` | yes | no |
 | A plugin that replaces WordPress's sitemaps | `bash tests/compat-seo.sh SLUG` | yes, and the network | no |
 | Paginated Query Loops, under a theme and a WordPress version | `bash tests/compat-pagination.sh THEME_SLUG [WP_VERSION]` | yes, and the network | no |
+| Static search, under a theme and a WordPress version | `bash tests/compat-search.sh THEME_SLUG [WP_VERSION]` | yes, and the network | no |
 | The backup, with the real `age` | `bash tests/backup-real.sh` | no (but `age`, installed) | no |
 | A restore, with the real tools | `bash tests/restore-real.sh` | yes, and `age` and `mkcert` | no |
 | `offprint collect`, with the real `age` | `bash tests/collect-real.sh` | no (but `age`, installed) | no |
@@ -1108,6 +1173,6 @@ The first nineteen need only bash, git, PHP (8.4 or newer), Perl and Node. The s
 change to the backup is merged. `tests/restore-real.sh` makes a real, throwaway site folder (`offprint new`,
 `offprint setup-wp`, a publish with `--no-push`) in the compose project `offprint-restore-real`, restores into it
 three ways, and removes it; it never runs the host set-up or `sudo`. `tests/e2e.sh` builds a throwaway WordPress in the compose
-project `offprint-e2e` and removes it afterwards; `tests/compat-seo.sh` and `tests/compat-pagination.sh` build the same one (`tests/e2e-setup.sh` is
+project `offprint-e2e` and removes it afterwards; `tests/compat-seo.sh`, `tests/compat-pagination.sh` and `tests/compat-search.sh` build the same one (`tests/e2e-setup.sh` is
 their shared set-up), so they never run at the same time: each refuses to start while that project exists.
 `tests/site.test.sh` reads a real, running site and changes nothing.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Whether the export works with a plugin that replaces WordPress's own sitemaps (an SEO plugin, say), on the throwaway
 # WordPress tests/e2e.sh uses (compose project "offprint-e2e", made by tests/e2e-setup.sh, which removes everything it
-# made on exit, pass or fail). It shares that project, so never run it while tests/e2e.sh runs: each refuses to start
+# made on exit, pass or fail). It shares that project, so never run it while tests/e2e.sh, tests/compat-pagination.sh or tests/compat-search.sh runs: each refuses to start
 # while the project exists. Unlike e2e.sh it needs the network: the plugin comes from wordpress.org.
 #   bash tests/compat-seo.sh PLUGIN_SLUG          (the plugin's slug on wordpress.org: wordpress-seo, say)
 # It makes a few posts, two pages (one that nothing links to), a category and a tag; installs and activates the

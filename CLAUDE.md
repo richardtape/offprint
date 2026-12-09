@@ -145,7 +145,7 @@ docs/security.md              the table of what could go wrong and what stops it
 docs/known-limitations.md     what a feature can't do, for the site's owner: what happens, when, what to do
 docs/orientation.md           the picture for an agent new to the project: read it before a first change
 tests/                        every suite (tests/php, tests/fixtures, *.test.sh, *.test.js, e2e.sh, compat-seo.sh,
-                              compat-pagination.sh);
+                              compat-pagination.sh, compat-search.sh);
                               tests/php/HtmlTest.php tests lib/html.php;
                               tests/collect-real.sh runs offprint collect with the real age, a comment and a form
                               (not in CI);
@@ -175,8 +175,10 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
                               tests/fixtures/age-standin is the stand-in age every suite that publishes puts first on
                               the PATH, and tests/backup-real.sh runs the real age the same ways (not in CI);
                               tests/e2e-setup.sh is the throwaway WordPress (compose project offprint-e2e) that e2e.sh,
-                              compat-seo.sh (an SEO plugin's sitemaps, by its wordpress.org slug) and compat-pagination.sh
-                              (paginated Query Loops under a theme and a WordPress version) all source
+                              compat-seo.sh (an SEO plugin's sitemaps, by its wordpress.org slug), compat-pagination.sh
+                              (paginated Query Loops under a theme and a WordPress version) and compat-search.sh (static
+                              search under a theme and a WordPress version: its node half is tests/compat-search.mjs,
+                              main.js run on the exported files) all source
 .github/workflows/ci.yml      CI
 .github/ci-php.sh             CI's PHP: 8.5 from ppa:ondrej/php (Ubuntu's own reads HTML by an older standard), and the
                               checks' own test of its parser
@@ -347,21 +349,25 @@ bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
 bash tests/e2e.sh                           # 970; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
+                                            # or the other suites that use its project
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
-                                            # compat-seo.sh or rehearsal.sh
+                                            # compat-seo.sh, compat-search.sh or rehearsal.sh
+bash tests/compat-search.sh twentytwentyfive  # 48 (a theme found unreadable: 6); needs Docker and the network; not in CI;
+                                            # never beside e2e.sh, compat-seo.sh, compat-pagination.sh or rehearsal.sh
 bash tests/backup-real.sh                   # 15; needs the real age (brew install age); not in CI
 bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the real age; not in CI
 bash tests/collect-real.sh                  # 31; needs the real age; not in CI
 bash tests/pigeonhole-real.sh               # 25; needs node, npm, the real age and the network; not in CI
 bash tests/rehearsal.sh                     # 152; needs Docker, node, the real age and ssh, and the network; not in CI;
-                                            # never beside e2e.sh, compat-seo.sh or compat-pagination.sh
+                                            # never beside e2e.sh, compat-seo.sh, compat-pagination.sh or
+                                            # compat-search.sh
 bash tests/site.test.sh SITE_DIR            # needs a real, running site; not in CI
 ```
 
 The shell suites print one `ok` or `FAIL` line per case; the counts above are the `ok` lines on macOS. On Linux (CI)
 they differ: `check-site`, `publish`, `adapter`, `agent` and `host` print fewer, since the cases that need the Mac
 (`plutil`, or a disk that takes two letter cases for one name) are skipped there, with a `skip` line; `config` prints
-more, since some of its cases run again under a second bash. All but the last eight are hermetic and run in CI.
+more, since some of its cases run again under a second bash. All but the last nine are hermetic and run in CI.
 `tests/adapter.test.sh` (the adapter contract, both adapters, `offprint adapter setup` and `doctor`) and
 `tests/secret.test.sh` (`os/darwin/secret`) are the adapters' suites; `tests/new.test.sh` is `offprint new`'s (its
 setup-wp half, the Sample Page and the plugin commit, is in `tests/publish.test.sh`, with setup-wp's other cases). CI
@@ -386,7 +392,7 @@ the `plutil` and `install-agent` cases) are never run in CI. So run `check-site`
   on the `PATH`. Never run the real `npm ci`, wrangler or `security` from a test.
 - Never run the real `security` command in any form that can write (add, delete, set, `-i`, a keychain's settings),
   outside a step the owner attends; experiments use a stand-in only (one such experiment once left stray items in a login Keychain).
-- `tests/e2e.sh`, `tests/compat-seo.sh` and `tests/compat-pagination.sh` use the compose project `offprint-e2e`
+- `tests/e2e.sh`, `tests/compat-seo.sh`, `tests/compat-pagination.sh` and `tests/compat-search.sh` use the compose project `offprint-e2e`
   (`tests/e2e-setup.sh`) and remove it; they share it, so never run two at once (each refuses to start while it
   exists). Never point a test at a real site's compose project, folder, address or port.
 - `tests/site.test.sh` needs a real site and is not in CI.
@@ -412,8 +418,8 @@ the `plutil` and `install-agent` cases) are never run in CI. So run `check-site`
   its own (compose project `offprint-rehearsal`, on a private network, the web server's two ports on 127.0.0.1
   only), with keys it makes for the run, a stand-in Keychain, a `HOME` of its own (nothing of the owner's ssh is
   read) and a stand-in `osascript`. It also uses the throwaway WordPress (`offprint-e2e`), so never beside
-  `tests/e2e.sh`, `tests/compat-seo.sh` or `tests/compat-pagination.sh`; it refuses to start while either project has
-  anything, and removes both.
+  `tests/e2e.sh`, `tests/compat-seo.sh`, `tests/compat-pagination.sh` or `tests/compat-search.sh`; it refuses to start
+  while either project has anything, and removes both.
   Run it on the Mac before merging any change to the fetch, the keys, `pigeonhole/server/`, what `print-server`
   prints, the agent's part in comments, or the import.
 - `offprint backup restore` replaces a WordPress's whole database. Run it only against a stand-in `docker`

@@ -1,4 +1,4 @@
-# Sourced, from the repo's root, by tests/e2e.sh and tests/compat-seo.sh: the throwaway WordPress both run against
+# Sourced, from the repo's root, by tests/e2e.sh, tests/compat-seo.sh, tests/compat-pagination.sh and tests/compat-search.sh: the throwaway WordPress they all run against
 # (compose project "offprint-e2e": its own database, a temporary wp-content holding only this repo's plugin/ as a site's
 # mu-plugins, no ports, no Caddy), and the helpers both use. It never touches a real site, and the trap it sets removes
 # everything it made, pass or fail. The two share the project, so never run them at the same time: it refuses to start
@@ -19,8 +19,8 @@ E2E_LEFT=$( { docker ps -aq --filter "label=com.docker.compose.project=$PROJECT"
   { echo "Docker didn't answer, so nothing was started: is it running? $E2E_LEFT"; exit 1; }
 if [ -n "$E2E_LEFT" ]; then
   echo "The compose project $PROJECT already has these containers or volumes: $(printf '%s' "$E2E_LEFT" | paste -sd' ' -)."
-  echo "tests/e2e.sh and tests/compat-seo.sh share it, so one of them is running, or a killed run left it. Nothing was"
-  echo "started or removed. When neither runs: docker compose -p $PROJECT down -v, then docker volume rm any left."
+  echo "tests/e2e.sh, tests/compat-seo.sh, tests/compat-pagination.sh and tests/compat-search.sh share it, so one of them is"
+  echo "running, or a killed run left it. Nothing was started or removed. When none runs: docker compose -p $PROJECT down -v, then docker volume rm any left."
   exit 1
 fi
 

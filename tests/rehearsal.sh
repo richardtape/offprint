@@ -7,7 +7,7 @@
 #   Caddy to the store, and comes back through the ssh jump), offprint collect; and what the set-up must refuse (a
 #   visitor naming their own address, a slow sender, any use of the pull key but its own, a machine with another host key).
 # And a comment's whole journey, with the throwaway WordPress of tests/e2e-setup.sh (compose project "offprint-e2e",
-# which tests/e2e.sh and tests/compat-seo.sh share: never beside either): a post that takes comments is exported and
+# which tests/e2e.sh, tests/compat-seo.sh, tests/compat-pagination.sh and tests/compat-search.sh share: never beside any): a post that takes comments is exported and
 # served by the rehearsal's Caddy; a visitor's comment and a reply are encrypted by the page's own script as it is
 # committed (run in node: a browser's part is tried by hand, with --hold) and posted to Caddy; WordPress asks for a
 # collection as its admin bar's button does; the site's agent fetches, opens and imports; the comments wait in

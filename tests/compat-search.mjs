@@ -1,0 +1,159 @@
+// What search's script does on a theme's exported search page: node tests/compat-search.mjs EXPORT_DIR < SEARCHES
+// (tests/compat-search.sh runs it). EXPORT_DIR is an export made with --search=on; each line of standard input is a
+// search's words, then a tab, then the ids WordPress itself found for them, space separated (none for no result), in
+// WordPress's order. For each, main.js is run (as tests/search-browser.test.js runs it) on the exported search/index.html
+// with the exported files served as the site, on tests/fixtures/fake-dom.js, whose parser is PHP 8.4's own. It prints
+// one line each: "ok - NAME", "FAIL - NAME" or "note - TEXT" (what the run found out and the script does not hold to:
+// the region's element, whether a theme shows the count). No dependency; it reads nothing outside EXPORT_DIR/search/
+// and the tool's own files, and never the network.
+import { readFileSync, existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = path.dirname( fileURLToPath( import.meta.url ) );
+const require = createRequire( import.meta.url );
+const dom = require( './fixtures/fake-dom.js' );
+const SEARCH = path.join( HERE, '../plugin/offprint/search' );
+const [ , , exportDir ] = process.argv;
+if ( ! exportDir ) {
+	console.error( 'usage: node tests/compat-search.mjs EXPORT_DIR < SEARCHES' );
+	process.exit( 2 );
+}
+const ORIGIN = 'https://www.example.com';
+const ROOT = path.join( exportDir, 'search' );
+const out = ( ok, name ) => console.log( `${ ok ? 'ok  ' : 'FAIL' } - ${ name }` );
+const note = ( text ) => console.log( `note - ${ text }` );
+
+const parse = ( html ) => new dom.FakeDOMParser().parseFromString( html, 'text/html' );
+const decoded = ( file ) => new TextDecoder().decode( readFileSync( file ) );
+const pageHtml = decoded( path.join( ROOT, 'index.html' ) );
+const index = JSON.parse( decoded( path.join( ROOT, 'index.json' ) ) );
+
+// The site's files: /search/ is index.html; the rest of /search/ as saved. Nothing outside search/.
+function served( pathname ) {
+	if ( ! pathname.startsWith( '/search/' ) || pathname.includes( '..' ) ) {
+		return undefined;
+	}
+	const rel = pathname === '/search/' ? 'index.html' : pathname.slice( 8 );
+	const file = path.join( ROOT, rel );
+	return existsSync( file ) ? readFileSync( file ) : undefined;
+}
+
+const { findRegion } = await import( pathToFileURL( path.join( SEARCH, 'region.js' ) ).href );
+let runs = 0;
+
+// A visit to /search/?s=WORDS: the page after main.js ran, and what it fetched; BODY may press the button.
+async function visit( words, body ) {
+	const fetched = [];
+	const saved = { location: globalThis.location, fetch: globalThis.fetch };
+	const query = '?s=' + encodeURIComponent( words );
+	const doc = parse( pageHtml );
+	doc.location = null;
+	const undo = dom.install( doc );
+	globalThis.location = { pathname: '/search/', search: query, origin: ORIGIN, href: ORIGIN + '/search/' + query };
+	globalThis.fetch = async ( url ) => {
+		fetched.push( String( url ) );
+		const u = new URL( String( url ) );
+		const got = u.origin === ORIGIN ? served( u.pathname ) : undefined;
+		return got === undefined ? new Response( 'Not found', { status: 404 } ) : new Response( got, { status: 200 } );
+	};
+	try {
+		await import( pathToFileURL( path.join( SEARCH, 'main.js' ) ).href + `?run=${ ++runs }` );
+		await body( { doc, fetched } );
+	} finally {
+		undo();
+		globalThis.location = saved.location;
+		globalThis.fetch = saved.fetch;
+	}
+}
+
+async function until( what ) {
+	for ( let i = 0; i < 1500; i++ ) {
+		if ( what() ) {
+			return true;
+		}
+		await new Promise( ( r ) => setTimeout( r, 2 ) );
+	}
+	return false;
+}
+
+const MARK = 'offprint-search-result';
+const idsOf = ( doc ) => doc.body.querySelectorAll( `.${ MARK }` ).map( ( e ) => Number( e.getAttribute( 'class' ).split( /[\t\n\f\r ]+/ ).find( ( c ) => /^offprint-search-result-[0-9]+$/.test( c ) ).slice( MARK.length + 1 ) ) );
+const buttons = ( doc ) => doc.body.querySelectorAll( 'button.wp-block-button__link' );
+const group = ( n, sep ) => String( n ).replace( /\B(?=(\d{3})+(?!\d))/g, sep );
+// An element as a tag and its first two classes (and an id), enough to tell which element it is.
+const label = ( el ) => {
+	const classes = ( el.getAttribute( 'class' ) || '' ).trim().split( /\s+/ ).filter( ( c ) => c !== '' );
+	return `${ el.localName }${ classes.slice( 0, 2 ).map( ( c ) => '.' + c ).join( '' ) }${ classes.length > 2 ? '(+' + ( classes.length - 2 ) + ')' : '' }${ el.getAttribute( 'id' ) ? '#' + el.getAttribute( 'id' ) : '' }`;
+};
+
+// --- the region, and the style text of a shell against the page's --------------------------------------------------------
+const shellFile = ( name ) => decoded( path.join( ROOT, 'shell', `${ name }.html` ) );
+const names = [ ...new Set( index.table ) ];
+const resultsShell = names.find( ( n ) => n !== 'none' );
+let region = null;
+if ( resultsShell ) {
+	const page = parse( pageHtml );
+	region = findRegion( page, parse( shellFile( resultsShell ) ) );
+	out( region !== null, `the script finds a region between the page and shell/${ resultsShell }.html` );
+	if ( region ) {
+		const el = region.page;
+		const wide = region.path.length === 0 || /\bsite\b|wp-site-blocks|\bpage\b|\bhfeed\b|site-container|ast-container|wrapper/.test( label( el ) );
+		note( `region: ${ label( el ) } (path ${ JSON.stringify( region.path ) }, depth ${ region.path.length })${ wide ? ', wide: it may hold the theme\'s menus' : '' }` );
+		// The page's menus: is a navigation or header/footer element inside the region?
+		const holds = [ 'nav', 'header', 'footer' ].filter( ( t ) => el.querySelectorAll( t ).length > 0 );
+		note( `region holds: ${ holds.length ? holds.join( ', ' ) : 'no nav, header or footer' }` );
+	}
+	// Style text only in a shell: whole, and with each render's layout class name taken out.
+	const norm = ( s ) => s.replace( /wp-container-[a-z0-9-]*?-is-layout-[0-9a-f]+/g, 'wp-container-X' ).replace( /wp-container-[0-9]+/g, 'wp-container-X' );
+	const styles = ( doc ) => doc.querySelectorAll( 'style' ).map( ( s ) => s.textContent );
+	const pageStyles = styles( parse( pageHtml ) );
+	for ( const name of names ) {
+		const shellStyles = styles( parse( shellFile( name ) ) );
+		const only = ( a, b ) => a.filter( ( t ) => ! b.includes( t ) );
+		const raw = only( shellStyles, pageStyles );
+		const n2 = only( shellStyles.map( norm ), pageStyles.map( norm ) );
+		note( `shell/${ name }.html: ${ shellStyles.length } style elements, ${ raw.length } not in the page as written, ${ n2.length } after layout class names are made alike` );
+		if ( n2.length ) {
+			note( `shell/${ name }.html: a style differing beyond layout names starts: ${ n2[ 0 ].replace( /\s+/g, ' ' ).slice( 0, 120 ) }` );
+		}
+	}
+}
+
+// --- the button's fragment ---------------------------------------------------------------------------------------------
+const more = path.join( ROOT, 'more.html' );
+out( existsSync( more ) && parse( decoded( more ) ).body.querySelectorAll( 'button' ).length === 1, 'search/more.html holds one button' );
+
+// --- each search ---------------------------------------------------------------------------------------------------------
+const lines = readFileSync( 0, 'utf8' ).split( '\n' ).filter( ( l ) => l !== '' );
+for ( const line of lines ) {
+	const [ words, idText = '' ] = line.split( '\t' );
+	const want = idText.split( ' ' ).filter( ( s ) => s !== '' ).map( Number );
+	const count = want.length;
+	const name = index.table[ count < 200 ? count : 100 + ( count % 100 ) ];
+	const first = want.slice( 0, index.pageSize );
+	const tag = `[${ words }]`;
+	await visit( words, async ( { doc, fetched } ) => {
+		const shells = fetched.filter( ( u ) => u.includes( '/search/shell/' ) ).map( ( u ) => new URL( u ).pathname.slice( 14, -5 ) );
+		out( shells.length === 1 && shells[ 0 ] === name, `${ tag } the shell fetched is shell/${ name }.html for ${ count } results (got ${ shells.join( ' ' ) || 'none' })` );
+		out( JSON.stringify( idsOf( doc ) ) === JSON.stringify( first ), `${ tag } the first ${ first.length } results shown are WordPress's, in its order (shown ${ idsOf( doc ).join( ' ' ) || 'none' })` );
+		const text = doc.body.textContent + ' ' + doc.title;
+		const stand = name !== 'none' && index.numbers[ name ] ? [ String( index.numbers[ name ] ), group( index.numbers[ name ], index.thousands ) ] : [];
+		out( ! text.includes( index.token ) && ! stand.some( ( s ) => text.includes( s ) ), `${ tag } no stand-in word or number is left on the page` );
+		const inBox = doc.body.querySelectorAll( 'input' ).some( ( i ) => i.getAttribute( 'value' ) === words );
+		note( `${ tag } the words are shown ${ text.includes( words ) ? 'as text' : inBox ? 'in the search box only' : 'nowhere' }; the count ${ count } is ${ new RegExp( `(^|[^0-9])${ count }([^0-9]|$)` ).test( text ) ? 'printed' : 'not printed' } by the theme` );
+		const hasButton = buttons( doc ).length;
+		out( hasButton === ( count > index.pageSize ? 1 : 0 ), `${ tag } the button is there when more than ${ index.pageSize } results wait, and only then (${ hasButton })` );
+		if ( count > index.pageSize ) {
+			let presses = 0;
+			while ( buttons( doc ).length && presses < Math.ceil( count / index.pageSize ) + 1 ) {
+				const before = idsOf( doc ).length;
+				dom.fire( buttons( doc )[ 0 ], 'click' );
+				presses++;
+				await until( () => idsOf( doc ).length > before || ! buttons( doc ).length );
+			}
+			out( JSON.stringify( idsOf( doc ) ) === JSON.stringify( want ) && ! buttons( doc ).length, `${ tag } pressing the button ${ presses } times shows all ${ count }, in order, and the button goes` );
+		}
+	} );
+}

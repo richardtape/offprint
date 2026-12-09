@@ -2,7 +2,7 @@
 # Whether the export saves every page of a paginated core Query Loop at a plain path (/loops/query-1-page/2/) and links
 # to it there, under a theme and a WordPress version, on the throwaway WordPress tests/e2e.sh uses (compose project
 # "offprint-e2e", made by tests/e2e-setup.sh, which removes everything it made on exit, pass or fail). It shares that
-# project, so never run it while tests/e2e.sh, tests/compat-seo.sh or tests/rehearsal.sh runs: each refuses to start
+# project, so never run it while tests/e2e.sh, tests/compat-seo.sh, tests/compat-search.sh or tests/rehearsal.sh runs: each refuses to start
 # while the project exists. Unlike e2e.sh it needs the network: the theme comes from wordpress.org, and so does an older
 # or newer WordPress.
 #   bash tests/compat-pagination.sh THEME_SLUG [WP_VERSION]   (a wordpress.org theme slug: twentytwentyfive, say;

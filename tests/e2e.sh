@@ -1281,6 +1281,28 @@ check "search export: the button: a core Button block, rendered by WordPress, a 
   grep -qF '<button type="button" class="wp-block-button__link wp-element-button">Show more results</button>' "$SE/search/more.html"
 check "search export: ... in the Buttons block"           grep -q 'class="wp-block-buttons' "$SE/search/more.html"
 check "search export: ... centred, by WordPress's own layout class" grep -q 'class="wp-block-buttons[^"]*is-content-justification-center' "$SE/search/more.html"
+# The button is a small document whose head carries what WordPress made for its render and printed in the head of a
+# page that rendered it: the layout's rule for the Buttons block's container (the search page holds no Buttons block, so
+# never had it) and the block's own stylesheet, a link to the site. The script adds them to the page as a shell's.
+SE_MORE=$(php -r 'require $argv[1] . "/lib/html.php";
+  $doc = offprint_html_parse((string) file_get_contents($argv[2]));
+  $top = $doc->body->firstElementChild;
+  $class = "";
+  foreach (preg_split("/\s+/", (string) $top?->getAttribute("class")) as $c) { if (str_starts_with($c, "wp-container-core-buttons-is-layout-")) { $class = $c; } }
+  $css = ""; $links = array(); $other = array();
+  foreach ($doc->head->childNodes as $el) {
+    if (!$el instanceof Dom\Element) { continue; }
+    if ($el->localName === "style") { $css .= $el->textContent; }
+    elseif ($el->localName === "link" && $el->getAttribute("rel") === "stylesheet") { $links[] = (string) parse_url((string) $el->getAttribute("href"), PHP_URL_PATH); }
+    elseif (!($el->localName === "meta" && $el->hasAttribute("charset"))) { $other[] = $el->localName; }
+  }
+  $centred = $class !== "" && preg_match("/\." . preg_quote($class, "/") . "\{[^}]*justify-content:\s*center/", $css) === 1;
+  echo $top?->localName, "|", $centred ? "centred" : "not centred", "|", in_array("/wp-includes/blocks/buttons/style.min.css", $links, true) ? "buttons css" : "no buttons css", "|", implode(",", $other);' "$PWD" "$SE/search/more.html")
+check "search export: the button's page: its body's first element the Buttons block, its head the rule centring its container, the Buttons block's stylesheet, and no other kind of element ($SE_MORE)" \
+  equals "$SE_MORE" "div|centred|buttons css|"
+check "search export: ... the stylesheet is in the export"   test -s "$SE/wp-includes/blocks/buttons/style.min.css"
+check "search export: ... and it is the one that centres it" grep -q 'is-content-justification-center{justify-content:center}' "$SE/wp-includes/blocks/buttons/style.min.css"
+check "search export: ... linked on the site's own address"  grep -qE "href=['\"]$PUBLIC/wp-includes/blocks/buttons/style\.min\.css" "$SE/search/more.html"
 check "search export: no file says $LOCAL"              never_says "$SE" "$LOCAL_RE"
 # A result never carries what the checks refuse.
 SE_INSERTED=$(se_inserted "$SE")

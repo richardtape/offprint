@@ -4,7 +4,8 @@
 // between the empty page and the theme's page for such a search (the region, region.js: the rule the Mac checked every
 // version by before it was published) is swapped for that version's (a shell, /search/shell/NAME.html), and the shell's
 // stand-in results for the posts' own results, cut from the pages of results WordPress rendered (/search/batch/N.html).
-// "Show more results" (/search/more.html, a button WordPress rendered) adds the next page of them.
+// "Show more results" (/search/more.html, a button WordPress rendered, its own styles in that file's head) adds the
+// next page of them.
 //
 // What it never does, and why:
 //   - The visitor's words go only into text nodes, and into an attribute of a few that hold only the stand-in token
@@ -361,8 +362,11 @@ async function start() {
   // The button WordPress rendered, as more.html has it (the first element of its body), and the button in it.
   let more = null;
   let button = null;
+  // more.html as read: its head holds the button's own styles (what WordPress made for its render), added as a shell's
+  let morePage = null;
   if (shown < count) {
-    const { doc } = await page('/search/more.html');
+    morePage = await page('/search/more.html');
+    const { doc } = morePage;
     const top = doc.body && [...doc.body.childNodes].find((c) => c.nodeType === 1);
     if (!top) throw new Error('no button');
     more = imported(top);
@@ -434,7 +438,7 @@ async function start() {
   }
 
   // Everything is read and made: now the page changes, in one go.
-  addStyles([shell, ...first.pages]);
+  addStyles([shell, ...first.pages, ...(morePage ? [morePage] : [])]);
   for (const [el, attribute] of fills) el.setAttribute(attribute, words);
   if (fresh !== null) {
     if (region.path.length === 0) {

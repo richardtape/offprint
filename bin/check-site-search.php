@@ -32,7 +32,8 @@
 //      The script takes a result by its mark: a second one with the same id, or one the index doesn't name, is a piece
 //      no check here held to what it may hold.
 //   5. The button (more.html, the first element of its body, which the script inserts) holds nothing an inserted part
-//      may not: its whole body is held so, in both readings.
+//      may not: its whole body is held so, in both readings. And its head holds only the button's styles (a stylesheet
+//      of this site, a style) and its character set: the script adds those to the search page, as it adds a shell's.
 //   6. No form on a page of the export sends the words to the home page (by GET, with a field named s, by its own
 //      address or a button's): with search on, every search form is pointed at /search/, and one the rewrite
 //      missed would show the home page. (A feed's forms are a post's content as WordPress wrote it, never rewritten:
@@ -397,7 +398,7 @@ if ( ! $on ) {
 			}
 		}
 	}
-	// 5: the button.
+	// 5: the button, and its head.
 	if ( isset( $files['search/more.html'] ) ) {
 		$page = search_page( $root, 'search/more.html' );
 		if ( isset( $page['why'] ) ) { $found[ 'search/more.html: ' . $page['why'] . '.' ] = true; }
@@ -405,6 +406,25 @@ if ( ! $on ) {
 			foreach ( $page['docs'] as $doc ) {
 				$problems = offprint_search_inserted_problems( $doc->body );
 				if ( array() !== $problems ) { $found[ $plain( 'search/more.html: ' . INSERTED . ': ' . implode( ', ', $problems ) . '.' ) ] = true; }
+				// The script adds the stylesheets and styles of the button's head to the page (as a shell's: a link of this
+				// site rebuilt from its address and media, a style's text): WordPress prints there what it made for the
+				// button's render (Search::print_more()). Anything else in it is none of that: a stylesheet of another
+				// site (the script would not add it, and a host would be asked for it by no page) or any other element.
+				$bad = '';
+				foreach ( $doc->head->childNodes as $node ) {
+					if ( ! $node instanceof Dom\Element ) { continue; }
+					if ( offprint_html_is( $node, 'style' ) ) { continue; }
+					if ( offprint_html_is( $node, 'meta' ) && 1 === $node->attributes->length && $node->hasAttribute( 'charset' ) ) { continue; }
+					if ( offprint_html_is( $node, 'link' ) ) {
+						$rel = preg_split( '/[\t\n\f\r ]+/', strtolower( offprint_html_attr( $node, 'rel' ) ), -1, PREG_SPLIT_NO_EMPTY );
+						if ( array( 'stylesheet' ) === $rel && $node->hasAttribute( 'href' ) && null !== site_path( $node->getAttribute( 'href' ), '/search/', null, $host ) ) { continue; }
+						$bad = 'a link that is not a stylesheet of this site';
+						break;
+					}
+					$bad = 'an element that is no stylesheet or style';
+					break;
+				}
+				if ( '' !== $bad ) { $found[ "search/more.html: its head holds $bad: only the button's own styles, of this site, may be there (the script adds them to the search page)." ] = true; }
 			}
 		}
 	}

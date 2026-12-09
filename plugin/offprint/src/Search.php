@@ -482,21 +482,42 @@ final class Search
      * template_redirect, for /search/more.html: the button search's script adds under the results while more remain,
      * rendered by WordPress from a Button block the plugin writes (a button element, not a link: it adds the next results
      * where it is), with the plugin's words, translatable. The one block the plugin writes (design decision 4): a block
-     * theme styles it as its own buttons. The Buttons block carries WordPress's own centring (its layout attribute), so the
-     * button sits centred under the results on any theme. A fragment, not a page: the script takes the button from it, and the search
-     * page it goes into has the theme's styles. Then the request ends.
+     * theme styles it as its own buttons. The Buttons block carries WordPress's own centring (its layout attribute).
+     *
+     * A small document: its body is the button's markup (the script takes its first element), and its head what
+     * WordPress itself made for this render and printed in the head of a page that rendered it, which the search page
+     * never loaded (it holds no Buttons block): the layout support's rule for the block's container (the style engine's
+     * block-supports context, as wp_enqueue_stored_styles() prints it) and the stylesheets the render enqueued (the
+     * Button and Buttons blocks' own, where WordPress loads a block's styles with the block: a block theme, or a classic
+     * one since 6.9; where it loads them all in one stylesheet, every page has that one already, and the render enqueues
+     * none), each printed by WordPress, a link to this site. The script adds them to the page as it adds a shell's
+     * (main.js's addStyles()), and the Mac's check holds the head to them (bin/check-site-search.php). Then the request
+     * ends.
      */
     public static function print_more(): void
     {
         $label = esc_html__('Show more results', 'offprint');
+        $styles = wp_styles();
+        $before = $styles->queue;
         $html = do_blocks(
             '<!-- wp:buttons {"layout":{"type":"flex","justifyContent":"center"}} --><div class="wp-block-buttons"><!-- wp:button {"tagName":"button"} -->'
             . '<div class="wp-block-button"><button type="button" class="wp-block-button__link wp-element-button">' . $label . '</button></div>'
             . '<!-- /wp:button --></div><!-- /wp:buttons -->'
         );
+        $handles = array_values(array_diff($styles->queue, $before));
+        $supports = wp_style_engine_get_stylesheet_from_context('block-supports', array('prettify' => false));
+        if ($supports !== '') {
+            // as wp_enqueue_stored_styles() prints it: core-block-supports, an inline style of its own
+            wp_register_style('core-block-supports', false);
+            wp_add_inline_style('core-block-supports', $supports);
+            $handles[] = 'core-block-supports';
+        }
+        ob_start();
+        $styles->do_items($handles);
+        $head = (string) ob_get_clean();
         status_header(200);
         header('Content-Type: text/html; charset=UTF-8');
-        echo $html, "\n";
+        echo "<!DOCTYPE html>\n<html><head><meta charset=\"UTF-8\">\n", $head, "</head><body>\n", $html, "\n</body></html>\n";
         exit;
     }
 

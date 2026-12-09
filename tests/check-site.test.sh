@@ -1298,6 +1298,24 @@ ss_site; printf '<frameset><frame src="/a/"></frameset>' > "$site/search/batch/1
 # The button.
 ss_site; ss_edit search/more.html '<button type="button"' '<button type="button" onclick="x()"'; fails "search on: the button with an event handler" "search/more.html: holds what search can't put on a page: an attribute named onclick."
 ss_site; echo '<script>x()</script>' >> "$site/search/more.html"; fails "search on: the button's file with a script" "search/more.html: holds what search can't put on a page: a script element."
+# Its head: the button's own styles, which the script adds to the search page (as a version's): a stylesheet of the site
+# and a style, and the character set; nothing else.
+ss_more_head() { ss_edit search/more.html '<meta charset="UTF-8">' "<meta charset=\"UTF-8\">$1"; }
+ss_site; mkdir -p "$site/wp-includes/blocks/buttons"; echo '.wp-block-buttons{}' > "$site/wp-includes/blocks/buttons/style.min.css"
+ss_more_head "<link rel='stylesheet' id='wp-block-buttons-css' href='https://www.example.com/wp-includes/blocks/buttons/style.min.css?ver=7.2' media='all' />"
+passes "search on: the button's head with the block's stylesheet, of the site, and the layout's style"
+ss_site; ss_more_head '<link rel="stylesheet" href="https://cdn.example.net/b.css">'
+fails "search on: the button's head with another site's stylesheet" "search/more.html: its head holds a link that is not a stylesheet of this site: only the button's own styles, of this site, may be there"
+ss_site; ss_more_head '<link rel="preload" href="/wp-includes/blocks/buttons/style.min.css">'
+fails "search on: the button's head with a link that is no stylesheet" "search/more.html: its head holds a link that is not a stylesheet of this site"
+ss_site; ss_more_head '<script src="/x.js"></script>'
+fails "search on: the button's head with a script" "search/more.html: its head holds an element that is no stylesheet or style"
+ss_site; ss_more_head '<base href="https://www.example.com/x/">'
+fails "search on: the button's head with a base" "search/more.html: its head holds an element that is no stylesheet or style"
+ss_site; ss_more_head '<noscript><style>.x{}</style></noscript>'
+fails "search on: the button's head with a noscript (read both ways)" "search/more.html: its head holds an element that is no stylesheet or style"
+ss_site; ss_more_head '<meta name="referrer" content="unsafe-url">'
+fails "search on: the button's head with a meta but its character set" "search/more.html: its head holds an element that is no stylesheet or style"
 # The scripts: the tool's own, all four, and nothing else beside them.
 ss_site; echo '// more' >> "$site/$SS_JS/main.js"; fails "search on: main.js changed" "$SS_JS/main.js: is not this Offprint's own script (plugin/offprint/search/main.js), byte for byte"
 ss_site; ss_drop "$SS_JS/region.js"; fails "search on: region.js missing" "$SS_JS/region.js: is not in the export, and search needs it."

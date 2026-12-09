@@ -67,6 +67,8 @@ function coreSkipLink( doc ) {
 	return true;
 }
 let skipLinked = null;
+// Each search: whether the page's skip links (core's, or the theme's) all still had their target after it.
+const targets = { searches: 0, linked: 0, kept: 0 };
 
 // A visit to /search/?s=WORDS: the page after main.js ran, and what it fetched; BODY may press the button.
 async function visit( words, body ) {
@@ -79,6 +81,7 @@ async function visit( words, body ) {
 		skipLinked = coreSkipLink( doc );
 	}
 	const undo = dom.install( doc );
+	const skipTo = doc.querySelectorAll( 'a.skip-link' ).map( ( a ) => ( a.getAttribute( 'href' ) || '' ).slice( 1 ) ).filter( ( id ) => id !== '' );
 	globalThis.location = { pathname: '/search/', search: query, origin: ORIGIN, href: ORIGIN + '/search/' + query };
 	globalThis.fetch = async ( url ) => {
 		fetched.push( String( url ) );
@@ -88,6 +91,11 @@ async function visit( words, body ) {
 	};
 	try {
 		await import( pathToFileURL( path.join( SEARCH, 'main.js' ) ).href + `?run=${ ++runs }` );
+		targets.searches++;
+		if ( skipTo.length > 0 ) {
+			targets.linked++;
+			targets.kept += skipTo.every( ( id ) => doc.getElementById( id ) !== null ) ? 1 : 0;
+		}
 		await body( { doc, fetched } );
 	} finally {
 		undo();
@@ -109,6 +117,18 @@ async function until( what ) {
 const MARK = 'offprint-search-result';
 const idsOf = ( doc ) => doc.body.querySelectorAll( `.${ MARK }` ).map( ( e ) => Number( e.getAttribute( 'class' ).split( /[\t\n\f\r ]+/ ).find( ( c ) => /^offprint-search-result-[0-9]+$/.test( c ) ).slice( MARK.length + 1 ) ) );
 const buttons = ( doc ) => doc.body.querySelectorAll( 'button.wp-block-button__link' );
+// The button's own styles (more.html's head: a stylesheet of this site, a style), as main.js adds them: whether DOC's head
+// has each, once a search showed the button.
+const moreStyles = () => {
+	const more = parse( decoded( path.join( ROOT, 'more.html' ) ) );
+	return more.head.childNodes.filter( ( e ) => e.nodeType === 1 && ( e.localName === 'style' || ( e.localName === 'link' && e.getAttribute( 'rel' ) === 'stylesheet' ) ) )
+		.map( ( e ) => e.localName === 'style' ? 'style ' + e.textContent : 'link ' + new URL( e.getAttribute( 'href' ), ORIGIN + '/search/more.html' ).href );
+};
+const headHas = ( doc ) => {
+	const have = new Set( doc.head.childNodes.filter( ( e ) => e.nodeType === 1 ).map( ( e ) => e.localName === 'style' ? 'style ' + e.textContent : 'link ' + ( e.getAttribute( 'href' ) || '' ) ) );
+	return moreStyles().every( ( k ) => have.has( k ) );
+};
+const withButton = { searches: 0, styled: 0, styles: 0 };
 const group = ( n, sep ) => String( n ).replace( /\B(?=(\d{3})+(?!\d))/g, sep );
 // An element as a tag and its first two classes (and an id), enough to tell which element it is.
 const label = ( el ) => {
@@ -178,6 +198,10 @@ for ( const line of lines ) {
 		const inBox = doc.body.querySelectorAll( 'input' ).some( ( i ) => i.getAttribute( 'value' ) === words );
 		note( `${ tag } the words are shown ${ text.includes( words ) ? 'as text' : inBox ? 'in the search box only' : 'nowhere' }; the count ${ count } is ${ new RegExp( `(^|[^0-9])${ count }([^0-9]|$)` ).test( text ) ? 'printed' : 'not printed' } by the theme` );
 		const hasButton = buttons( doc ).length;
+		if ( hasButton ) {
+			withButton.searches++;
+			withButton.styled += headHas( doc ) ? 1 : 0;
+		}
 		out( hasButton === ( count > index.pageSize ? 1 : 0 ), `${ tag } the button is there when more than ${ index.pageSize } results wait, and only then (${ hasButton })` );
 		if ( count > index.pageSize ) {
 			let presses = 0;
@@ -191,6 +215,10 @@ for ( const line of lines ) {
 		}
 	} );
 }
+withButton.styles = moreStyles().length;
+out( withButton.searches > 0 && withButton.styled === withButton.searches,
+	`the button's own styles (${ withButton.styles } in more.html's head) are on the page with it, in each of the ${ withButton.searches } searches that showed it` );
+out( targets.kept === targets.linked, `the page's skip link still has its target after each search (${ targets.linked } of ${ targets.searches } pages had one)` );
 if ( CORE_SKIP_LINK ) {
 	note( skipLinked ? 'core\'s skip link (WordPress before 7.0) was put into the live page before main.js ran, as there'
 		: 'core\'s skip link (WordPress before 7.0) had nothing to do: the page has no main or no .wp-site-blocks' );

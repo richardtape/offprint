@@ -1229,6 +1229,36 @@ test( 'main.js: an id a script gave the region (core\'s skip link target, before
 	} );
 } );
 
+// "Show more results" is rendered by WordPress as a small document: its head carries what WordPress generated for that
+// render (the layout's rule for the Buttons block's container, the block's own stylesheet), which the search page
+// itself never loaded. The script adds them as it adds a shell's.
+const MORE_DOC = ( head ) => `<!DOCTYPE html>\n<html><head><meta charset="UTF-8">${ head }</head><body>`
+	+ '<div class="wp-block-buttons is-content-justification-center is-layout-flex wp-container-core-buttons-is-layout-0a1b2c3d"><div class="wp-block-button">'
+	+ '<button type="button" class="wp-block-button__link wp-element-button">Show more results</button></div></div>\n</body></html>\n';
+test( 'main.js: the button\'s own styles (more.html\'s head) are added to the page\'s, as a shell\'s are: of this origin only, rebuilt from the address and media', async () => {
+	const files = themeSite( makeIndex( 25 ) );
+	files[ '/search/more.html' ] = MORE_DOC( '<link rel="stylesheet" id="wp-block-buttons-css" href="/wp-includes/blocks/buttons/style.min.css?ver=7.1" media="all" onload="x()">'
+		+ '<link rel="stylesheet" href="https://cdn.example.net/b.css"><style id="core-block-supports-inline-css">.wp-container-core-buttons-is-layout-0a1b2c3d{justify-content:center;}</style>' );
+	await visit( { files, query: '?s=apple' }, async ( { doc } ) => {
+		assert.equal( doc.body.querySelectorAll( 'button' ).length, 1, 'control: the button' );
+		const head = doc.head.childNodes.filter( ( e ) => e instanceof dom.FakeElement && ( e.localName === 'link' || e.localName === 'style' ) );
+		const link = head.find( ( e ) => e.getAttribute( 'href' ) === `${ ORIGIN }/wp-includes/blocks/buttons/style.min.css?ver=7.1` );
+		assert.ok( link, 'the Buttons block\'s stylesheet' );
+		assert.deepEqual( link.attributes.map( ( a ) => a.name ).sort(), [ 'href', 'media', 'rel' ] );
+		assert.ok( head.some( ( e ) => e.localName === 'style' && e.textContent === '.wp-container-core-buttons-is-layout-0a1b2c3d{justify-content:center;}' ), 'the container\'s rule' );
+		assert.ok( ! head.some( ( e ) => ( e.getAttribute( 'href' ) || '' ).includes( 'cdn.example.net' ) ), 'never another origin\'s' );
+		// before the page's own stylesheet, as the shell's are
+		assert.equal( head[ head.length - 1 ].getAttribute( 'href' ), '/wp-content/themes/t/style.css' );
+		// the button is the first element of its body, as before
+		assert.equal( doc.body.querySelector( 'button' ).textContent, 'Show more results' );
+	} );
+	// with no more to show, the button is not fetched, and nothing of it is added
+	await visit( { files: themeSite( makeIndex( 2 ) ), query: '?s=apple' }, async ( { doc, fetched } ) => {
+		assert.ok( ! fetched.some( ( u ) => u.endsWith( '/more.html' ) ) );
+		assert.ok( ! doc.head.querySelectorAll( 'style' ).some( ( e ) => e.textContent.includes( 'wp-container-core-buttons' ) ) );
+	} );
+} );
+
 // A search box in the footer, outside the results' part, whose ATTR holds the stand-in words in the versions (a theme's
 // footer widget): '' (or PAGE) on the search page and its batches, the token on each shell.
 function withFooterBox( files, token, attr = 'value', page = '' ) {
@@ -1384,7 +1414,7 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 // bin/check-site holds an export's copies to the tool's.
 const HASHES = {
 	'match.js': '3cc786c0d3fc8ec1468978cad51febcd59e3b125f9d40925b9c1163255c4b8d8',
-	'main.js': '9559503a985cca1c9c0c420d481306595bc5c1b60ffcfd300647c39456569b33',
+	'main.js': '4e6c1c3ce415e61ba70ba914eccc00a909c0667166f1a0da120d2e917326d50f',
 	'region.js': '28c70c5f11eb974c4219cfbb7e28ebde35b79b65d7e3f44d34cc4798c23b9d2d',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };

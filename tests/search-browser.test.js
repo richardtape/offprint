@@ -1078,6 +1078,61 @@ test( 'main.js: an element a script put in that is like the one followed (its na
 	}
 } );
 
+// Siblings of one name and the same attributes, the region in the second, and a script that adds a class to the first
+// (a scroll-reveal library): the live page holds as many of that name as the file, so they are paired by their order.
+test( 'region.js: locate() pairs siblings of one name by their order when the live page holds as many of that name, whatever a script did to their attributes', async () => {
+	const { locate } = await region();
+	const html = '<body><section class="g"><p>A</p></section><section class="g"><p>B</p></section><section class="g"><p>C</p></section><script src="/x.js"></script></body>';
+	const file = parse( html ).body;
+	const sections = ( live ) => live.childNodes.filter( ( c ) => c instanceof dom.FakeElement && c.localName === 'section' );
+	const live = parse( html ).body;
+	sections( live )[ 0 ].setAttribute( 'class', 'g is-visible' );
+	assert.equal( locate( live, file, [ 1 ] ), sections( live )[ 1 ], 'the second section, never the third' );
+	assert.equal( locate( live, file, [ 1, 0 ] ), sections( live )[ 1 ].childNodes[ 0 ], "the second's child" );
+	assert.equal( locate( live, file, [ 0, 0 ] ), sections( live )[ 0 ].childNodes[ 0 ] );
+	// a section a script put in, of other attributes: more of the name, so paired by name and attributes, whose counts
+	// are the file's
+	const banner = parse( html ).body;
+	sections( banner )[ 0 ].before( made( '<section class="banner"><p>x</p></section>' ) );
+	assert.equal( locate( banner, file, [ 1, 0 ] ), sections( banner )[ 2 ].childNodes[ 0 ] );
+	// more of the name, and more of the same attributes than the file has: which is the page's can't be told
+	const copy = parse( html ).body;
+	sections( copy )[ 0 ].before( made( '<section class="g"><p>x</p></section>' ) );
+	assert.equal( locate( copy, file, [ 1 ] ), null );
+	// more of the name, and one of the file's own changed: the exact counts differ, so nothing
+	const both = parse( html ).body;
+	sections( both )[ 0 ].setAttribute( 'class', 'g is-visible' );
+	sections( both )[ 0 ].before( made( '<section class="banner"><p>x</p></section>' ) );
+	assert.equal( locate( both, file, [ 1 ] ), null );
+	// fewer of the name than the file: one was taken away, and which can't be told
+	const fewer = parse( html ).body;
+	sections( fewer )[ 0 ].remove();
+	assert.equal( locate( fewer, file, [ 1 ] ), null );
+} );
+
+test( 'main.js: the region in the second of three wrappers of one name and attributes, a class a script added to the first: the second is swapped, never the third', async () => {
+	const files = themeSite( makeIndex( 2 ) );
+	for ( const k of Object.keys( files ) ) {
+		if ( typeof files[ k ] === 'string' && k.startsWith( '/search/' ) && k !== '/search/more.html' && k !== '/search/index.json' ) {
+			files[ k ] = files[ k ].replace( '<div class="site">', '<div class="site"><p>A</p></div><div class="site">' )
+				.replace( '</footer></div>', '</footer></div><div class="site"><header></header><main class="site-main"><p>C</p></main><footer></footer></div>' );
+		}
+	}
+	const { findRegion } = await region();
+	assert.deepEqual( findRegion( parse( files[ '/search/' ] ), parse( files[ '/search/shell/form-1.html' ] ) ).path, [ 1, 1 ], 'control: the region is in the second' );
+	const live = parse( files[ '/search/' ] );
+	const wrappers = live.body.childNodes.filter( ( c ) => c instanceof dom.FakeElement && c.localName === 'div' );
+	wrappers[ 0 ].setAttribute( 'class', 'site is-visible' );
+	const third = ser( wrappers[ 2 ] );
+	const own = wrappers[ 1 ].childNodes.find( ( c ) => c instanceof dom.FakeElement && c.localName === 'main' );
+	await visit( { files, query: '?s=apple', live }, async ( { doc } ) => {
+		assert.equal( own.parentNode, null, "the second wrapper's main is the one swapped" );
+		assert.equal( ser( wrappers[ 2 ] ), third, 'the third is as it was' );
+		assert.deepEqual( ids( wrappers[ 1 ] ), [ 1000, 1001 ] );
+		void doc;
+	} );
+} );
+
 test( 'main.js: the region itself must be as the file has it, its name and each of its attributes: one a script changed or took away is left', async () => {
 	const files = themeSite( makeIndex( 2 ) );
 	for ( const change of [
@@ -1169,7 +1224,7 @@ test( 'main.js: is a module with no markup written, no selector built and no reg
 const HASHES = {
 	'match.js': '3cc786c0d3fc8ec1468978cad51febcd59e3b125f9d40925b9c1163255c4b8d8',
 	'main.js': 'de36ea70df4c4fe9d601874a294f676825f86e6c44bd4b01891b42ea0cc03b55',
-	'region.js': '5edc1feb9f2b5aaa204269362c6980ccaf2665cafb875b17f1bdffd079179596',
+	'region.js': '20153060d044c1f653df02f5d5b76f99d32c75c32caf689295f5ad8d54c0f13b',
 	'forward.js': '758c98d917ad9c761597d92e378ae2472e4a0ba7eddd1883a7b4bb01fdc8e6cc',
 };
 test( 'the committed scripts are the ones these hashes were taken of', () => {

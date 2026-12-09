@@ -132,16 +132,21 @@ function elementChildren(parent) {
  * or null when it can't be told which it is. What the search script swaps.
  *
  * The live page is the file as a browser built it, then changed by scripts before this one ran: WordPress's own before
- * 7.0 puts a skip link into the body right before a block theme's wrapper (wp-includes/theme-templates.php), and a
- * cookie banner or a notice goes in anywhere. So the path is not followed by counting: at each level the file's element
- * children are matched in order with the live ones, as a subsequence, live elements the file doesn't have (a script put
- * them in) passed over. Each file child is matched with the next live child of its name, namespace and attributes, or,
- * where there is none, the next of its name and namespace (a script may add a class to an element on the way). Never a
- * guess: when the live children hold more elements like the one followed (by the same measure it was matched by) than
- * the file's do, a script put in one like it, and which is the page's can't be told. And the region itself must have
- * the file's name and namespace, and every attribute the file gives it, with the file's value: a script may have added
- * one (WordPress's skip link script, before 7.0, gives the page's first main an id when it has none), but not changed
- * or taken one away. Anything else, null: the page is left as it is.
+ * 7.0 puts a skip link into the body right before a block theme's wrapper (wp-includes/theme-templates.php), a cookie
+ * banner or a notice goes in anywhere, and a script adds a class to an element on the way (a menu that opens, a
+ * scroll-reveal library). So the path is not followed by counting all elements. At each level, the file's child on the
+ * path is found among the live children by its name (and namespace):
+ *   - when the live children hold as many elements of that name as the file's, the two are paired by their order among
+ *     elements of that name, whatever their attributes (nothing of that name was put in or taken away; a script may
+ *     have changed the attributes of any of them);
+ *   - when the live children hold more of that name (a script put one in), by their order among elements of that name
+ *     and the file child's attributes exactly, and only when the live children hold exactly as many of those as the
+ *     file's: one put in with the same attributes, or one of the file's changed as well, and which is the page's can't
+ *     be told;
+ *   - anything else (fewer of that name: one was taken away) is no answer.
+ * And the region itself must have the file's name and namespace, and every attribute the file gives it, with the file's
+ * value: a script may have added one (WordPress's skip link script, before 7.0, gives the page's first main an id when
+ * it has none), but not changed or taken one away. Anything else, null: the page is left as it is. Never a guess.
  *
  * Only how the region is found in the live page: what the region is, the Mac checked (lib/search.php), and this script
  * found again between the file and the shell (findRegion()).
@@ -154,28 +159,21 @@ export function locate(live, file, path) {
     const fileKids = elementChildren(b);
     const liveKids = elementChildren(a);
     if (at >= fileKids.length) return null;
-    let next = 0;
-    let found = null;
-    let like = null;
-    for (let k = 0; k <= at; k++) {
-      const f = fileKids[k];
-      found = null;
-      for (const measure of [sameShell, sameName]) {
-        for (let m = next; m < liveKids.length; m++) {
-          if (measure(liveKids[m], f)) {
-            found = m;
-            like = measure;
-            break;
-          }
-        }
-        if (found !== null) break;
-      }
-      if (found === null) return null;
-      next = found + 1;
-    }
     const f = fileKids[at];
-    if (liveKids.filter((el) => like(el, f)).length > fileKids.filter((el) => like(el, f)).length) return null;
-    a = liveKids[found];
+    const named = (list) => list.filter((el) => sameName(el, f));
+    const exact = (list) => list.filter((el) => sameShell(el, f));
+    const fileNamed = named(fileKids);
+    const liveNamed = named(liveKids);
+    let next = null;
+    if (liveNamed.length === fileNamed.length) {
+      next = liveNamed[fileNamed.indexOf(f)];
+    } else if (liveNamed.length > fileNamed.length) {
+      const fileExact = exact(fileKids);
+      const liveExact = exact(liveKids);
+      if (liveExact.length === fileExact.length) next = liveExact[fileExact.indexOf(f)];
+    }
+    if (!next) return null;
+    a = next;
     b = f;
   }
   // The region itself, as the file has it (the body's own attributes are no part of the rule: the script sets its class).

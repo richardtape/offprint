@@ -753,6 +753,8 @@ final class Search
      * Whether this WordPress's WP_HTML_Tag_Processor can tell a token it could not read to its end
      * (next_token() and paused_at_incomplete_token(), added in WordPress 6.5). Where it can't, every reading of markup
      * that needs it fails closed (R35) and search is off, said plainly (NEEDS_65), never a fatal error.
+     * Not search's alone: Forms (the forms contract's one_form_tag()) asks it too; it lives here, with the line it goes
+     * with, as the one place the tool says what it needs of the tag processor.
      */
     public static function tag_processor_reads(): bool
     {

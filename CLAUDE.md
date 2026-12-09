@@ -331,7 +331,7 @@ tests/                        every suite (tests/php, tests/fixtures, *.test.sh,
 ## Tests
 
 ```sh
-composer install && vendor/bin/phpunit      # 1565 tests
+composer install && vendor/bin/phpunit      # 1566 tests
 node --test tests/*.test.js                 # 300 tests
 bash tests/check-site.test.sh               # 896
 bash tests/new.test.sh                      # 381
@@ -352,7 +352,7 @@ bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; n
                                             # or the other suites that use its project
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,
                                             # compat-seo.sh, compat-search.sh or rehearsal.sh
-bash tests/compat-search.sh twentytwentyfive  # 48 (a theme found unreadable: 6); needs Docker and the network; not in CI;
+bash tests/compat-search.sh twentytwentyfive  # 48 (a theme found unreadable: 7; before WordPress 6.5: 9); needs Docker and the network; not in CI;
                                             # never beside e2e.sh, compat-seo.sh, compat-pagination.sh or rehearsal.sh
 bash tests/backup-real.sh                   # 15; needs the real age (brew install age); not in CI
 bash tests/restore-real.sh                  # 31; needs Docker, mkcert and the real age; not in CI

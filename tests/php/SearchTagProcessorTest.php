@@ -14,6 +14,8 @@ use Offprint\Search_Forms;
  */
 final class SearchTagProcessorTest extends TestCase
 {
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function test_no_tag_processor_at_all_is_not_enough(): void
     {
         $this->assertFalse(Search::tag_processor_reads());
@@ -46,5 +48,16 @@ final class SearchTagProcessorTest extends TestCase
     {
         eval('class WP_HTML_Tag_Processor { public function next_token() { return false; } }');
         $this->assertFalse(Search::tag_processor_reads());
+    }
+
+    /** R35: Forms::form_tag() prints no form (as for any form it can't read) where the tag processor can't say it stopped short. */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_a_forms_plugins_form_is_not_printed_on_6_4(): void
+    {
+        define('OFFPRINT_PIGEONHOLE_PATH', '/ph-example');
+        define('OFFPRINT_PIGEONHOLE_RECIPIENTS', 'age1' . str_repeat('q', 58));
+        eval('class WP_HTML_Tag_Processor { public function __construct($h) {} public function next_tag($q = null) { return false; } }');
+        $this->assertSame('', Offprint\Forms::form_tag('<form method="post">', 'my-forms', '3'));
     }
 }

@@ -1091,7 +1091,10 @@ number left, and shows the button when more wait and only then, and pressing it 
 it away; `search/more.html` holds a button. It also prints, as notes and not checks, which element is the region (the
 smallest element that differs between the empty search page and a results page: a region as wide as the site's wrapper
 replaces the theme's menus too, with the results), and whether each shell's style text differs from the page's, and
-whether only in layout class names. The script runs in node, not in a browser; no browser has run it on any of these.
+whether only in layout class names. On a WordPress before 6.5 the probe says "Search needs WordPress 6.5 or newer."
+(exit 3) and nothing else is tried of search: the run checks that line, that the probe wrote nothing, that `export
+--search=on` by hand says it (`Error: ` and the line, exit 1) and stops, and then the search-off checks above, plus that
+the export's output holds no PHP fatal error. The script runs in node, not in a browser; no browser has run it on any of these.
 Its last line is the table's row. It needs Docker, the network and PHP 8.4 or newer (as the checks do), and exits 0
 only when no check failed.
 
@@ -1120,8 +1123,10 @@ What the runs found:
   `paused_at_incomplete_token()`, which core added in 6.5. On 6.4 (the oldest WordPress the rest of the tool supports)
   the probe prints "Search needs WordPress 6.5 or newer." and exits 3, the publish warns that search is off for that
   reason and goes ahead without search, and `wp offprint export --search=on` by hand says the same and stops. Nothing
-  answers 500: the search page's own readings fail closed (a form is left as printed, and the checks say so), and a
-  forms plugin's form is not printed at all (the forms contract's rule for a form it can't read).
+  answers 500: the search page's own readings fail closed (and with search off no form is pointed at `/search/`, so a
+  search form goes on sending to the home page, as before search), and a forms plugin's form tag is not printed (the
+  forms contract's rule for a form it can't read: its description still prints, so `bin/check-site` refuses a page that
+  has one, and the form has to be left off it).
 - **A wide region.** On Twenty Twenty-One and, on WordPress 6.7, Twenty Twenty-Four, the region is the site's whole
   wrapper, so a swap replaces the theme's menus, header and footer with the shell's copies (the shell's are the page's
   own, with the words in them: they look the same, but a script a theme attached to them is lost). Twenty Twenty-Four

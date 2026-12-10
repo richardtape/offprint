@@ -11,7 +11,8 @@
 # root's PATH), and are checked again here before any is used (host-lib.sh). PREFIX is site.json's daemon_prefix.
 #   1. local_ip4 and local_ip6 on lo0, now (the stamped PREFIX.loopback.plist is put in place first, so the addresses
 #      are known as this site's even if a later step fails);
-#   2. both again at every boot: the LaunchDaemon PREFIX.loopback;
+#   2. both again at every boot: the LaunchDaemon PREFIX.loopback, which then reloads either of the site's two relays
+#      (4) that launchd loaded too early to listen;
 #   3. local_host as both addresses, in a block of /etc/hosts marked "# >>> offprint: LOCAL_HOST >>>". Before its
 #      first change, /etc/hosts is copied to /etc/hosts.before-offprint, once; host-undo never removes that copy
 #      (another site may rely on it);
@@ -78,6 +79,15 @@ LOOP="$SITE_DAEMON_PREFIX.loopback"; HTTPS="$SITE_DAEMON_PREFIX.https"; HTTP="$S
 
 # The plists. Every value in them has matched a pattern with no character XML or the shell treats specially
 # (host_check), so each goes in as it is.
+#
+# The loopback job, as root: both addresses onto lo0, then a look at the site's two relays. At a restart launchd loads
+# every plist at once, so it loads the relays before this has run: their addresses aren't there to bind, it never tries
+# again, and the site answers on no port while every job is "loaded". So a relay that is loaded and doesn't listen on
+# both its addresses is unloaded and loaded again (more than once, as launchctl can refuse a bootstrap made straight
+# after a bootout). It looks five times, two seconds apart, in case launchd has yet to load one. A relay that isn't
+# loaded is left alone: set-up loads this job before it has written the relays, and loads each itself. The script is
+# here, in root's own plist, and never a file of Offprint's: root must run nothing that the owner's account can write.
+# It names every program by its whole path, and has none of &, < and > (it is XML as it stands).
 loopback_plist() {
   cat <<PL
 <?xml version="1.0" encoding="UTF-8"?>
@@ -89,7 +99,21 @@ loopback_plist() {
   <key>ProgramArguments</key>
   <array>
     <string>/bin/sh</string><string>-c</string>
-    <string>/sbin/ifconfig lo0 alias $SITE_IP4 up; /sbin/ifconfig lo0 inet6 alias $SITE_IP6 prefixlen 128</string>
+    <string>/sbin/ifconfig lo0 alias $SITE_IP4 up; /sbin/ifconfig lo0 inet6 alias $SITE_IP6 prefixlen 128
+      listens() { /usr/sbin/netstat -anl -p tcp | /usr/bin/grep LISTEN | /usr/bin/grep -qF " \$1 "; }
+      for pass in 1 2 3 4 5; do
+        for relay in 443:$HTTPS 80:$HTTP; do
+          port=\${relay%%:*}; job=\${relay#*:}
+          /bin/launchctl print system/\$job || continue
+          if listens $SITE_IP4.\$port; then if listens $SITE_IP6.\$port; then continue; fi; fi
+          /bin/launchctl bootout system/\$job
+          for try in 1 2 3 4 5; do
+            /bin/sleep 1
+            if /bin/launchctl bootstrap system /Library/LaunchDaemons/\$job.plist; then break; fi
+          done
+        done
+        /bin/sleep 2
+      done</string>
   </array>
   <key>RunAtLoad</key><true/>
 </dict>
@@ -395,7 +419,7 @@ else
   echo "1/4  $SITE_IP6 already on lo0"
 fi
 
-# 2. Both again at every boot (an lo0 alias does not survive a restart).
+# 2. Both again at every boot (an lo0 alias does not survive a restart), and the relays with them (loopback_plist).
 load_daemon "2/4" "$LOOP" "$l_loop"
 
 # 3. The name, in this site's block of the hosts file, rewritten whole (cat into it, so the file keeps its owner,

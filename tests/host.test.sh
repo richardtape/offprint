@@ -168,7 +168,40 @@ forwarder_xml() {
 </plist>
 PL
 }
-loopback_xml() {  # LABEL ADDR4 ADDR6
+# loopback_xml LABEL ADDR4 ADDR6: the loopback job's plist, as host-setup writes it (LABEL is PREFIX.loopback)
+loopback_xml() {
+  cat <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$1</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string><string>-c</string>
+    <string>/sbin/ifconfig lo0 alias $2 up; /sbin/ifconfig lo0 inet6 alias $3 prefixlen 128
+      listens() { /usr/sbin/netstat -anl -p tcp | /usr/bin/grep LISTEN | /usr/bin/grep -qF " \$1 "; }
+      for pass in 1 2 3 4 5; do
+        for relay in 443:${1%.loopback}.https 80:${1%.loopback}.http; do
+          port=\${relay%%:*}; job=\${relay#*:}
+          /bin/launchctl print system/\$job || continue
+          if listens $2.\$port; then if listens $3.\$port; then continue; fi; fi
+          /bin/launchctl bootout system/\$job
+          for try in 1 2 3 4 5; do
+            /bin/sleep 1
+            if /bin/launchctl bootstrap system /Library/LaunchDaemons/\$job.plist; then break; fi
+          done
+        done
+        /bin/sleep 2
+      done</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+PL
+}
+# old_loopback_xml LABEL ADDR4 ADDR6: the same job before it reloaded a relay (Macs set up then still have this one)
+old_loopback_xml() {
   cat <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -207,7 +240,7 @@ for k in loopback https http; do
   check "$t: $k: mode 644" yes "$([ -n "$(find "$W/LaunchDaemons/$PA.$k.plist" -perm 644)" ] && echo yes)"
 done
 contains "$t: loopback: both addresses at every boot" \
-  "<string>/sbin/ifconfig lo0 alias 127.0.0.21 up; /sbin/ifconfig lo0 inet6 alias fd00:a::21 prefixlen 128</string>" "$(D "$PA.loopback.plist")"
+  "<string>/sbin/ifconfig lo0 alias 127.0.0.21 up; /sbin/ifconfig lo0 inet6 alias fd00:a::21 prefixlen 128" "$(D "$PA.loopback.plist")"
 contains "$t: loopback: at load" "<key>RunAtLoad</key><true/>" "$(D "$PA.loopback.plist")"
 contains "$t: https: nc runs as nobody" "<key>UserName</key><string>nobody</string>" "$(D "$PA.https.plist")"
 contains "$t: https: relays to Caddy's tls_port on 127.0.0.1" "<array><string>/usr/bin/nc</string><string>127.0.0.1</string><string>4701</string></array>" "$(D "$PA.https.plist")"
@@ -264,6 +297,82 @@ keep; echo 4704 > "$W/listening"; reset_calls
 mksite "$A" alpha alpha.test 127.0.0.21 fd00:a::21 4704 4702; setup "$A"
 refused "the same site, with a new tls_port something else listens on" "4704"
 mksite "$A" alpha alpha.test 127.0.0.21 fd00:a::21 4701 4702
+
+# --- a restart of the Mac ---
+# launchd loads the relays as it starts, before the loopback job has put their addresses on lo0: they can't bind, and
+# launchd never tries again, so the site answers on neither port though every job is "loaded". So the loopback job
+# reloads a relay that isn't listening. Its own script, as the plist holds it, is run here, as launchd would run it
+# (nothing on its PATH but the tripwires), on stand-ins for the programs it names by their whole paths.
+# boot_world: a set-up site, just after a restart: both relays loaded; lo0 bare; nothing listening ($W/net, a
+# LISTEN line each, as netstat -anl prints them). Bootstrapping a relay makes it listen on each of its addresses that
+# is on lo0 by then; with a number in $W/refuse, launchctl refuses that many bootstraps first.
+boot_world() {
+  world; setup "$A"; rm "$W/loaded/$PA.loopback"; reset_calls; : > "$W/net"
+  grep -v -e 127.0.0.21 -e fd00:a::21 "$W/lo0" > "$W/lo0.new"; mv "$W/lo0.new" "$W/lo0"
+  sed "s#@W@#$W#g" > "$W/stubs/netstat" <<'STUB'
+#!/bin/sh
+[ "$*" = "-anl -p tcp" ] && cat "@W@/net"
+STUB
+  sed "s#@W@#$W#g" > "$W/stubs/boot-launchctl" <<'STUB'
+#!/bin/sh
+if [ "$1" = bootstrap ] && [ "$(cat "@W@/refuse" 2>/dev/null || echo 0)" -gt 0 ]; then
+  echo "refused" >> "@W@/launchctl.calls"; echo $(($(cat "@W@/refuse") - 1)) > "@W@/refuse"; exit 5
+fi
+"@W@/stubs/launchctl" "$@" || exit $?
+case "$1 $3" in
+  "bootstrap "*.https.plist) port=443 ;; "bootstrap "*.http.plist) port=80 ;; *) exit 0 ;;
+esac
+for a in 127.0.0.21 fd00:a::21; do
+  grep -qF " $a " "@W@/lo0" && echo "tcp4       0      0  $a.$port        *.*        LISTEN     " >> "@W@/net"
+done
+exit 0
+STUB
+  chmod +x "$W/stubs/netstat" "$W/stubs/boot-launchctl"
+}
+listening() { echo "tcp4       0      0  $1        *.*        LISTEN     " >> "$W/net"; }
+# boot: the loopback job's script, run on the stand-ins
+boot() {
+  awk '/<string>-c<\/string>/ { on = 1; next } on { if (sub(/<\/string>$/, "")) last = 1; sub(/^ *<string>/, ""); print; if (last) exit }' \
+    "$W/LaunchDaemons/$PA.loopback.plist" \
+    | sed -e "s#/sbin/ifconfig#$W/stubs/ifconfig#g" -e "s#/bin/launchctl#$W/stubs/boot-launchctl#g" -e "s#/usr/sbin/netstat#$W/stubs/netstat#g" \
+      -e "s#/bin/sleep#: #g" -e "s#/usr/bin/grep#$(command -v grep)#g" -e "s#/Library/LaunchDaemons#$W/LaunchDaemons#g" > "$W/boot.sh"
+  # the stand-ins need cat, grep, basename and the rest: each has the usual PATH given back to it
+  local f; for f in ifconfig launchctl boot-launchctl netstat; do
+    grep -q '^PATH=' "$W/stubs/$f" || { awk -v p="$PATH" 'NR == 2 { print "PATH=\"" p "\"" } { print }' "$W/stubs/$f" > "$W/f" && cat "$W/f" > "$W/stubs/$f"; }
+  done
+  env -i PATH="$TRIP" /bin/sh -c "$(cat "$W/boot.sh")" > /dev/null 2>&1
+}
+reloads() { grep -E '^(bootout|bootstrap|refused)' "$W/launchctl.calls" | sed "s#$W/LaunchDaemons/##" | paste -sd'|' -; }
+RELOAD_S="bootout system/$PA.https|bootstrap system $PA.https.plist"; RELOAD_H="bootout system/$PA.http|bootstrap system $PA.http.plist"
+boot_world; boot; t="a restart, the relays loaded before their addresses were there"
+check "$t: both addresses are on lo0" "yes yes" "$(yes_no on_lo0 127.0.0.21) $(yes_no on_lo0 fd00:a::21)"
+check "$t: each relay is loaded again, once" "$RELOAD_S|$RELOAD_H" "$(reloads)"
+check "$t: and listens on both addresses, both ports" "127.0.0.21.443 127.0.0.21.80 fd00:a::21.443 fd00:a::21.80" "$(awk '{ print $4 }' "$W/net" | LC_ALL=C sort | paste -sd' ' -)"
+check "$t: both are loaded" "$PA.http $PA.https" "$(ls -A "$W/loaded" | paste -sd' ' -)"
+boot_world; for a in 127.0.0.21 fd00:a::21; do listening $a.443; listening $a.80; done; boot; t="a restart, the relays already listening"
+check "$t: neither is touched" "" "$(reloads)"
+boot_world; for a in 127.0.0.21.443 127.0.0.21.80 fd00:a::21.80; do listening $a; done; boot; t="a restart, one relay listening on one address of its two"
+check "$t: only that one is loaded again" "$RELOAD_S" "$(reloads)"
+boot_world; for a in 127.0.0.121 127.0.0.2 1fd00:a::21; do listening $a.443; listening $a.80; done
+listening 127.0.0.21.4430; listening 127.0.0.21.8080; echo "tcp4       0      0  127.0.0.21.443   127.0.0.21.50000   TIME_WAIT  " >> "$W/net"
+boot; t="a restart, with other listeners whose addresses and ports look like the site's"
+check "$t: they aren't taken for its relays" "$RELOAD_S|$RELOAD_H" "$(reloads)"
+boot_world; echo 2 > "$W/refuse"; boot; t="a restart, launchd refusing a bootstrap straight after a bootout"
+check "$t: it is asked again" "bootout system/$PA.https|refused|refused|bootstrap system $PA.https.plist|$RELOAD_H" "$(reloads)"
+boot_world; echo 99 > "$W/refuse"; boot; t="a restart, launchd refusing every bootstrap"
+check "$t: the job gives up, after five tries at each" "10" "$(grep -c refused "$W/launchctl.calls")"
+# Set-up loads this job before it has written the relays: one that isn't loaded is set-up's to load, or launchd's.
+boot_world; rm "$W/loaded/$PA.https" "$W/loaded/$PA.http"; boot; t="the loopback job, with no relay loaded yet"
+check "$t: it loads none" "" "$(reloads)"
+boot_world; mksite "$tmp/sites/bootbeta" beta beta.test 127.0.0.22 fd00:b::22 4711 4712; touch "$W/loaded/$PB.https" "$W/loaded/$PB.http"; boot; t="a restart, with another site's relays not listening"
+check "$t: only this site's are loaded again" "$RELOAD_S|$RELOAD_H" "$(reloads)"
+check "$t: no program was looked up on the PATH" no "$([ -e "$tmp/tripped" ] && echo yes || echo no)"
+# A Mac set up before the job did this: a second run replaces the job, and loading it (it runs at load) mends the relays.
+world; setup "$A"; old_loopback_xml "$PA.loopback" 127.0.0.21 fd00:a::21 | with_stamp "$SA" > "$W/LaunchDaemons/$PA.loopback.plist"; reset_calls
+setup "$A"; t="a site set up before the loopback job reloaded relays"
+check "$t: exits 0" 0 "$code"
+check "$t: the job is replaced" same "$(loopback_xml "$PA.loopback" 127.0.0.21 fd00:a::21 | with_stamp "$SA" | cmp -s - "$W/LaunchDaemons/$PA.loopback.plist" && echo same)"
+check "$t: and loaded again, and nothing else" "bootout system/$PA.loopback|bootstrap system $W/LaunchDaemons/$PA.loopback.plist" "$(changed_calls)"
 
 # --- --print writes nothing ---
 world; keep; SKIP_ROOT= setup --print "$A"; t="--print on a clean machine, without root"

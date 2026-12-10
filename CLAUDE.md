@@ -292,7 +292,7 @@ bash tests/adapter.test.sh                  # 2281 (slow: several minutes)
 bash tests/secret.test.sh                   # 335
 bash tests/agent.test.sh                    # 361
 bash tests/hosts-block.test.sh              # 4
-bash tests/host.test.sh                     # 780
+bash tests/host.test.sh                     # 795
 bash tests/config.test.sh                   # 431
 bash tests/names.test.sh                    # 9
 bash tests/backup.test.sh                   # 273

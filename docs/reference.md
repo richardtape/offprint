@@ -255,6 +255,12 @@ appeared, with the command that deletes them, since a publish commits whatever i
 request that installing WordPress itself made, so nothing is published until you say. It ends with
 "Done: https://mysite.local/  (admin: https://mysite.local/wp-admin/)".
 
+The WordPress image is the official one with three things added (`templates/wordpress/Dockerfile`): WP-CLI; `pngquant`,
+which a plugin may run to make PNG images smaller without sending them anywhere; and an upload limit of 64 MB a file
+(PHP's own is 2 MB). A site made before one of them was added takes it when its image is built again, while nothing is
+being published: `offprint compose up -d --build --wait wordpress`. Its content and database are not in the image, and
+stay.
+
 ### `publish`
 
 Without `--no-push`, a publish needs the site repo on `main` and an `origin` it can reach: it asks `origin` about `main`
@@ -940,7 +946,10 @@ scripts, and warns loudly when they are not what it published ([Comments](#comme
 `offprint host-setup`, with `offprint host-undo`, which reverses it, is the only thing in Offprint that runs as root,
 and you run it by hand: it does not call `sudo`, it prints the line to run. `offprint host-setup --print` runs as you,
 changes nothing, and lists every change and any clash. The set-up has four parts, all this site's: `local_ip4` and
-`local_ip6` on `lo0`; both again at every boot (the LaunchDaemon `PREFIX.loopback`, PREFIX being `daemon_prefix`);
+`local_ip6` on `lo0`; both again at every boot (the LaunchDaemon `PREFIX.loopback`, PREFIX being `daemon_prefix`,
+which then reloads either of the site's two relays that isn't listening: at a restart macOS loads them before their
+addresses are there, and doesn't try again. A site set up before 10 December 2026 gets that by running `host-setup`
+again);
 `local_host` as both addresses in a marked block of `/etc/hosts`, copied once to `/etc/hosts.before-offprint` first;
 and ports 443 and 80 on both addresses relayed to the site's Caddy (`PREFIX.https`, `PREFIX.http`). It refuses,
 naming the clash, before changing anything when an address, the host name, a port or a LaunchDaemon is already in use

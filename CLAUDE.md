@@ -364,14 +364,14 @@ bash tests/adapter.test.sh                  # 2282 (slow: several minutes)
 bash tests/secret.test.sh                   # 335
 bash tests/agent.test.sh                    # 361
 bash tests/hosts-block.test.sh              # 4
-bash tests/host.test.sh                     # 780
+bash tests/host.test.sh                     # 795
 bash tests/config.test.sh                   # 431
 bash tests/names.test.sh                    # 9
 bash tests/backup.test.sh                   # 273
 bash tests/collect.test.sh                  # 554
 bash tests/fetch.test.sh                    # 425
 bash tests/pigeonhole.test.sh               # 421
-bash tests/e2e.sh                           # 987; needs Docker; not in CI
+bash tests/e2e.sh                           # 989; needs Docker; not in CI
 bash tests/compat-seo.sh wordpress-seo      # 6; needs Docker and the network; not in CI; never beside e2e.sh
                                             # or the other suites that use its project
 bash tests/compat-pagination.sh twentytwentyfive  # 12; needs Docker and the network; not in CI; never beside e2e.sh,

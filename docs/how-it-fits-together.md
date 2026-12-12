@@ -150,13 +150,14 @@ Progress is in `var/status.json` (shown in the WordPress admin bar) and `var/pub
 flowchart LR
   subgraph MAC["On the Mac: this site only"]
     L["lo0: the site's two loopback addresses, IPv4 and IPv6"]
-    D1["LaunchDaemon PREFIX.loopback: both addresses again at every boot"]
+    D1["LaunchDaemon PREFIX.loopback: at every boot, both addresses again, then a relay that isn't listening reloaded"]
     H1["/etc/hosts: a marked block that names local_host"]
     H2["/etc/hosts.before-offprint: a copy made once"]
     R["LaunchDaemons PREFIX.https and PREFIX.http: ports 443 and 80"]
     C["Caddy in Docker, on 127.0.0.1 at tls_port and http_port: not added by host-setup"]
   end
   D1 -- "puts them back" --> L
+  D1 -- "reloads at a restart" --> R
   H1 -- "points local_host at" --> L
   H2 -- "copied before the first change to" --> H1
   R -- "listens on the addresses and relays to" --> C

@@ -46,6 +46,13 @@ check "both volumes of the throwaway project are labelled offprint=1" equals "$E
 
 e2e_install
 
+# What templates/wordpress/Dockerfile adds for images. The limits are asked of the web server, whose PHP takes the
+# uploads: the command line's could differ. (A file of the container's own, and gone again before anything is exported.)
+check "the image has pngquant, and www-data may run it" dc exec -T -u www-data wordpress pngquant --version
+dc exec -T wordpress sh -c 'echo "<?php echo ini_get(\"upload_max_filesize\"), \" \", ini_get(\"post_max_size\");" > /var/www/html/e2e-limits.php'
+check "an upload may be 64 MB, in a request of 72 MB" equals "$(fetch_with "" /e2e-limits.php)" "64M 72M"
+dc exec -T wordpress rm -f /var/www/html/e2e-limits.php
+
 # Two tiny PNGs, inside the container.
 PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 for name in in-post draft-only; do

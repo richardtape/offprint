@@ -255,6 +255,12 @@ appeared, with the command that deletes them, since a publish commits whatever i
 request that installing WordPress itself made, so nothing is published until you say. It ends with
 "Done: https://mysite.local/  (admin: https://mysite.local/wp-admin/)".
 
+The WordPress image is the official one with three things added (`templates/wordpress/Dockerfile`): WP-CLI; `pngquant`,
+which a plugin may run to make PNG images smaller without sending them anywhere; and an upload limit of 64 MB a file
+(PHP's own is 2 MB). A site made before one of them was added takes it when its image is built again, while nothing is
+being published: `offprint compose up -d --build --wait wordpress`. Its content and database are not in the image, and
+stay.
+
 ### `publish`
 
 Without `--no-push`, a publish needs the site repo on `main` and an `origin` it can reach: it asks `origin` about `main`
